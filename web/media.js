@@ -28,6 +28,13 @@
   const VIDEO_START_LEVEL = 1;
   const REMOTE_IMPAIRMENT_MS = 8000;
   const CALL_RETRY_MS = 3000, CALL_RECOVERY_LIMIT_MS = 30000;
+  // ICE restarts only follow a failed/disconnected transport, a bounded number
+  // of times. A slow first connection is still checking; restarting it throws
+  // away relay allocations (limited per account) and starts again.
+  const ICE_RESTART_GAP_MS = 6000, ICE_RESTART_LIMIT = 3;
+  // TURN credentials last an hour. Ringing loads them, so answering does not.
+  const ICE_CONFIG_TTL_MS = 30 * 60000;
+  let iceCache = null;
   const MEDIA_SELECTOR = 'video[data-zimi-local], video[data-zimi-remote], audio[data-zimi-remote]';
 
   // Connect the new layout before moving videos, so moveBefore can preserve their
@@ -416,6 +423,7 @@
     return pending;
   }
   function iceConfig() {
+    if (iceCache && iceCache.until > Date.now()) return Promise.resolve({ iceServers: iceCache.servers });
     if (configRequest) return configRequest.promise;
     let resolve, reject;
     const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
@@ -435,8 +443,12 @@
     configRequest = null;
     clearTimeout(pending.timer);
     if (!Array.isArray(data.iceServers)) return pending.reject(new Error('The server returned invalid video connection settings.'));
+    iceCache = { servers: data.iceServers, until: Date.now() + ICE_CONFIG_TTL_MS };
     pending.resolve({ iceServers: data.iceServers });
   });
+  function prefetchIceConfig() { if (typeof DEMO === 'undefined' || !DEMO) iceConfig().catch(() => {}); }
+  // The credentials name the signed-in account.
+  ['session', 'auth.ok', 'session.none', 'session.expired'].forEach(type => Native.on(type, () => { iceCache = null; }));
   function sendSignal(session, to, signal) {
     if (active !== session) return;
     Native.send(session.kind === 'stream' ? 'stream.signal' : 'rtc.signal', session.kind === 'stream'
@@ -673,7 +685,7 @@
   }
   function connectedPeer(session, peer) {
     clearTimeout(peer.recoveryTimer); peer.recoveryTimer = null; peer.recoveryStarted = 0;
-    peer.wasConnected = true;
+    peer.wasConnected = true; peer.restarts = 0;
     setQuality('good');
     status(session.kind === 'stream' && session.hosting ? 'You are live.' : 'Connected');
     if (session.kind === 'call') void tuneVideo(peer, peer.videoLevel ?? VIDEO_START_LEVEL);
@@ -692,19 +704,26 @@
       const elapsed = Date.now() - peer.recoveryStarted;
       if (elapsed >= CALL_RECOVERY_LIMIT_MS)
         return fail(session, new Error(peer.wasConnected ? 'The media connection could not recover. Please reconnect.' : 'The call could not connect. Check your connection and try again.'));
+      const pc = peer.pc, now = Date.now();
+      const troubled = [pc.connectionState, pc.iceConnectionState].some(state => state === 'failed' || state === 'disconnected');
       // Only the original offerer restarts ICE, avoiding competing offers.
-      if (peer.offerer) enqueue(session, id, async current => {
-        if (current.pc.signalingState === 'stable' && (current.wasConnected || current.pc.iceConnectionState === 'failed' || elapsed >= 3 * CALL_RETRY_MS)) {
+      const restart = peer.offerer && troubled && pc.signalingState === 'stable' && (peer.restarts || 0) < ICE_RESTART_LIMIT &&
+        (!peer.restartedAt || now - peer.restartedAt >= ICE_RESTART_GAP_MS);
+      if (restart) { peer.restarts = (peer.restarts || 0) + 1; peer.restartedAt = now; }
+      enqueue(session, id, async current => {
+        if (restart && current.pc.signalingState === 'stable') {
           current.candidates.length = 0;
           const description = await current.pc.createOffer({ iceRestart: true });
           if (active !== session || peers.get(id) !== current) return;
           await current.pc.setLocalDescription(description);
           if (active !== session || peers.get(id) !== current) return;
           rememberDescription(current);
-        }
-        if (current.description?.type === 'offer') resendDescription(session, current, true);
+          resendDescription(session, current, true);
+        } else if (current.offerer && current.pc.signalingState === 'have-local-offer' && current.description?.type === 'offer') {
+          // An unanswered offer goes again; the callee answers that duplicate.
+          resendDescription(session, current, true);
+        } else current.candidates.forEach(candidate => sendSignal(session, id, { candidate }));
       });
-      else if (peer.description?.type === 'answer') resendDescription(session, peer, true);
       recoverPeer(session, id, peer);
     }, CALL_RETRY_MS);
   }
@@ -879,8 +898,8 @@
   });
   Native.on('stream.signal', data => receive('stream', data));
   Native.on('rtc.signal', data => receive('call', data));
-  Native.on('call.created', data => { if (!active && local) pendingCall = data.callId; });
-  Native.on('call.incoming', data => { if (!active) pendingCall = data.callId; });
+  Native.on('call.created', data => { prefetchIceConfig(); if (!active && local) pendingCall = data.callId; });
+  Native.on('call.incoming', data => { prefetchIceConfig(); if (!active) pendingCall = data.callId; });
   async function connectCall(data) {
     if (typeof DEMO !== 'undefined' && DEMO) return;
     if (active && active.kind === 'call' && active.id === data.callId) return;
@@ -911,7 +930,7 @@
   Native.on('call.connected', connectCall);
   // Staff verification calls use the same call session, answered from verification-call.js.
   Native.on('verify.connected', connectCall);
-  Native.on('verify.incoming', data => { if (!active) pendingCall = data.callId; });
+  Native.on('verify.incoming', data => { prefetchIceConfig(); if (!active) pendingCall = data.callId; });
   Native.on('verify.ended', data => { if ((active && active.kind === 'call' && active.id === data.callId) || (!active && pendingCall === data.callId)) stop(); });
   Native.on('call.ended', data => {
     if (handoffCall && handoffCall === data.callId) {
