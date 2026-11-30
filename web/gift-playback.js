@@ -1,6 +1,6 @@
 ﻿/* Keep original gift bytes cached and each playback image alive outside screen
    redraws. Calls and conversations share presentation, never financial state. */
-function giftIsVideo(media){try{return /\.mp4$/i.test(new URL(media).pathname)}catch{return false}}
+function giftIsVideo(media){try{return /\.(?:mp4|webm)$/i.test(new URL(media).pathname)}catch{return false}}
 window.ZimiGiftPlayback=(()=>{
   const artwork=new Map(),warmImages=new Map(),maxBytes=64*1024*1024,maxEntries=3;
   function fetchSource(media){
@@ -131,7 +131,7 @@ window.ZimiGiftPlayback=(()=>{
       }
       video.onloadeddata=video.onended=video.onerror=null;
       video.pause();video.removeAttribute('src');video.load();
-      item.renderer?.destroy();item.canvas?.remove();
+      item.renderer?.destroy();item.canvas?.remove();video.remove();
       item.renderer=item.video=item.canvas=null;
     }
     function clearFeedback(item){
@@ -229,13 +229,16 @@ window.ZimiGiftPlayback=(()=>{
           video.onloadeddata=null;
           if(active!==item)return;
           try{
-            const canvas=item.canvas=document.createElement('canvas');
-            canvas.className=options.imageClass||'';
-            canvas.dataset.mediaUrl=item.media;canvas.dataset.transferId=item.transferId||item.requestId||'';
-            item.renderer=createGiftVideoRenderer(canvas,video);
-            item.renderer.draw();
+            // Admin-processed WebM already contains its alpha channel. Let the
+            // video compositor preserve it, including legitimate green art;
+            // only legacy MP4 sources need the runtime chroma-key pass.
+            const nativeAlpha=/\.webm$/i.test(new URL(item.media).pathname);
+            const surface=nativeAlpha?video:(item.canvas=document.createElement('canvas'));
+            surface.className=options.imageClass||'';
+            surface.dataset.mediaUrl=item.media;surface.dataset.transferId=item.transferId||item.requestId||'';
+            if(!nativeAlpha){item.renderer=createGiftVideoRenderer(surface,video);item.renderer.draw()}
             if(Number.isFinite(video.duration)&&video.duration>0)item.durationMs=Math.ceil(video.duration*1000);
-            item.art.appendChild(canvas);
+            item.art.appendChild(surface);
             play(item);
           }catch{videoStill(item)}
         };
@@ -245,6 +248,11 @@ window.ZimiGiftPlayback=(()=>{
     }
     function startVideo(item){
       const video=item.video;
+      if(!item.renderer){
+        // Native alpha playback needs no canvas, texture uploads or JS frame
+        // callbacks. The decoded video's ended event retains its full timing.
+        video.play().catch(()=>{if(item.video===video)videoStill(item)});return;
+      }
       const decodedFrame=()=>{
         const count=video.getVideoPlaybackQuality?.().totalVideoFrames||video.webkitDecodedFrameCount;
         return Number.isFinite(count)&&count>0?count:video.currentTime;
@@ -402,6 +410,7 @@ window.ZimiGiftPlayback=(()=>{
         portal.dataset.provisional='false';portal.dataset.transferId=item.transferId||item.requestId||'';
         if(item.image)item.image.dataset.transferId=portal.dataset.transferId;
         if(item.canvas)item.canvas.dataset.transferId=portal.dataset.transferId;
+        if(item.video)item.video.dataset.transferId=portal.dataset.transferId;
       }
       if(provisional)options.onConfirm?.(item);
       next();warmNext();

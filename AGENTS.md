@@ -254,6 +254,14 @@ keeps it identical to the original Next.js version.
   remain server-confirmed; retries/acknowledgments never replay an animation.
   Use static uploaded `coverUrl` posters in lists and preserve
   the original animation for playback; warm only selected/next artwork.
+  Admin-processed VP9-alpha `.webm` gifts play as transparent native videos in
+  the shared playback portal, without a second chroma key or JS frame loop.
+  Legacy `.mp4` gifts keep the WebGL chroma renderer. Both use the uploaded
+  still cover under reduced motion or decode failure, preserve native framing
+  and full playback duration, and release their decoder/source on cleanup.
+  `npm run test:gift-video` includes real MP4 and VP9-alpha browser playback;
+  its generated WebM fixture requires ffmpeg with libvpx-vp9 on PATH (or
+  `FFMPEG_PATH`). Check decoded alpha and its composition over UI, not just tags.
 - The gift picker follows the supplied dark reference in `web/gift-picker.css`:
   a rounded bottom sheet, purple/pink header glow, live pink balance/top-up pill,
   and four open columns of still artwork, names and gold prices. `.zg-reference`
