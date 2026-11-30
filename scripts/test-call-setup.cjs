@@ -253,14 +253,14 @@ async function assertLayout(page, label) {
     assert.equal(await page.evaluate(() => __media.requests.at(-1).constraints.video !== false), true);
     assert.equal(await page.evaluate(() => __media.tracks.filter(track => track.readyState === 'live').length), 2);
     // While the call rings, the caller hears ringback over their own camera: full screen,
-    // in its normal (unmirrored) orientation, with straight edges and flip, camera and mute beside Cancel.
+    // mirrored like a mirror, with straight edges and flip, camera and mute beside Cancel.
     assert.equal(await page.evaluate(() => ZimiRingback.playing()), true, 'Ringback plays while the video call rings');
     await page.waitForFunction(() => { const video = document.querySelector('.ringscr.dial.is-video .ringbg video[data-zimi-local]'); return video?.videoWidth > 0 && !video.paused; });
     const selfView = await page.evaluate(() => {
       const video = document.querySelector('.ringscr.dial video[data-zimi-local]'), box = video.getBoundingClientRect(), style = getComputedStyle(video);
       return { live: video.srcObject.getVideoTracks().some(track => track.readyState === 'live' && track.enabled), fills: box.width >= innerWidth && box.height >= innerHeight, mirrored: style.transform === 'matrix(-1, 0, 0, 1, 0, 0)', corners: style.borderRadius };
     });
-    assert.deepEqual(selfView, { live: true, fills: true, mirrored: false, corners: '0px' }, 'The caller sees their own camera full screen while it rings');
+    assert.deepEqual(selfView, { live: true, fills: true, mirrored: true, corners: '0px' }, 'The caller sees their own camera full screen while it rings');
     assert.deepEqual(await page.locator('.ringscr.dial .dialtool').evaluateAll(tools => tools.map(tool => tool.getAttribute('aria-label'))), ['Flip camera', 'Turn camera off', 'Mute microphone']);
     await button(page, 'Turn camera off').click();
     assert.equal(await page.locator('.ringscr.dial.is-video').count(), 0, 'Turning the camera off leaves the calling screen without the preview');

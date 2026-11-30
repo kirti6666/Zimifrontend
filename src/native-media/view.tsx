@@ -21,9 +21,8 @@ export function NativeMediaLayer({ state, layout, onDimensions }: {
       const stream = slot.kind === "local" ? state?.local : state?.remote;
       if (!stream || slot.kind === "local" && !state?.camera) return null;
       return <View key={slot.kind} style={{ position: "absolute", left: slot.x * scale, top: slot.y * scale, width: slot.width * scale, height: slot.height * scale, borderRadius: slot.radius * scale, overflow: "hidden" }}>
-        {/* Self-view shows the camera's normal orientation, as the other person sees it (no mirror). */}
         <RTCView style={StyleSheet.absoluteFill} streamURL={stream.toURL()} objectFit={slot.fit}
-          mirror={false} zOrder={index === 0 ? 0 : 1}
+          mirror={slot.kind === "local" && state?.facing === "user"} zOrder={index === 0 ? 0 : 1}
           onDimensionsChange={event => onDimensions(slot.kind, event.nativeEvent.width, event.nativeEvent.height)} />
       </View>;
     })}
