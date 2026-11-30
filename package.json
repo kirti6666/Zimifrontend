@@ -81,7 +81,7 @@
     "test:support": "npm run build:web && node scripts/test-support-bridge.cjs && node scripts/test-api-adapter.cjs && node --test --test-name-pattern=support scripts/test-auth-bridge.cjs && node scripts/test-support-ui.cjs",
     "test:official-chat": "npm run build:web && node scripts/test-official-bridge.cjs && node scripts/test-support-ui.cjs && node scripts/test-api-adapter.cjs && node --test --test-name-pattern=\"official|support\" scripts/test-auth-bridge.cjs",
     "test:offline": "npm run build:web && node scripts/test-offline.cjs",
-    "test:chats": "npm run build:web && node scripts/test-chats.cjs",
+    "test:chats": "npm run build:web && node scripts/test-chats.cjs && node scripts/test-chat-live.cjs && node scripts/test-chat-presentation.cjs && node scripts/test-chat-banner.cjs",
     "test:navigation": "npm run build:web && node scripts/test-navigation.cjs",
     "test:bottom-tabs": "npm run build:web && node scripts/test-bottom-tabs.cjs",
     "test:safe-area": "npm run build:web && node scripts/test-safe-area.cjs",

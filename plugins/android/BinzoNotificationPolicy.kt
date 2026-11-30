@@ -10,6 +10,20 @@ internal object BinzoNotificationPolicy {
   val categories = setOf("calls", "messages", "likes", "comments", "gifts", "appUpdates", "liveAlerts", "earningsAlerts", "announcements")
   private val id = Regex("^[a-fA-F0-9]{24}$")
   fun validId(value: String?) = value != null && id.matches(value)
+  /** A process-local screen hint. A paused/destroyed activity cannot keep it. */
+  class VisibleConversation {
+    private var foreground = false
+    private var owner: String? = null
+    private var peer: String? = null
+    @Synchronized fun foreground(active: Boolean) { foreground = active;if (!active) clear() }
+    @Synchronized fun clear() { owner = null;peer = null }
+    @Synchronized fun set(accountId: String?, peerId: String?) {
+      if (!foreground || !validId(accountId) || !validId(peerId)) { clear();return }
+      owner = accountId;peer = peerId
+    }
+    @Synchronized fun suppresses(data: Map<String, String>, accountId: String?): Boolean = foreground && validId(owner) &&
+      owner == accountId && data["recipientId"] == owner && data["targetType"] == "thread" && data["targetId"] == peer
+  }
   fun validCallAction(callId: String?, recipientId: String?, expiresAt: String?, action: String?, owner: String?, enabled: Boolean, callsAllowed: Boolean, endedUntil: Long, now: Long): Boolean {
     val expires = expiry(expiresAt) ?: return false
     return validId(callId) && validId(recipientId) && recipientId == owner && enabled && callsAllowed &&

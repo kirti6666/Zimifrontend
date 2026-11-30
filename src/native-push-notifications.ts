@@ -7,6 +7,7 @@ interface NativePush {
   protocol: string;
   setAccount(accountId: string | null, enabled: boolean, categories: Record<string, boolean>): Promise<void>;
   dismissCall(callId: string | null): Promise<void>;
+  setActiveConversation?(accountId: string | null, peerId: string | null): Promise<void>;
 }
 const native = Platform.OS === "android" ? NativeModules?.BinzoNotifications as NativePush | undefined : undefined;
 const validId = (id: string) => /^[a-f\d]{24}$/i.test(id);
@@ -23,4 +24,11 @@ export async function syncPushAccount(accountId: string | null, preferences?: Pr
 }
 export async function dismissIncomingCallNotification(callId?: string): Promise<void> {
   if (native && (callId === undefined || validId(callId))) await native.dismissCall(callId ?? null);
+}
+/** Ephemeral screen context only; never persist it across process restarts. */
+export async function syncPushConversation(accountId: string | null, peerId: string | null): Promise<void> {
+  if (!native?.setActiveConversation) return;
+  const owner = accountId && validId(accountId) ? accountId : null;
+  const peer = owner && peerId && validId(peerId) ? peerId : null;
+  await native.setActiveConversation(peer ? owner : null, peer);
 }

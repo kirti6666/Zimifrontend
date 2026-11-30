@@ -409,6 +409,7 @@ export interface Message {
   text: string;
   time: string;
   createdAt?: string;
+  readAt?: string; // ISO timestamp of the recipient's first confirmed read
   kind?: "text" | "image" | "voice" | "gift";
   gift?: ChatGift;
   imageUrl?: string;

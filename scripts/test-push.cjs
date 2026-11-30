@@ -94,6 +94,21 @@ test('foreground calls sound only for the current account and an unexpired autho
   assert.equal((await behavior({ ...call, expiresAt: undefined })).shouldPlaySound, false);
   assert.equal((await behavior({ ...call, targetType: 'thread', category: 'messages' })).priority, 'high');
 });
+test('a visible conversation silences its sound, banner and tray entry without muting other chats or calls', async () => {
+  const h = harness();let visible = peer;
+  h.push.startPush(() => {}, recipient => recipient === self,
+    target => target.targetType === 'thread' && target.targetId === visible && target.recipientId === self);
+  const behavior = data => h.state.handler.handleNotification({ request: { content: { data } } });
+  const message = { targetType: 'thread', targetId: peer, recipientId: self, category: 'messages' };
+  for (const data of [message, { ...message, category: 'gifts' }]) {
+    const result = await behavior(data);
+    assert.equal(result.shouldShowBanner, false);assert.equal(result.shouldShowList, false);assert.equal(result.shouldPlaySound, false);
+  }
+  assert.equal((await behavior({ ...message, targetId: self })).shouldPlaySound, true);
+  assert.equal((await behavior({ ...message, category: 'calls', targetType: 'call', expiresAt: new Date(Date.now() + 30000).toISOString() })).shouldPlaySound, true);
+  visible = undefined;
+  assert.equal((await behavior(message)).shouldShowBanner, true, 'Backgrounding or leaving the chat restores ordinary message alerts');
+});
 test('granular preferences normalize older servers and reject malformed/unknown quiet-hour authority', () => {
   const { preferences: p } = harness(); const defaults = p.notificationPreferencesFrom(undefined);
   assert.equal(defaults.calls, true); assert.equal(defaults.follows, true); assert.equal(defaults.earningsAlerts, false); assert.equal(defaults.quietHours.enabled, false);

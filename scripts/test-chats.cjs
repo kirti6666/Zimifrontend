@@ -80,7 +80,11 @@ const homeData = { hosts: [mira], stage: [mira], featured: mira, total: 1, page:
     await page.route('https://**/*', route => route.abort());
     await page.addInitScript(() => {
       window.__sent = [];
-      window.ReactNativeWebView = { postMessage: raw => window.__sent.push(JSON.parse(raw)) };
+      window.ReactNativeWebView = { postMessage: raw => {
+        const message = JSON.parse(raw); window.__sent.push(message);
+        if (message.type === 'chat.read') queueMicrotask(() => Native.receive({ type: 'chat.readSaved',
+          data: { with: message.data.with, messageIds: message.data.messageIds, readAt: new Date().toISOString() } }));
+      } };
     });
     await page.goto(pathToFileURL(path.join(root, 'assets/aurora.html')).href + '?role=sender');
     const receive = (type, data = {}) => page.evaluate(message => Native.receive(message), { type, data });
@@ -289,6 +293,7 @@ const homeData = { hosts: [mira], stage: [mira], featured: mira, total: 1, page:
     await loadChats(chatData());
     await rows().filter({ hasText: 'Mira North' }).click();
     assert.equal(await page.evaluate(() => S.v), 'thread');
+    await page.waitForFunction(peer => __sent.some(message => message.type === 'chat.open' && message.data.with === peer), mira.id);
     assert.equal((await lastSent('chat.open')).with, mira.id);
     await page.getByRole('status', { name: 'Loading messages', exact: true }).waitFor();
     await settle('data.thread', { with: mira.id, messages: [{ id:id('30'),mine: false, text: 'A real thread response', time: '12:00', automated: true }], readAt: new Date().toISOString() }, 'thread');
@@ -316,8 +321,10 @@ const homeData = { hosts: [mira], stage: [mira], featured: mira, total: 1, page:
     assert.equal(await page.locator('#zc-thread-status').textContent(), 'Online', 'A real message clears stale typing presence immediately');
     assert.match(await page.locator('#tf').innerText(), /A new message in the active thread/, 'Realtime automated messages stay visible');
     assert.doesNotMatch(await page.locator('#tf').innerText(), /automated/i, 'Realtime automated messages carry no label');
-    assert.equal(await sentCount('chat.open'), openedBeforeIncoming + 1, 'An incoming message in the active thread requests a server read acknowledgment');
-    assert.equal((await lastSent('chat.open')).with, mira.id);
+    await page.waitForFunction(messageId => window.__sent.some(message => message.type === 'chat.read' && message.data.messageIds.includes(messageId)), id('31'));
+    assert.equal(await sentCount('chat.open'), openedBeforeIncoming, 'An incoming message is acknowledged without reloading history');
+    assert.equal((await lastSent('chat.read')).with, mira.id);
+    assert.ok((await lastSent('chat.read')).messageIds.includes(id('31')));
     assert.equal(await page.evaluate(() => window.ZimiChats.unread()), 2, 'Opening or receiving a message does not optimistically clear unread counts');
     await loading('thread', true);
     assert.equal(await draft.inputValue(), 'Keep this unsent draft');
@@ -326,7 +333,8 @@ const homeData = { hosts: [mira], stage: [mira], featured: mira, total: 1, page:
     assert.equal(await draft.inputValue(), 'Keep this unsent draft', 'The authoritative thread response preserves an unsent draft');
     await receive('chat.message', { from: asha.id, text: 'Message in another conversation', id: id('32') });
     await receive('chat.message', { from: mira.id, text: 'An in-call message', inCall: true, id: id('33') });
-    assert.equal(await sentCount('chat.open'), openedBeforeIncoming + 1, 'Other conversations and in-call events do not mark the active thread read');
+    assert.equal(await sentCount('chat.open'), openedBeforeIncoming, 'Other conversations and in-call events do not reload the active thread');
+    assert.equal(await page.evaluate(ids => __sent.filter(message => message.type === 'chat.read').some(message => message.data.messageIds.some(id => ids.includes(id))), [id('32'), id('33')]), false, 'Other-conversation and in-call IDs are never acknowledged as visible thread messages');
     await settle('data.thread', { with: mira.id, messages: [{ id: id('34'), mine: true, text: 'Seen already', createdAt: at(3), status: 'read' }, { id: id('35'), mine: true, text: 'Not seen yet', createdAt: at(2), status: 'sent' }, { id: id('36'), mine: false, text: 'Reply from Mira', createdAt: at(1) }], readAt: new Date().toISOString() }, 'thread');
     assert.deepEqual(await page.locator('#tf .zc-tick').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))), ['Sent'], 'Only the group-ending outgoing bubble repeats a delivery tick');
     assert.equal(await page.locator('#tf .zc-seen').count(), 1, 'Only one Instagram-style Seen label is shown');
@@ -415,7 +423,8 @@ const homeData = { hosts: [mira], stage: [mira], featured: mira, total: 1, page:
     assert.equal((await lastSent('gift.send')).inCall, false);
     assert.equal(await page.locator('.zc-gift-card').count(), 0, 'A gift card waits for server confirmation');
     await receive('gift.sent', { to: mira.id, gift: rose.id, idempotencyKey: (await lastSent('gift.send')).idempotencyKey });
-    assert.match(await page.locator('.zc-gift-card').innerText(), /Rose[\s\S]*Delivered to Mira/);
+    assert.match(await page.locator('.zc-gift-card').getAttribute('aria-label'), /Gift sent: Rose/);
+    assert.doesNotMatch(await page.locator('.zc-gift-card').innerText(), /Rose|Delivered/, 'Confirmed gifts remain artwork-only');
     await settle('data.thread', { with: mira.id, messages: [{ mine: false, text: 'Thank you!', createdAt: new Date().toISOString() }] }, 'thread');
     assert.equal(await page.locator('.zc-gift-card').count(), 1, 'A confirmed gift stays in the thread across history refreshes');
     assert.equal(await page.locator('#app-notice').textContent(), 'Gift sent!');

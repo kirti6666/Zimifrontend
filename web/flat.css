@@ -14,6 +14,9 @@
 :root :is(button,[role=button],[role=tab],[role=switch],input[type=button],input[type=submit],input[type=reset]) {
   border-radius:10px!important;
 }
+/* User-requested private chat exception: rounded text bubbles join on the
+   sender's side. All other controls, media and gift receipts keep their rules. */
+html:root .zc-msg .zc-text-bubble {border-radius:var(--zc-message-corners,18px)!important}
 html,body,.app,#top,#scroll-root,#screen {
   background-color:var(--canvas)!important;
   background-image:none!important;

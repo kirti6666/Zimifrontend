@@ -40,12 +40,13 @@ function harness(initialAppState = 'active', initialLink = null, liveStreaming =
     useIncomingCall:()=>({action:null,verified:null,error:'',onEvent:()=>{},onResult:()=>{},choose:()=>{},retry:()=>{},close:()=>{},...overrides.incomingState}),
   };
   // The FCM edge: OS permission, the device token and notification taps.
-  const push = { status: 'registered', token: 'fcm:device-token', modes: [], owners: [], dismissed: [], protocol: undefined, cleared: 0, stopped: 0, open: undefined, tokenListener: undefined };
+  const push = { status: 'registered', token: 'fcm:device-token', modes: [], owners: [], conversations: [], dismissed: [], protocol: undefined, cleared: 0, stopped: 0, open: undefined, tokenListener: undefined };
   const pushModule = {
     syncPushAccount: async (owner, preferences) => { push.owners.push({owner, preferences}); if(overrides.syncPushAccount) await overrides.syncPushAccount(owner, preferences); },
+    syncPushConversation: async (owner, peer) => { push.conversations.push({owner, peer}); },
     dismissIncomingCallNotification: async id => { push.dismissed.push(id); },
     pushDeliveryProtocol: () => push.protocol,
-    startPush: onOpen => { push.open = onOpen; return () => { push.stopped++; }; },
+    startPush: (onOpen, belongs, visible) => { push.open = onOpen; push.belongs = belongs; push.visible = visible; return () => { push.stopped++; }; },
     registerPush: async (save, mode, isCurrent) => {
       push.modes.push(mode);
       if (overrides.registerPush) return overrides.registerPush(save, mode, isCurrent);
@@ -641,6 +642,108 @@ test('conversation activity serializes old close/new open, renews and releases i
   assert.equal(h.find('operation.error').length,0,'Best-effort engagement failures do not interrupt manual conversations');h.bridge.close();
 });
 
+test('visible conversation notification context follows local ownership before network leases and clears on lifecycle changes', async () => {
+  const h = harness(), pending = deferred(), peer = '507f1f77bcf86cd799439012', other = '507f1f77bcf86cd799439013';
+  h.overrides.me = () => ({ ...account(), requiresOnboarding: false });
+  h.overrides.setChatActivity = () => pending.promise;
+  await h.session.setSessionTokens(tokenPair());h.bridge.handle({ type: 'ready', data: { demo: false } });await settle();
+  const target = id => ({ targetType: 'thread', targetId: id, recipientId: 'alice' });
+  h.bridge.handle({ type: 'chat.activity', data: { with: peer, active: true } });await settle();
+  assert.equal(h.push.visible(target(peer)), true);assert.equal(h.push.visible(target(other)), false);
+  assert.deepEqual(h.push.conversations.at(-1), { owner: 'alice', peer });
+  h.bridge.handle({ type: 'chat.activity', data: { with: other, active: true } });
+  h.bridge.handle({ type: 'chat.activity', data: { with: peer, active: false } });await settle();
+  assert.equal(h.push.visible(target(peer)), false);assert.equal(h.push.visible(target(other)), true, 'A late close for the old peer cannot clear the newly opened conversation');
+  h.bridge.handle({ type: 'chat.open', data: { with: peer, background: true } });await settle();
+  assert.equal(h.push.visible(target(other)), true, 'Background reconciliation never takes visible screen ownership');
+  for (const listener of [...h.activities]) listener('background');await settle();
+  assert.equal(h.push.visible(target(other)), false);assert.deepEqual(h.push.conversations.at(-1), { owner: null, peer: null });
+  for (const listener of [...h.activities]) listener('active');await settle();
+  assert.equal(h.push.visible(target(other)), true);
+  h.bridge.documentLoading();await settle();pending.resolve();await settle();
+  assert.equal(h.push.visible(target(other)), false);assert.deepEqual(h.push.conversations.at(-1), { owner: null, peer: null }, 'Late network completion cannot resurrect retired document visibility');
+  h.bridge.close();
+});
+
+test('pending native account setup cannot restore conversation suppression after logout', async () => {
+  const h = harness(), native = deferred();h.overrides.me = () => ({ ...account(), requiresOnboarding: false });
+  h.overrides.syncPushAccount = () => native.promise;
+  await h.session.setSessionTokens(tokenPair());h.bridge.handle({ type: 'ready', data: { demo: false } });await settle();
+  h.bridge.handle({ type: 'chat.activity', data: { with: 'peer-a', active: true } });await settle();
+  h.bridge.handle({ type: 'chat.activity', data: { with: 'peer-b', active: true } });await settle();
+  h.bridge.handle({ type: 'auth.logout', data: {} });await settle();native.resolve();await settle();
+  assert.ok(h.push.conversations.every(entry => entry.peer === null), 'Queued native ownership work never publishes a retired peer');
+  assert.equal(h.push.visible({ targetType: 'thread', targetId: 'peer-b', recipientId: 'alice' }), false);
+  h.bridge.close();
+});
+
+test('explicit visible-message reads validate IDs, coalesce in-flight duplicates and ignore retired conversation completions', async () => {
+  const h = harness(), first = deferred(), peer = 'peer-a', other = 'peer-b', one = '507f1f77bcf86cd799439031', two = '507f1f77bcf86cd799439032';
+  h.overrides.me = () => ({ ...account(), requiresOnboarding: false });
+  let requests = 0;const readAt = '2026-11-30T10:00:00.000Z';
+  h.overrides.readChatMessages = (_peer, ids) => ++requests === 1 ? first.promise : { updated: 0, readAt, messageIds: ids };
+  await h.session.setSessionTokens(tokenPair());h.bridge.handle({ type: 'ready', data: { demo: false } });await settle();
+  for (const data of [{ with: peer, messageIds: [] }, { with: peer, messageIds: ['bad'] }, { with: peer, messageIds: [one, one] }, { with: peer, messageIds: Array(101).fill(one) }, { with: peer, messageIds: [one], userId: 'forged' }]) {
+    assert.equal(h.webMessages.parseWebMessage(JSON.stringify({ type: 'chat.read', data })), null);
+    h.bridge.handle({ type: 'chat.read', data });
+  }
+  h.bridge.handle({ type: 'chat.read', data: { with: peer, messageIds: [one] } });await settle();
+  assert.equal(h.count('readChatMessages'), 0, 'No visible conversation means no read acknowledgment');
+  h.bridge.handle({ type: 'chat.activity', data: { with: peer, active: true } });await settle();
+  h.bridge.handle({ type: 'chat.read', data: { with: other, messageIds: [one] } });
+  h.bridge.handle({ type: 'chat.read', data: { with: peer, messageIds: [one] } });
+  h.bridge.handle({ type: 'chat.read', data: { with: peer, messageIds: [one, two] } });await settle();
+  assert.deepEqual(plain(h.calls.filter(call => call.name === 'readChatMessages').map(call => call.args)), [[peer, [one]]]);
+  first.resolve({ updated: 1, readAt, messageIds: [one] });await settle();
+  assert.deepEqual(plain(h.calls.filter(call => call.name === 'readChatMessages').map(call => call.args)), [[peer, [one]], [peer, [two]]], 'A duplicate in-flight ID is not re-sent, while the next visible ID follows');
+  assert.deepEqual(plain(h.find('chat.readSaved').map(event => event.data.messageIds)), [[one], [two]]);
+  const stale = deferred();h.overrides.readChatMessages = () => stale.promise;
+  h.bridge.handle({ type: 'chat.read', data: { with: peer, messageIds: [one] } });await settle();
+  h.bridge.handle({ type: 'chat.activity', data: { with: other, active: true } });await settle();
+  stale.resolve({ updated: 0, readAt, messageIds: [one] });await settle();
+  assert.equal(h.find('chat.readSaved').length, 2, 'An old peer response never updates a new conversation');
+  for (const listener of [...h.activities]) listener('background');
+  h.bridge.handle({ type: 'chat.read', data: { with: other, messageIds: [two] } });await settle();assert.equal(h.count('readChatMessages'), 3);
+  for (const listener of [...h.activities]) listener('active');
+  h.overrides.readChatMessages = () => { throw new h.ApiError('Read status unavailable', 503); };
+  h.bridge.handle({ type: 'chat.read', data: { with: other, messageIds: [two] } });await settle();
+  assert.deepEqual(plain(h.find('operation.error').at(-1).data), { action: 'chat.read', to: other, messageIds: [two], message: 'Read status unavailable' });
+  h.bridge.documentLoading();h.bridge.handle({ type: 'chat.read', data: { with: other, messageIds: [two] } });await settle();assert.equal(h.count('readChatMessages'), 4);
+  h.bridge.close();
+});
+
+test('visible-message completions and queued follow-ups retire with the authenticated session', async () => {
+  const h = harness(), pending = deferred(), one = '507f1f77bcf86cd799439031', two = '507f1f77bcf86cd799439032';
+  h.overrides.me = () => ({ ...account(), requiresOnboarding: false });h.overrides.readChatMessages = () => pending.promise;
+  await h.session.setSessionTokens(tokenPair());h.bridge.handle({ type: 'ready', data: { demo: false } });await settle();
+  h.bridge.handle({ type: 'chat.activity', data: { with: 'peer-a', active: true } });
+  h.bridge.handle({ type: 'chat.read', data: { with: 'peer-a', messageIds: [one] } });
+  h.bridge.handle({ type: 'chat.read', data: { with: 'peer-a', messageIds: [two] } });await settle();
+  h.bridge.handle({ type: 'auth.logout', data: {} });await settle();
+  pending.resolve({ updated: 1, readAt: '2026-11-30T10:00:00.000Z', messageIds: [one] });await settle();
+  assert.equal(h.find('chat.readSaved').length, 0);assert.equal(h.count('readChatMessages'), 1, 'A queued read never runs under a replacement token');
+  h.bridge.close();
+});
+
+test('typing stops in order on background and document retirement and cannot start for an unseen peer', async () => {
+  const h = harness(), pending = deferred();h.overrides.me = () => ({ ...account(), requiresOnboarding: false });
+  await h.session.setSessionTokens(tokenPair());h.bridge.handle({ type: 'ready', data: { demo: false } });await settle();
+  h.bridge.handle({ type: 'chat.typing', data: { to: 'peer-a', typing: true } });await settle();assert.equal(h.count('setChatTyping'), 0);
+  h.bridge.handle({ type: 'chat.activity', data: { with: 'peer-a', active: true } });await settle();
+  let attempts = 0;h.overrides.setChatTyping = () => ++attempts === 1 ? pending.promise : undefined;
+  h.bridge.handle({ type: 'chat.typing', data: { to: 'peer-a', typing: true } });await settle();
+  for (const listener of [...h.activities]) listener('background');
+  h.bridge.handle({ type: 'chat.typing', data: { to: 'peer-a', typing: true } });await settle();
+  pending.resolve();await settle();
+  assert.deepEqual(plain(h.calls.filter(call => call.name === 'setChatTyping').map(call => call.args)), [['peer-a', true], ['peer-a', false]]);
+  for (const listener of [...h.activities]) listener('active');
+  const retiring = deferred();h.overrides.setChatTyping = (_peer, typing) => typing ? retiring.promise : undefined;
+  h.bridge.handle({ type: 'chat.typing', data: { to: 'peer-a', typing: true } });await settle();
+  h.bridge.documentLoading();retiring.resolve();await settle();
+  assert.deepEqual(plain(h.calls.filter(call => call.name === 'setChatTyping').at(-1).args), ['peer-a', false], 'A queued stop survives document replacement in the same account session');
+  h.bridge.close();
+});
+
 test('typing messages validate an identity-free contract and failures stay best-effort', async () => {
   const h=harness(),parse=message=>h.webMessages.parseWebMessage(JSON.stringify(message));
   const started={type:'chat.typing',data:{to:'peer-a',typing:true}},stopped={type:'chat.typing',data:{to:'peer-a',typing:false}};
@@ -662,6 +765,7 @@ test('typing messages validate an identity-free contract and failures stay best-
   h.overrides.me=()=>({...account(),requiresOnboarding:false});
   h.overrides.setChatTyping=()=>++attempts===1?pending.promise:undefined;
   await h.session.setSessionTokens(tokenPair());h.bridge.handle({type:'ready',data:{demo:false}});await settle();
+  h.bridge.handle({type:'chat.activity',data:{with:'peer-a',active:true}});await settle();
   h.bridge.handle(started);h.bridge.handle(stopped);await settle();
   assert.deepEqual(plain(h.calls.filter(call=>call.name==='setChatTyping').map(call=>call.args)),[['peer-a',true]],'A stop cannot overtake a pending typing start');
   assert.equal(h.find('chat.typing').length,0,'The bridge does not fabricate a typing acknowledgment');
@@ -3567,19 +3671,20 @@ test('failed or retired read-all work cannot acknowledge or clear unread convers
   h.bridge.close();
 });
 
-test('thread reads acknowledge only server success and preserve unread messages outside the fetched page', async () => {
+test('thread loads preserve unread state and never substitute for visible-message acknowledgment', async () => {
   const h = harness(), pending = deferred();
   h.overrides.thread = () => pending.promise;
   h.overrides.chats = () => ({ chats: [{ user: { id: 'peer' }, unread: 7 }], unreadCount: 7 });
   h.bridge.handle({ type: 'chat.open', data: { with: 'peer' } });
   assert.equal(h.count('chats'), 0, 'Opening a thread must not optimistically reset counts');
-  pending.resolve({ messages: [{ id: 'message-id', text: 'Fetched message', mine: false }], readAt: '2026-10-13T09:00:00.000Z' }); await settle();
-  assert.equal(h.find('data.thread')[0].data.readAt, '2026-10-13T09:00:00.000Z');
-  assert.equal(h.find('data.chats')[0].data.unreadCount, 7);
+  pending.resolve({ messages: [{ id: 'message-id', text: 'Fetched message', mine: false }] }); await settle();
+  assert.equal(h.find('data.thread')[0].data.messages[0].readAt, undefined);
+  assert.equal(h.count('readChatMessages'), 0, 'Loading history never marks an unseen fetched row read');
+  assert.equal(h.count('chats'), 0, 'History loading does not announce changed unread counts');
   h.overrides.thread = () => { throw new h.ApiError('Messages unavailable', 503); };
   h.bridge.handle({ type: 'chat.open', data: { with: 'other-peer' } }); await settle();
   assert.equal(h.find('data.thread').length, 1);
-  assert.equal(h.count('chats'), 1, 'Failed history does not announce a read');
+  assert.equal(h.count('chats'), 0, 'Failed history does not announce a read');
   h.bridge.close();
 });
 

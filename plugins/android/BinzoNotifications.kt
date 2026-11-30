@@ -20,6 +20,8 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.ReadableMap
+import com.facebook.react.bridge.LifecycleEventListener
+import com.facebook.react.common.LifecycleState
 import com.facebook.react.uimanager.ViewManager
 import expo.modules.notifications.notifications.model.Notification as ExpoNotification
 import expo.modules.notifications.notifications.model.NotificationBehaviorRecord
@@ -39,6 +41,12 @@ internal object BinzoNotifications {
   const val CHANNEL = "incoming-calls-v2"
   const val EXPIRE = "com.binzolive.notifications.EXPIRE_CALL"
   const val CALL_ID = "binzo.callId"
+  val visibleConversation = BinzoNotificationPolicy.VisibleConversation()
+  fun suppressesConversation(context: Context, notification: ExpoNotification): Boolean =
+    data(notification)?.let { visibleConversation.suppresses(it, owner(context)) } == true
+  @Synchronized fun setActiveConversation(context: Context, accountId: String?, peerId: String?) {
+    visibleConversation.set(accountId?.takeIf { it == owner(context) }, peerId)
+  }
   private fun settings(context: Context) = context.getSharedPreferences("binzo-notifications-v1", Context.MODE_PRIVATE)
   private fun endedCalls(context: Context) = context.getSharedPreferences("binzo-ended-calls-v1", Context.MODE_PRIVATE)
   fun owner(context: Context): String? = settings(context).getString("owner", null)
@@ -67,7 +75,7 @@ internal object BinzoNotifications {
     val edit = prefs.edit().clear().putString("owner", owner).putBoolean("enabled", enabled)
     BinzoNotificationPolicy.categories.forEach { key -> edit.putBoolean(key, categories.hasKey(key) && !categories.isNull(key) && categories.getBoolean(key)) }
     check(edit.commit()) { "Could not save notification settings" }
-    if (oldOwner != owner) { BinzoCallRinging.reset(context);(context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancelAll();BinzoIncomingCalls.dismiss(context, null) }
+    if (oldOwner != owner) { visibleConversation.clear();BinzoCallRinging.reset(context);(context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancelAll();BinzoIncomingCalls.dismiss(context, null) }
     else if (!enabled || !categories.hasKey("calls") || !categories.getBoolean("calls")) dismiss(context, null)
   }
   fun channel(context: Context) {
@@ -123,7 +131,7 @@ class BinzoNotificationsService : NotificationsService() {
           // notifications in the foreground. Present our validated envelope here;
           // retain the normal listener dispatch below for received/tap events.
           val content = notification.notificationRequest.content
-          if (content is RemoteNotificationContent && content.isDataOnly && delegate.isAppInForeground()) NotificationsService.present(context, notification)
+          if (content is RemoteNotificationContent && content.isDataOnly && delegate.isAppInForeground() && !BinzoNotifications.suppressesConversation(context, notification)) NotificationsService.present(context, notification)
         }
         delegate.handleNotification(notification)
       }
@@ -140,6 +148,7 @@ class BinzoNotificationsService : NotificationsService() {
       if (BinzoNotifications.remote(notification)) {
         val envelope = BinzoNotifications.envelope(context, notification) ?: return
         if (envelope.ended) { BinzoNotifications.dismiss(context, envelope.targetId);return }
+        if (BinzoNotifications.suppressesConversation(context, notification)) return
         if (envelope.incoming) BinzoNotifications.channel(context)
       }
       CoroutineScope(Dispatchers.IO).launch {
@@ -149,6 +158,7 @@ class BinzoNotificationsService : NotificationsService() {
           // Recheck after asynchronous icon loading and serialize presentation
           // with logout/category changes and terminal call controls.
           if (BinzoNotifications.remote(notification) && BinzoNotifications.envelope(context, notification)?.let { !it.ended } != true) return@launch
+          if (BinzoNotifications.suppressesConversation(context, notification)) return@launch
           // Permission can be revoked while a remote image is loading.
           val ringingCall = result.extras.getString(BinzoNotifications.CALL_ID)
           if (ringingCall != null && BinzoCallRinging.suppressed(ringingCall)) return@launch
@@ -165,11 +175,17 @@ class BinzoNotificationsService : NotificationsService() {
   }
 }
 
-class BinzoNotificationsModule(context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
-  init { BinzoIncomingCalls.attach(context);BinzoCallRinging.attach(context) }
+class BinzoNotificationsModule(context: ReactApplicationContext) : ReactContextBaseJavaModule(context), LifecycleEventListener {
+  init { BinzoIncomingCalls.attach(context);BinzoCallRinging.attach(context);context.addLifecycleEventListener(this);BinzoNotifications.visibleConversation.foreground(context.lifecycleState == LifecycleState.RESUMED) }
   override fun getName() = "BinzoNotifications"
   override fun getConstants(): Map<String, Any?> = mapOf("protocol" to BinzoNotificationPolicy.PROTOCOL, "initialCallAction" to BinzoIncomingCalls.pending(reactApplicationContext))
-  override fun invalidate() { BinzoCallRinging.detach(reactApplicationContext);BinzoIncomingCalls.detach(reactApplicationContext);super.invalidate() }
+  override fun invalidate() { BinzoNotifications.visibleConversation.foreground(false);reactApplicationContext.removeLifecycleEventListener(this);BinzoCallRinging.detach(reactApplicationContext);BinzoIncomingCalls.detach(reactApplicationContext);super.invalidate() }
+  override fun onHostResume() { BinzoNotifications.visibleConversation.foreground(true) }
+  override fun onHostPause() { BinzoNotifications.visibleConversation.foreground(false) }
+  override fun onHostDestroy() { BinzoNotifications.visibleConversation.foreground(false) }
+  @ReactMethod fun setActiveConversation(accountId: String?, peerId: String?, promise: Promise) {
+    BinzoNotifications.setActiveConversation(reactApplicationContext, accountId, peerId);promise.resolve(null)
+  }
   @ReactMethod fun startIncomingRinging(callId: String, recipientId: String, remainingMs: Double) {
     if (remainingMs.isFinite() && BinzoNotificationPolicy.validId(callId) && BinzoNotificationPolicy.validId(recipientId)) BinzoCallRinging.start(reactApplicationContext, callId, recipientId, remainingMs.toLong())
   }

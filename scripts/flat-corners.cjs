@@ -2,7 +2,8 @@
    10px corners except the circles web/flat.css keeps for Back and the close/more
    buttons beside it, every call action, avatars with their badges and rings,
    switches and the pull-to-refresh spinner. Keep ROUND in step with the round
-   list in web/flat.css. */
+   list in web/flat.css. Private text messages use the explicitly requested
+   grouped 18px/4px geometry listed in CHAT_CORNERS below. */
 const AVATARS = '.av,.ringorb,.zc-avatar,.zu-avatar,.zp-avatar,.zp-summary-avatar,.zh-creator-face,.zpc-avatar,.hc-identity-avatar,.zc-photo-avatar,.zh-precall-avatar,.zh-story-ring,.zh-live-ring,.pcav,.editavatar .pic,.zh-user-avatar';
 const ROUND = [
   '.zb-back,button[aria-label^="Back"],button[aria-label^="Close"],.zu-toolbar-more,.zu-icon-button,.zu-add-photo,.zr-round,.zb-lens-swatch',
@@ -17,4 +18,23 @@ const ROUND = [
 ].join(',');
 
 const STRAIGHT='html,body,.app,#top,#scroll-root,#screen,hr,[role=separator],.nav,.zu-actionbar,.zu-stats>div,.zu-skeleton-stats,.zu-details>div,.zu-option,.zp-stats,.zp-stats>div,.zp-wallet-actions,.zw-history,.zw-gift-footer,.hs-gift-footer,.zpost-visibility,.zpost-header,.zu-photo-dialog,.zu-relationships-dialog,.zu-avatar-dialog,.zu-avatar-dialog>header,.zu-feed,.zu-feed-header,.zu-feed-post,.zu-feed-media,.zu-feed-media>img,.zu-feed-media>video,.zu-comments-backdrop,.zc-chips,.zt-card-foot,.zpc-details>i,.zt-mini-nav i,.zh-flag,.zhs-fill,.zhs-gridline,.editdetails-card>.editgroup,.editlocation-grid,.editlocation-grid>.editgroup,.edit-save-bar';
-module.exports = { ROUND, STRAIGHT };
+// Corners are top-left, top-right, bottom-right, bottom-left.
+// Specific groups precede the standalone fallback. Do not extend this exception
+// to .bub generally: call cards, voice, media and gifts retain their geometry.
+const CHAT_CORNERS = [
+  ['.zc-msg.zc-receipt-boundary+.zc-msg.zc-receipt-boundary .zc-text-bubble', [18, 18, 18, 18]],
+  ['.zc-msg.mine.zc-receipt-boundary:is(.zc-group-middle,.zc-group-end) .zc-text-bubble', [18, 4, 18, 18]],
+  ['.zc-msg.theirs.zc-receipt-boundary:is(.zc-group-middle,.zc-group-end) .zc-text-bubble', [4, 18, 18, 18]],
+  ['.zc-msg.zc-receipt-boundary .zc-text-bubble', [18, 18, 18, 18]],
+  ['.zc-msg.zc-receipt-boundary+.zc-msg.mine:is(.zc-group-start,.zc-group-middle) .zc-text-bubble', [18, 18, 4, 18]],
+  ['.zc-msg.zc-receipt-boundary+.zc-msg.theirs:is(.zc-group-start,.zc-group-middle) .zc-text-bubble', [18, 18, 18, 4]],
+  ['.zc-msg.zc-receipt-boundary+.zc-msg .zc-text-bubble', [18, 18, 18, 18]],
+  ['.zc-msg.theirs.zc-group-start .zc-text-bubble', [18, 18, 18, 4]],
+  ['.zc-msg.theirs.zc-group-middle .zc-text-bubble', [4, 18, 18, 4]],
+  ['.zc-msg.theirs.zc-group-end .zc-text-bubble', [4, 18, 18, 18]],
+  ['.zc-msg.mine.zc-group-start .zc-text-bubble', [18, 18, 4, 18]],
+  ['.zc-msg.mine.zc-group-middle .zc-text-bubble', [18, 4, 4, 18]],
+  ['.zc-msg.mine.zc-group-end .zc-text-bubble', [18, 4, 18, 18]],
+  ['.zc-msg .zc-text-bubble', [18, 18, 18, 18]],
+];
+module.exports = { ROUND, STRAIGHT, CHAT_CORNERS };

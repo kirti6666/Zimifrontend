@@ -28,6 +28,10 @@ keeps it identical to the original Next.js version.
   `scripts/flat-corners.cjs`. Headers sit on the page without a divider line,
   and settings rows have no dividers.
   Account themes customize accents and typography while keeping the white canvas.
+  Private-chat text bubbles are a scoped exception: use 18px exposed corners
+  and 4px joining corners on the sender's side of consecutive messages. Standalone
+  emoji messages have no bubble background and break text-bubble groups. Seen
+  labels use the server's original read timestamp and age in place while visible.
   The reference coin-package geometry is a scoped exception: `.zw-reference`
   keeps the three-column cards, gold coin artwork and rounded pills. It follows
   the active account theme and Dark Mode using shared color tokens, including
@@ -189,6 +193,21 @@ keeps it identical to the original Next.js version.
   is true (at least briefly, at most 15s) and then shrinks away. Error states
   keep a text Retry/Try again button.
 - Automated welcome messages show in chats without an automation label.
+  Real incoming foreground `chat.message` events show a tappable top banner
+  (`web/chat-banner.js`) for members and hosts, with the server's public sender
+  name/avatar, text or media preview, and a reply icon that opens the composer.
+  Reply preserves saved drafts and never sends or marks a message read itself.
+  Do not infer online status from a welcome: approved offline hosts participate.
+  Never show/replay these previews in the matching open conversation, during a
+  call, after backgrounding or across account changes. Banners never mark read.
+- Private-chat history loads use `markRead=0`; acknowledge only visible incoming
+  message IDs through `chat.read` while that conversation is in the foreground.
+  Scrolling away, backgrounding or switching peers must not mark unseen messages.
+  Keep message/media nodes, caret and scroll anchors stable during live updates;
+  show the New messages control when someone is reading older history.
+  Native Android and Expo notification presentation both suppress the matching
+  foreground account/conversation, rechecking before display. Background history
+  requests never change which conversation owns that suppression.
 - Chat includes a default, verified, read-only **Binzo Team Chat** for every
   sender and host, including hosts awaiting approval. It contains only official
   updates, rules, regulations and announcements published by the Binzo owner.

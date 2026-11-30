@@ -10,7 +10,7 @@ const plugin = require('../plugins/with-notifications');
 const root = path.resolve(__dirname, '..'), owner = '507f1f77bcf86cd799439011', call = '507f1f77bcf86cd799439012';
 const plain = value => JSON.parse(JSON.stringify(value));
 function wrapper(osName = 'android', available = true) {
-  const calls = [], native = { protocol: 'binzo.push.v1', setAccount: async (...args) => calls.push(['account', ...plain(args)]), dismissCall: async id => calls.push(['dismiss', id]) };
+  const calls = [], native = { protocol: 'binzo.push.v1', setAccount: async (...args) => calls.push(['account', ...plain(args)]), setActiveConversation: async (...args) => calls.push(['conversation', ...plain(args)]), dismissCall: async id => calls.push(['dismiss', id]) };
   const cache = new Map();
   const load = relative => {
     const filename = path.resolve(root, relative);if (cache.has(filename)) return cache.get(filename).exports;
@@ -35,6 +35,9 @@ function jar(group, artifact, version) {
   assert.equal(h.calls[1][1], owner);assert.equal(h.calls[1][2], true);assert.equal(h.calls[1][3].messages, false);assert.equal('quietHours' in h.calls[1][3], false);
   await h.api.syncPushAccount(null);assert.equal(h.calls[2][1], null);assert.equal(h.calls[2][2], false);
   await h.api.dismissIncomingCallNotification(call);await h.api.dismissIncomingCallNotification('invalid');assert.deepEqual(h.calls.at(-1), ['dismiss', call]);
+  await h.api.syncPushConversation(owner, call);assert.deepEqual(h.calls.at(-1), ['conversation', owner, call]);
+  await h.api.syncPushConversation(owner, 'invalid');assert.deepEqual(h.calls.at(-1), ['conversation', null, null]);
+  await h.api.syncPushConversation(null, call);assert.deepEqual(h.calls.at(-1), ['conversation', null, null]);
   for (const fixture of [wrapper('ios'), wrapper('android', false)]) { assert.equal(fixture.api.pushDeliveryProtocol(), undefined);await fixture.api.syncPushAccount(owner);assert.deepEqual(fixture.calls, []); }
   const manifest = { application: [{ $: {} }] };plugin.configureManifest(manifest);plugin.configureManifest(manifest);
   assert.equal(manifest.application[0].receiver.length, 2);assert.equal(manifest.application[0].receiver[0].$['tools:node'], 'remove');
@@ -73,6 +76,17 @@ fun main() {
  val message = data + mapOf("category" to "messages", "targetType" to "thread")
  check(BinzoNotificationPolicy.validate(message, owner, true, setOf("messages"), now)?.incoming == false)
  check(BinzoNotificationPolicy.validate(message, owner, true, setOf("calls"), now) == null)
+ val visible = BinzoNotificationPolicy.VisibleConversation()
+ visible.set(owner, call);check(!visible.suppresses(message, owner))
+ visible.foreground(true);visible.set(owner, call);check(visible.suppresses(message, owner))
+ check(!visible.suppresses(message + mapOf("targetId" to owner), owner))
+ check(!visible.suppresses(message + mapOf("recipientId" to call), owner))
+ check(!visible.suppresses(data, owner));check(!visible.suppresses(message, call))
+ visible.foreground(false);check(!visible.suppresses(message, owner))
+ visible.set(owner, call);visible.foreground(true);check(!visible.suppresses(message, owner))
+ visible.set(owner, call);check(visible.suppresses(message, owner))
+ visible.clear();check(!visible.suppresses(message, owner))
+ visible.set(owner, "invalid");check(!visible.suppresses(message, owner))
  val announcement = data + mapOf("category" to "announcements", "targetType" to "inbox")
  check(BinzoNotificationPolicy.validate(announcement, owner, true, emptySet(), now) != null)
  check(BinzoNotificationPolicy.validate(announcement, owner, false, setOf("announcements"), now) == null)

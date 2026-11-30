@@ -111,6 +111,7 @@ const page = (demo, hosted = false) =>
   read("web/onboarding.css") +
   read("web/home.css") +
   read("web/chats.css") +
+  read("web/chat-banner.css") +
   read("web/chat-voice.css") +
   read("web/chat-photo.css") +
   read("web/navigation.css") +
@@ -206,6 +207,7 @@ const page = (demo, hosted = false) =>
   "\n" + read("web/chat-voice.js") +
   "\n" + read("web/chat-photo.js") +
   "\n" + read("web/chat-gift-playback.js") +
+  "\n" + read("web/chat-banner.js") +
   "\n" + read("web/profile.js") +
   "\n" + read("web/support.js") +
   "\n" + read("web/official-chat.js").replace("__OFFICIAL_AVATAR__", brandIcon) +

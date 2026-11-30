@@ -432,7 +432,16 @@ export const api = {
     if (!Number.isSafeInteger(data.updated) || Number(data.updated) < 0 || typeof data.readAt !== "string") throw new ApiError("The read status could not be confirmed. Refresh your conversations.", 502);
     return { updated: data.updated as number, readAt: data.readAt };
   },
-  async thread(withId: string, knownIds?: string[]) { const id = await selfId(); const known = knownIds?.filter(id => /^[a-f\d]{24}$/i.test(id)).slice(-200); return messagesFrom(await request("GET", `/chats/${encodeURIComponent(withId)}${known?.length ? `?knownIds=${encodeURIComponent(known.join(","))}` : ""}`), id); },
+  async thread(withId: string, knownIds?: string[]) { const id = await selfId(); const known = knownIds?.filter(id => /^[a-f\d]{24}$/i.test(id)).slice(-200); return messagesFrom(await request("GET", `/chats/${encodeURIComponent(withId)}?markRead=0${known?.length ? `&knownIds=${encodeURIComponent(known.join(","))}` : ""}`), id); },
+  async readChatMessages(withId: string, messageIds: string[]) {
+    if (!Array.isArray(messageIds) || !messageIds.length || messageIds.length > 100 || messageIds.some(id => !/^[a-f\d]{24}$/i.test(id)))
+      throw new ApiError("The visible messages could not be marked read.", 400);
+    const requested = new Set(messageIds), data = record(await request("POST", `/chats/${encodeURIComponent(withId)}/read`, { messageIds: [...requested] }));
+    if (!Number.isSafeInteger(data.updated) || Number(data.updated) < 0 || Number(data.updated) > requested.size || typeof data.readAt !== "string" || !Number.isFinite(Date.parse(data.readAt)) ||
+      !Array.isArray(data.messageIds) || data.messageIds.some(id => typeof id !== "string" || !requested.has(id)) || new Set(data.messageIds).size !== data.messageIds.length)
+      throw new ApiError("The read status could not be confirmed. Please try again.", 502);
+    return { updated: data.updated as number, readAt: data.readAt, messageIds: data.messageIds as string[] };
+  },
   async missedCalls() { const id = await selfId(); return missedFrom(await request("GET", "/calls?limit=100"), id); },
   async callHistory() { const id = await selfId(); return callsFrom(await request("GET", "/calls?limit=100"), id); },
   async callState(callId: string): Promise<{ callId: string; status: "ringing" | "accepted" | "ended" | "declined" | "missed"; connection?: { peerId: string; voice: boolean; rate?: number; entryFee?: number; feeHoldSeconds?: number }; coins?: number; reason?: "out_of_coins" | "switch" | "host_unavailable" }> {

@@ -166,6 +166,20 @@ const voice = 'data:audio/webm;codecs=opus;base64,' + voiceBytes.toString('base6
   await assert.rejects(api.supportTicket(supportId),/could not be confirmed/,'Cross-ticket messages cannot enter the support conversation');
   finished();
   const adapters = load('src/api/adapters.ts');
+  const firstRead = '2026-11-30T10:02:03.456Z';
+  for (const readAt of [firstRead, '2026-11-30T15:32:03+05:30', '2026-11-30T10:02:03Z']) {
+    const sent = adapters.messageFrom({ _id: 'seen-message', senderId: 'self', text: 'Read this', readAt }, 'self');
+    assert.equal(sent.readAt, readAt, 'Message adapters retain the server read timestamp without inventing client time');
+    assert.equal(sent.status, 'read');
+    const received = adapters.messageFrom({ _id: 'seen-message', senderId: 'peer', readAt }, 'self');
+    assert.equal(received.readAt, readAt);assert.equal(received.status, undefined, 'Incoming messages preserve their read time without gaining outgoing delivery status');
+  }
+  for (const readAt of [undefined, null, true, 123, '', 'yesterday', '2026-11-30', '2026-02-30T10:02:03Z', '2026-11-30T99:02:03Z', '2026-11-30T10:02:03']) {
+    const sent = adapters.messageFrom({ _id: 'unseen-message', senderId: 'self', readAt }, 'self');
+    assert.equal(Object.hasOwn(sent, 'readAt'), false, 'Absent or invalid read times never create a seen timestamp');
+    assert.equal(sent.status, 'sent', 'Malformed readAt cannot claim the recipient has seen a message');
+  }
+  assert.equal(adapters.messagesFrom({ items: [{ _id: 'history-seen', senderId: 'self', readAt: firstRead }] }, 'self').messages[0].readAt, firstRead, 'History/reopen keeps the persisted read timestamp');
   const ordered = adapters.messagesFrom({items:[{_id:'seq2',sequence:2,createdAt:'2026-10-30T10:00:00Z'},{_id:'legacy',createdAt:'2026-10-30T11:00:00Z'},{_id:'seq1',sequence:1,createdAt:'2026-10-30T12:00:00Z'}]},'self').messages;
   assert.deepEqual(plain(ordered.map(message=>message.id)),['legacy','seq1','seq2'],'Transport preserves server sequence ahead of clock skew, with legacy history first');
   const agencyStatus = { agency: { _id: 'agency-1', name: 'Dream Star', recruitmentCode: 'BINZO7K9Q2M', status: 'ACTIVE' }, joiningCode: 'BINZO7K9Q2M8X4R', codeType: 'host-invite', canJoin: true, hostStatus: 'none', isVerifiedHost: false, eligible: true, requirements: [], nextStep: 'application' };
@@ -671,10 +685,18 @@ const voice = 'data:audio/webm;codecs=opus;base64,' + voiceBytes.toString('base6
   assert.deepEqual(plain(await api.readAllChats()), { updated: 12, readAt: chatAt });
   expect('POST', '/chats/read-all', { updated: '12', readAt: chatAt });
   await assert.rejects(api.readAllChats(), /read status could not be confirmed/);
-  expect('GET', '/chats/host-id', { items: [{ _id: 'second', senderId: 'member-id', text: 'Second', createdAt: chatAt }, { _id: 'first', senderId: 'host-id', text: 'First', automated: true }], readAt: chatAt });
+  expect('GET', '/chats/host-id?markRead=0', { items: [{ _id: 'second', senderId: 'member-id', text: 'Second', createdAt: chatAt }, { _id: 'first', senderId: 'host-id', text: 'First', automated: true }], readAt: chatAt });
   const thread = await api.thread('host-id');
   assert.deepEqual(plain(thread.messages.map(message => [message.text,message.mine])), [['First',false],['Second',true]]);
   assert.equal(thread.readAt, chatAt); assert.equal(thread.messages[1].id, 'second'); assert.equal(thread.messages[1].createdAt, chatAt);
+  const visibleReadId = '507f1f77bcf86cd799439021', unrelatedReadId = '507f1f77bcf86cd799439022';
+  expect('GET', `/chats/host-id?markRead=0&knownIds=${visibleReadId}`, { items: [] });await api.thread('host-id', [visibleReadId]);
+  expect('POST', '/chats/host-id/read', { updated: 0, readAt: chatAt, messageIds: [visibleReadId] }, body => assert.deepEqual(plain(body), { messageIds: [visibleReadId] }));
+  assert.deepEqual(plain(await api.readChatMessages('host-id', [visibleReadId])), { updated: 0, readAt: chatAt, messageIds: [visibleReadId] }, 'Already-read visible IDs are acknowledged without inventing updates');
+  for (const result of [{ updated: 1, readAt: chatAt, messageIds: [unrelatedReadId] }, { updated: 1, readAt: 'invalid', messageIds: [visibleReadId] }, { updated: 2, readAt: chatAt, messageIds: [visibleReadId] }]) {
+    expect('POST', '/chats/host-id/read', result);await assert.rejects(api.readChatMessages('host-id', [visibleReadId]), /read status could not be confirmed/);
+  }
+  for (const ids of [[], ['invalid'], Array(101).fill(visibleReadId)]) await assert.rejects(api.readChatMessages('host-id', ids), /visible messages could not be marked read/);
   assert.equal(thread.messages[0].automated, true); assert.equal(thread.messages[1].automated, false);
   assert.equal(adapters.messagesFrom({ items: [{ automated: 'true' }] }, 'member-id').messages[0].automated, false, 'Only a boolean server marker identifies an automated welcome');
   assert.equal(adapters.hostFrom({ _id: 'pending', role: 'host', hostStatus: 'pending' }).serverRole, 'host');
@@ -1334,6 +1356,48 @@ const voice = 'data:audio/webm;codecs=opus;base64,' + voiceBytes.toString('base6
   assert.deepEqual(events.map(event => event.type), ['chats.updated','chat.message','chats.updated','chat.read','chats.updated','chat.read','chats.updated','chat.read','chats.updated','chat.typing','chat.typing','call.incoming','verification.status']);
   assert.equal(events[1].data.id, 'message-id'); assert.equal(events[1].data.createdAt, chatAt);
   assert.equal(events[1].data.automated, true, 'Realtime delivery retains the automated label');
+  assert.equal(events[1].data.name, '', 'Older messages without sender metadata retain their fallback contract');
+  const identityRequests = requests.length;
+  socket.emitServer('chat:message', { _id: 'offline-welcome', senderId: 'unfamiliar-offline-host', recipientId: 'member-id', text: 'Hello there',
+    senderName: '  Mira ✨  ', senderAvatarUrl: 'https://cdn.example.test/avatars/mira.webp?version=2', automated: true, online: true, availableForCall: true, verified: true });
+  const senderCard = events.filter(event => event.type === 'chat.message').at(-1).data;
+  assert.equal(senderCard.from, 'unfamiliar-offline-host');assert.equal(senderCard.name, 'Mira ✨');assert.equal(senderCard.avatarUrl, 'https://cdn.example.test/avatars/mira.webp?version=2');
+  for (const field of ['online', 'availableForCall', 'verified', 'role', 'serverRole']) assert.equal(Object.hasOwn(senderCard, field), false, 'A sender card grants no presence or account authority');
+  const ordinarySender = { senderId: '507f1f77bcf86cd799439021', recipientId: 'member-id',
+    senderName: '  Real sender  ', senderAvatarUrl: 'https://cdn.example.test/avatars/sender.webp?size=96&signature=original',
+    createdAt: new Date().toISOString(), automated: false };
+  for (const [index, fixture] of [
+    { text: 'An ordinary message', expectedKind: 'text' },
+    { text: '', image: { url: 'https://cdn.example.test/chat/photo.webp' }, expectedKind: 'image' },
+    { text: '', kind: 'voice', audio: voiceDto.audio, expectedKind: 'voice' },
+    { text: '', kind: 'gift', gift: chatGift, expectedKind: 'gift' },
+  ].entries()) {
+    const beforeIncoming = events.filter(event => event.type === 'chat.message').length;
+    const { expectedKind, ...payload } = fixture, messageId = `507f1f77bcf86cd79943903${index}`;
+    socket.emitServer('chat:message', { ...ordinarySender, ...payload, _id: messageId });
+    const incoming = events.filter(event => event.type === 'chat.message');
+    assert.equal(incoming.length, beforeIncoming + 1, `${expectedKind} messages emit even without caption text`);
+    const delivered = incoming.at(-1).data;
+    assert.equal(delivered.id, messageId);assert.equal(delivered.from, ordinarySender.senderId);
+    assert.equal(delivered.name, 'Real sender');assert.equal(delivered.avatarUrl, ordinarySender.senderAvatarUrl, 'Sender avatar query parameters remain unchanged');
+    assert.equal(delivered.automated, false);assert.equal(delivered.text, payload.text);
+    assert.equal(delivered.kind || 'text', expectedKind);
+    if (expectedKind === 'image') assert.equal(delivered.imageUrl, payload.image.url);
+    if (expectedKind === 'voice') assert.equal(delivered.durationMs, voiceDto.audio.durationMs);
+    if (expectedKind === 'gift') assert.equal(delivered.gift.name, chatGift.name);
+  }
+  for (const patch of [{ senderName: 'x'.repeat(101) }, { senderName: 'Bad\u0000name' }, { senderName: 123 },
+    { senderAvatarUrl: 'javascript:alert(1)' }, { senderAvatarUrl: 'http://cdn.example.test/photo.png' },
+    { senderAvatarUrl: 'https://user:password@cdn.example.test/photo.png' }, { senderAvatarUrl: 'https://cdn.example.test/"bad.png' },
+    { senderAvatarUrl: 'https://cdn.example.test/' + 'x'.repeat(2048) }, { senderAvatarUrl: { url: 'https://cdn.example.test/photo.png' } }]) {
+    socket.emitServer('chat:message', { _id: 'invalid-sender-metadata', senderId: 'unfamiliar-offline-host', recipientId: 'member-id', text: 'The message remains readable', ...patch });
+    const delivered = events.filter(event => event.type === 'chat.message').at(-1).data;
+    assert.equal(delivered.name, '');assert.equal(Object.hasOwn(delivered, 'avatarUrl'), false);assert.equal(delivered.text, 'The message remains readable');
+  }
+  const beforeForeignCard = events.length;
+  socket.emitServer('chat:message', { _id: 'foreign-card', senderId: 'unfamiliar-offline-host', recipientId: 'someone-else', text: 'Not ours', senderName: 'Mira', senderAvatarUrl: 'https://cdn.example.test/photo.png' });
+  assert.equal(events.length, beforeForeignCard, 'Sender metadata never bypasses recipient ownership');
+  assert.equal(requests.length, identityRequests, 'Displaying an unfamiliar sender does not trigger profile fetches');
   const heldUntil = new Date(Date.now() + 300000).toISOString();
   socket.emitServer('call:updated', { _id: 'held-host-outgoing', callerId: 'member-id', calleeId: 'peer-member', status: 'ringing', waitingForTopup: true, topupHoldUntil: heldUntil });
   assert.deepEqual(plain(events.at(-1)), { type: 'call.topup.waiting', data: { callId: 'held-host-outgoing', until: heldUntil } }, 'The caller receives a waiting update without a new incoming ring');
