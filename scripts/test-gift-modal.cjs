@@ -190,7 +190,10 @@ async function checkLayout(page,label){
     await done.click();
     assert.equal(await target.count(),0);
     assert.equal(await opener.evaluate(node=>node===document.activeElement),true);
+    const loadsBeforeReopen=(await page.evaluate(()=>__sent.filter(m=>m.type==='catalog.load').length));
     await opener.click();
+    assert.equal(await page.evaluate(()=>__sent.filter(m=>m.type==='catalog.load').length),loadsBeforeReopen+1,'Reopening Gift target reads the live catalog');
+    await receive(page,'data.catalog',{...catalog,gifts:[...catalog.gifts,...extra]});
     assert.equal(await custom.getAttribute('aria-pressed'),'true','Reopening preserves the chosen gift');
     assert.equal(await count.getAttribute('aria-pressed'),'true','Reopening preserves the target quantity');
     await receive(page,'app.back');

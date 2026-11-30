@@ -309,7 +309,9 @@ keeps it identical to the original Next.js version.
   Chat's bordered quick-gift row is the exception: tapping a displayed gift
   sends it directly through the shared guarded send flow. Keep its price visible,
   block repeated taps while pending, and retain balance checks and retry identity.
-  Historical gift receipts remain artwork-only and borderless.
+  Chat gift receipts (`zcGiftCard`) keep their thin-bordered card: "Gift sent" or
+  "Gift received" with the quantity, the still artwork, the gift's name and coins,
+  and "Delivered to"/"From" the other person (the user restored it 2026-11-30).
 - Show the Following/Explore/For You/New Home header only on Home. Chat, Profile and
   Settings use their existing page headings and actions. Keep primary tabs
   the same size across those main screens; All Creators, Notifications and Themes

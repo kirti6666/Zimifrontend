@@ -178,25 +178,27 @@ async function receiptPreviewLayouts(browser, errors) {
         const layout = await card.evaluate(card => {
           const box = element => { const rect = element.getBoundingClientRect(); return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height }; };
           const image = card.querySelector('img'), style = getComputedStyle(card), row = card.closest('.zc-msg');
-          return { card: box(card), art: box(card.querySelector('.zc-gift-icon')), image: box(image), row: box(row), stack: box(card.parentElement), natural: { width: image.naturalWidth, height: image.naturalHeight }, padding: [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft], margin: [style.marginLeft, style.marginRight], border: { width: style.borderTopWidth, style: style.borderTopStyle, color: style.borderTopColor }, overflow: document.documentElement.scrollWidth > innerWidth + 1, cardOverflow: card.scrollWidth > card.clientWidth + 1 };
+          return { card: box(card), art: box(card.querySelector('.zc-gift-icon')), image: box(image), title: box(card.querySelector('h3')), row: box(row), stack: box(card.parentElement), natural: { width: image.naturalWidth, height: image.naturalHeight }, padding: [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft], margin: [style.marginLeft, style.marginRight], border: { width: style.borderTopWidth, style: style.borderTopStyle, color: style.borderTopColor }, overflow: document.documentElement.scrollWidth > innerWidth + 1, cardOverflow: card.scrollWidth > card.clientWidth + 1 };
         });
         const label = `${mine ? 'sent' : 'received'} ${shape.name} ${width}px ${dark ? 'dark' : 'light'}`;
-        assert.deepEqual(layout.padding, ['0px', '0px', '0px', '0px'], `${label}: no card padding`);
+        assert.deepEqual([layout.padding[3], layout.padding[1]], ['0px', '0px'], `${label}: no card side padding`);
         assert.deepEqual(layout.margin, ['0px', '0px'], `${label}: no card side margin`);
-        assert.equal(layout.border.width, '0px', `${label}: gift message is borderless in the active theme`);
-        assert.equal(layout.overflow || layout.cardOverflow, false, `${label}: artwork stays within the screen`);
-        assert.equal(await card.getAttribute('role'), 'img', `${label}: artwork has accessible image semantics`);
+        assert.equal(layout.border.width, '1px', `${label}: gift message has a thin border`);
+        assert.equal(layout.border.style, 'solid');
+        assert.notEqual(layout.border.color, 'rgba(0, 0, 0, 0)', `${label}: border is visible in the active theme`);
+        assert.equal(layout.overflow || layout.cardOverflow, false, `${label}: preview and metadata stay within the screen`);
         assert.equal(await card.getAttribute('aria-label'), `Gift ${mine ? 'sent' : 'received'}: ${shape.name} gift, 37 coins`, `${label}: gift details remain accessible`);
-        assert.equal(await card.innerText(), '', `${label}: gift receipt has no visible text`);
+        assert.match(await card.innerText(), new RegExp(`Gift ${mine ? 'sent' : 'received'}[\\s\\S]*${shape.name} gift[\\s\\S]*37`, 'i'), `${label}: receipt shows its label, name and coins`);
         assert.equal(await card.locator('button').count(), 0, `${label}: artwork has no added action buttons`);
         assert.deepEqual(layout.natural, { width: shape.width, height: shape.height });
         assert.ok(Math.abs(layout.image.width / layout.image.height - shape.width / shape.height) < .01, `${label}: original aspect ratio has no letterboxed image slot`);
         for (const edge of ['left', 'right']) {
           assert.ok(layout.image[edge] >= layout.art.left - 1 && layout.image[edge] <= layout.art.right + 1, `${label}: artwork stays inside its compact preview`);
-          assert.ok(Math.abs(layout.art[edge] - layout.card[edge]) < 1, `${label}: artwork has no extra side gutter`);
+          assert.ok(Math.abs(Math.abs(layout.art[edge] - layout.card[edge]) - 1) < 1, `${label}: artwork has no extra side gutter beyond the border`);
         }
         assert.ok(Math.abs((layout.image.left + layout.image.right) / 2 - (layout.art.left + layout.art.right) / 2) < 1, `${label}: portrait artwork is centered`);
-        assert.ok(layout.card.width <= 180 && layout.image.width > 60 && layout.image.width <= 180 && layout.image.height <= 144, `${label}: gift preview stays compact`);
+        assert.ok(layout.card.width <= 180 && layout.image.width > 60 && layout.image.width <= 178 && layout.image.height <= 144, `${label}: gift preview stays compact`);
+        assert.ok(layout.image.bottom <= layout.title.top + 1, `${label}: name and coins stay beneath the artwork`);
         assert.ok(Math.abs(layout.card[mine ? 'right' : 'left'] - layout.stack[mine ? 'right' : 'left']) < 1, `${label}: message keeps its sender/recipient alignment`);
         if (mine) assert.ok(Math.abs(layout.card.right - layout.row.right) < 1, `${label}: sent gift stays on the right`);
         if (!dark && width === 390) {
@@ -275,16 +277,17 @@ async function receiptPreviewLayouts(browser, errors) {
     assert.equal(await page.locator('.zc-gift-card').count(), 1, 'Persisted canonical receipt replaces its legacy acknowledgment by transfer ID');
     const card = page.locator(`#zc-m-${canonical.id} .zc-gift-card`);
     await card.waitFor();
-    assert.equal(await card.getAttribute('role'), 'img');
     assert.equal(await card.getAttribute('aria-label'), 'Gift sent: Orbit Rose, 37 coins');
-    assert.equal(await card.innerText(), '', 'Sent gifts display artwork without receipt text');
+    assert.match(await card.innerText(), /Gift sent/i); assert.match(await card.innerText(), /Orbit Rose/); assert.match(await card.innerText(), /37/);
     assert.equal(await card.locator('button').count(), 0, 'Sent gifts have no added action buttons');
     assert.equal(await card.locator('img').getAttribute('src'), gifts[0].mediaUrl);
     assert.equal(await card.locator('.zc-gift-icon>i').count(), 0, 'Receipt artwork has no crown overlay');
+    assert.equal(await card.evaluate(node => node.querySelector('img').getBoundingClientRect().bottom <= node.querySelector('h3').getBoundingClientRect().top + 1), true, 'Portrait receipt artwork stays above its name and price');
     const cardDecoration = await card.evaluate(node => { const style = getComputedStyle(node); return { background: style.backgroundImage, color: style.backgroundColor, border: style.borderTopWidth, shadow: style.boxShadow, filter: style.filter }; });
-    assert.equal(cardDecoration.background, 'none'); assert.equal(cardDecoration.border, '0px'); assert.equal(cardDecoration.shadow, 'none'); assert.equal(cardDecoration.filter, 'none'); assert.ok(['rgba(0, 0, 0, 0)', 'transparent'].includes(cardDecoration.color), 'Gift receipt has no added artwork backdrop');
+    assert.equal(cardDecoration.background, 'none'); assert.equal(cardDecoration.border, '1px'); assert.equal(cardDecoration.shadow, 'none'); assert.equal(cardDecoration.filter, 'none'); assert.ok(['rgba(0, 0, 0, 0)', 'transparent'].includes(cardDecoration.color), 'Gift receipt has no added artwork backdrop');
     await receive(page, 'data.catalog', { ...catalog, gifts: gifts.map(gift => ({ ...gift, coins: gift.coins + 500, name: gift.name + ' new catalog' })) });
     await receive(page, 'data.thread', { with: host.id, canSend: true, messages: [...baseHistory, canonical] });
+    assert.match(await card.innerText(), /Orbit Rose/); assert.doesNotMatch(await card.innerText(), /new catalog/, 'Historical receipts keep their saved catalog snapshot');
     assert.equal(await card.getAttribute('aria-label'), 'Gift sent: Orbit Rose, 37 coins', 'Historical receipt accessibility details keep their saved catalog snapshot');
     assert.equal(await page.locator('#ti').inputValue(), 'Keep this draft while choosing gifts');
     assert.equal(await page.evaluate(() => S.bal), 10000, 'Gift acknowledgment does not invent a wallet debit');
@@ -297,7 +300,7 @@ async function receiptPreviewLayouts(browser, errors) {
     assert.equal((await sent(restored, 'gift.send')).length, 0);
     await restored.locator(`#zc-m-${canonical.id} .zc-gift-card img`).evaluate(image => image.decode());
     await restored.screenshot({ path: path.join(out, 'sent-canonical-receipt-390.png') });
-    assert.equal(await restored.locator('.zc-gift-card').innerText(), '', 'Restored receipts display only the gift artwork');
+    assert.match(await restored.locator('.zc-gift-card').innerText(), /Gift sent[\s\S]*Orbit Rose/i, 'Restored receipts keep their label and gift name');
     assert.equal(await restored.locator('.zc-gift-card button').count(), 0);
     await receive(restored, 'data.catalog', { ...catalog, gifts: [] });
     assert.equal(await strip(restored).locator('button').count(), 0, 'An empty server catalog never invents quick gifts');
@@ -309,9 +312,8 @@ async function receiptPreviewLayouts(browser, errors) {
     const hostPage = await makePage(browser, errors, hostAccount, fan, [incoming]);
     const incomingCard = hostPage.locator(`#zc-m-${incoming.id} .zc-gift-card`);
     await incomingCard.waitFor();
-    assert.equal(await incomingCard.getAttribute('role'), 'img');
     assert.equal(await incomingCard.getAttribute('aria-label'), 'Gift received: Comet Party, 149 coins');
-    assert.equal(await incomingCard.innerText(), '', 'Received gifts display artwork without receipt text');
+    assert.match(await incomingCard.innerText(), /Gift received/i); assert.match(await incomingCard.innerText(), /Comet Party/);
     assert.equal(await hostPage.locator('.zc-gift-strip').count(), 0, 'Host does not get member-only quick send controls');
     assert.equal(await hostPage.locator('.zc-gift-button').count(), 0, 'Host reception does not grant new gift-sending permission');
     assert.equal(await incomingCard.locator('button').count(), 0, 'Received gifts add no host gifting actions');
@@ -328,6 +330,6 @@ async function receiptPreviewLayouts(browser, errors) {
     const receiptLayouts = await receiptPreviewLayouts(browser, errors);
     assert.deepEqual(errors, []);
     fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify({ actualArtwork: realArt ? { path: realArtPath, bytes: realArt.length, width: 360, height: 640 } : null, layouts, receiptLayouts, checks: ['production bundle', 'native-edge fixtures only', '320/390/1280 light/dark', 'server artwork and prices', 'bordered quick tiles and selected modal gift', 'direct quick send and explicit modal Send', 'wallet failure and retry identity', 'pending/blocked/host direct-send guards', 'persisted accessible receipt snapshots', 'transfer deduplication', 'host reception', 'artwork-only borderless sent/received natural-aspect previews without padding'], pageErrors: errors }, null, 2));
-    console.log('PASS chat gifts: bordered quick gifts with direct sending, selected modal borders and explicit Send, pending/wallet/blocked/host guards, retry/deduplication, and artwork-only borderless receipts at 320/390px in both themes.');
+    console.log('PASS chat gifts: bordered quick gifts with direct sending, selected modal borders and explicit Send, pending/wallet/blocked/host guards, retry/deduplication, and bordered sent/received receipts with name, coins and person at 320/390px in both themes.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

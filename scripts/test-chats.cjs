@@ -424,7 +424,7 @@ const homeData = { hosts: [mira], stage: [mira], featured: mira, total: 1, page:
     assert.equal(await page.locator('.zc-gift-card').count(), 0, 'A gift card waits for server confirmation');
     await receive('gift.sent', { to: mira.id, gift: rose.id, idempotencyKey: (await lastSent('gift.send')).idempotencyKey });
     assert.match(await page.locator('.zc-gift-card').getAttribute('aria-label'), /Gift sent: Rose/);
-    assert.doesNotMatch(await page.locator('.zc-gift-card').innerText(), /Rose|Delivered/, 'Confirmed gifts remain artwork-only');
+    assert.match(await page.locator('.zc-gift-card').innerText(), /Gift sent[\s\S]*Rose[\s\S]*Delivered to/i, 'Confirmed gifts show their label, name and recipient');
     await settle('data.thread', { with: mira.id, messages: [{ mine: false, text: 'Thank you!', createdAt: new Date().toISOString() }] }, 'thread');
     assert.equal(await page.locator('.zc-gift-card').count(), 1, 'A confirmed gift stays in the thread across history refreshes');
     assert.equal(await page.locator('#app-notice').textContent(), 'Gift sent!');
