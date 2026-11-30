@@ -66,6 +66,8 @@ const idle = page => page.waitForFunction(()=>!__player.active);
     assert.ok(spinner.circle&&spinner.radius>0&&parseFloat(spinner.stroke)>0,'The spinner draws an actual circular ring');
     assert.notEqual(spinner.animation,'none','Normal motion animates the loading spinner');
     assert.ok(parseFloat(spinner.duration)>0,'Spinner animation has a finite nonzero duration');
+    const loadingShots=path.join(root,'artifacts','gift-loading');fs.mkdirSync(loadingShots,{recursive:true});
+    await page.screenshot({path:path.join(loadingShots,'spinner-390.png')});
     await page.emulateMedia({reducedMotion:'reduce'});
     assert.equal(await loading.locator('svg').evaluate(svg=>getComputedStyle(svg).animationName),'none','Reduced motion keeps a static loading ring');
     await page.emulateMedia({reducedMotion:'no-preference'});

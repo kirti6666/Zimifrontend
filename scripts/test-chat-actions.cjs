@@ -119,23 +119,28 @@ const at = minutes => new Date(Date.now() - minutes * 60000).toISOString();
     assert.equal(await page.locator('.zc-composer').getByRole('button', { name: 'Record voice message', exact: true }).count(), 1, 'An empty composer has one recording action beside the field');
     assert.equal(await page.locator('.zc-composer').getByRole('button', { name: 'Send message', exact: true }).count(), 0);
 
-    // Gifts sit above the composer; a tap picks the gift in the sheet and never spends coins by itself.
+    // Ready quick gifts send directly from the composer; the server owns receipts and balance changes.
     const catalog = { gifts: [{ id: id('61'), name: 'Rose', emoji: '🌹', coins: 99 }, { id: id('62'), name: 'Crown', coins: 999, mediaUrl: 'https://media.example.test/crown.png' }], packs: [], paymentsAvailable: false };
+    await receive('wallet.balance', { coins: 2000, earningsPaise: 0, reservedPaise: 0 });
     await receive('data.catalog', catalog);
     const strip = page.getByRole('group', { name: 'Quick gifts' });
     assert.match(await strip.getByRole('button').first().innerText(), /Rose[\s\S]*99/, 'Each gift shows its name and real coin price');
     assert.match(await strip.getByRole('button').last().innerText(), /Crown[\s\S]*999/);
     assert.equal(await strip.locator('img').getAttribute('src'), 'https://media.example.test/crown.png');
-    await strip.getByRole('button', { name: 'Crown, 999 coins', exact: true }).click();
+    await page.locator('#ti').fill('Keep this draft while sending a gift');
+    const catalogRequests = await page.evaluate(() => __sent.filter(message => message.type === 'catalog.load').length);
+    await strip.getByRole('button', { name: 'Send Crown, 999 coins', exact: true }).click();
     const sheet = page.getByRole('dialog', { name: 'Send a gift', exact: true });
-    await sheet.waitFor();
-    assert.equal((await last('catalog.load')) !== undefined, true, 'Opening the sheet refreshes the catalog');
-    await receive('data.catalog', catalog);
-    assert.equal(await sheet.locator('[aria-pressed="true"]').innerText(), 'Crown\n999', 'The tapped gift is chosen in the sheet');
-    assert.equal(await page.evaluate(() => Home.giftTo), mira.id);
-    assert.equal(await page.evaluate(() => __sent.filter(message => message.type === 'gift.send').length), 0, 'Only the sheet sends gifts');
+    assert.equal(await sheet.count(), 0, 'A ready quick-gift tap sends without opening the picker');
+    const giftRequest = await last('gift.send');
+    assert.equal(giftRequest.to, mira.id); assert.equal(giftRequest.gift, id('62')); assert.equal(giftRequest.coins, 999); assert.ok(giftRequest.idempotencyKey);
+    assert.equal(await page.evaluate(() => __sent.filter(message => message.type === 'gift.send').length), 1, 'The tap submits one native gift request');
+    assert.equal(await page.evaluate(() => __sent.filter(message => message.type === 'catalog.load').length), catalogRequests, 'A ready direct send uses the current server catalog');
+    assert.equal(await page.evaluate(() => S.bal), 2000, 'Direct sending waits for the authoritative balance update');
+    assert.equal(await page.locator('.zc-gift-card').count(), 0, 'Direct sending waits for the server receipt');
+    assert.equal(await page.locator('#ti').inputValue(), 'Keep this draft while sending a gift');
     assert.deepEqual(errors, []);
-    console.log('PASS chat actions: options per message, reply with quote, edit with Edited label, delete for everyone and for me, live deletes, Photo/Emoji under +, and gifts above the composer');
+    console.log('PASS chat actions: options per message, reply with quote, edit with Edited label, delete for everyone and for me, live deletes, Photo/Emoji under +, and direct quick gifts above the composer');
   } finally {
     await browser.close();
   }

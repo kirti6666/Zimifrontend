@@ -290,7 +290,10 @@ async function shot(page, name) {
     // Binzo Team Chat is intentionally read-only and cannot inherit the
     // private conversation composer on any viewport.
     await page.setViewportSize({ width: 390, height: 844 }); await receive(page, 'keyboard', { open: false });
+    const officialLoadsBefore = (await sent(page, 'official.load')).length;
     await page.evaluate(() => ZimiOfficialChat.open('chats'));
+    // Initial history loading waits for the skeleton's animation-frame paint.
+    await page.waitForFunction(before => __sent.filter(message => message.type === 'official.load').length > before, officialLoadsBefore);
     const officialLoad = (await sent(page, 'official.load')).at(-1);
     await receive(page, 'data.official', { id: 'bingo-live-official', name: 'BinzoLive', official: true, verified: true, canSend: false, messages: [{ id: 'announcement:000000000000000000000001', kind: 'announcement', senderType: 'official', body: 'Official rules and updates appear here.', createdAt: new Date().toISOString(), read: true }], total: 1, hasMore: false, before: null, unreadCount: 0, requestId: officialLoad.requestId });
     for (const [width, height, dark] of [[390, 844, false], [320, 350, true]]) {

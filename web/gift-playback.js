@@ -329,8 +329,10 @@ window.ZimiGiftPlayback=(()=>{
           art.style.setProperty('background-repeat','no-repeat','important');
         }
         const loading=item.loading=document.createElement('span');
-        loading.textContent='Loading gift…';loading.dataset.giftLoading='';
-        Object.assign(loading.style,{position:'absolute',fontSize:'14px',lineHeight:'1.4'});art.appendChild(loading);
+        loading.className='zg-playback-loading';loading.dataset.giftLoading='';
+        loading.setAttribute('role','status');loading.setAttribute('aria-label','Loading gift');loading.setAttribute('aria-busy','true');
+        loading.innerHTML='<svg class="zg-loading-spinner" viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle cx="16" cy="16" r="12" stroke-width="3"/><circle cx="16" cy="16" r="12" stroke-width="3" stroke-dasharray="24 76" stroke-linecap="round"/></svg>';
+        art.appendChild(loading);
       }else{
         const emoji=document.createElement('span');emoji.textContent=item.emoji||'🎁';art.appendChild(emoji);
       }

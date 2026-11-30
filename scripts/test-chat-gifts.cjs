@@ -26,7 +26,7 @@ const last = async (page, type) => (await sent(page, type)).at(-1);
 const sheet = page => page.getByRole('dialog', { name: 'Send a gift', exact: true });
 const strip = page => page.getByRole('group', { name: 'Quick gifts', exact: true });
 const tile = (page, gift) => sheet(page).locator('.zw-gifts>button').filter({ has: page.locator('b').filter({ hasText: new RegExp('^' + gift.name + '$') }) });
-const quick = (page, gift) => strip(page).getByRole('button', { name: `${gift.name}, ${gift.coins.toLocaleString('en-IN')} coins`, exact: true });
+const quick = (page, gift) => strip(page).getByRole('button', { name: `Send ${gift.name}, ${gift.coins.toLocaleString('en-IN')} coins`, exact: true });
 const openPicker = async (page, gift) => {
   await page.getByRole('button', { name: 'Gift', exact: true }).click();
   await receive(page, 'data.catalog', catalog);
@@ -118,6 +118,7 @@ async function directQuickGiftFlow(browser, errors) {
   assert.equal((await sent(page, 'gift.send')).length, 1, 'A quick-gift tap sends directly');
   assert.equal(attempt.to, host.id); assert.equal(attempt.gift, gifts[0].id); assert.equal(attempt.coins, gifts[0].coins); assert.ok(attempt.idempotencyKey);
   assert.equal(await sheet(page).count(), 0, 'Direct quick sending does not open the gift modal');
+  assert.equal(await quick(page, gifts[0]).isDisabled(), true, 'Quick tiles are disabled while delivery is pending');
   assert.equal(await page.locator('.zc-gift-card').count(), 0, 'A quick send waits for an authoritative receipt');
   assert.equal(await page.evaluate(() => S.bal), 10000, 'A quick tap does not invent a wallet debit');
   assert.equal(await page.locator('#ti').inputValue(), 'Keep my direct-send draft');
@@ -146,6 +147,12 @@ async function directQuickGiftFlow(browser, errors) {
   assert.equal((await sent(page, 'gift.send')).length, beforeRecharge, 'Insufficient quick-send balance offers recharge without a gift request');
   await recharge.getByRole('button', { name: 'Not now', exact: true }).click();
   if (await sheet(page).count()) await sheet(page).getByRole('button', { name: 'Close gifts', exact: true }).click();
+  await page.evaluate(() => { Object.assign(ContentLoading.wallet, { loading: true, error: 'Wallet unavailable' }); coinPaint(); });
+  await quick(page, gifts[1]).click();
+  await sheet(page).waitFor();
+  assert.equal((await sent(page, 'gift.send')).length, beforeRecharge, 'A paid quick gift with an unavailable wallet opens the picker without sending');
+  await sheet(page).getByRole('button', { name: 'Close gifts', exact: true }).click();
+  await receive(page, 'data.catalog', catalog);
   await receive(page, 'wallet.balance', { coins: 10000 });
   await receive(page, 'data.thread', { with: host.id, canSend: false, messages: [canonical] });
   assert.equal(await quick(page, gifts[0]).isDisabled(), true, 'A blocked conversation disables quick-gift tiles');

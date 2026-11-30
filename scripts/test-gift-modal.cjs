@@ -119,6 +119,8 @@ async function checkLayout(page,label){
     assert.equal(await giftButton(page,'Rose').getAttribute('aria-pressed'),'false','Changing the selected gift clears its previous selection');
     assert.equal(await dialog(page).locator('.zw-gifts>button[aria-pressed="true"]').count(),1,'The picker marks exactly one gift as selected');
     await giftButton(page,'Rose').click();await checkSelectedBorder(page,'Rose','Restored selection');
+    await page.setViewportSize({width:390,height:844});
+    await page.screenshot({path:path.join(directory,'selected-gift-390.png')});
     await page.setViewportSize({width:320,height:740});
     const send=dialog(page).getByRole('button',{name:'Send gift',exact:true});assert.equal(await send.isEnabled(),true);
     await send.click();const attempt=await last(page,'gift.send');assert.equal(attempt.gift,gifts[1].id);assert.equal(attempt.coins,123);

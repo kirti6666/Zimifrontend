@@ -261,6 +261,10 @@ keeps it identical to the original Next.js version.
   themes and embedded coin checkout unchanged. Reference gift names appear first
   when present, with all remaining real catalog gifts below. Selection reveals
   the explicit Send action; never invent gifts, prices or wallet balances.
+  Chat's bordered quick-gift row is the exception: tapping a displayed gift
+  sends it directly through the shared guarded send flow. Keep its price visible,
+  block repeated taps while pending, and retain balance checks and retry identity.
+  Historical gift receipts remain artwork-only and borderless.
 - Show the Following/Explore/For You/New Home header only on Home. Chat, Profile and
   Settings use their existing page headings and actions. Keep primary tabs
   the same size across those main screens; All Creators, Notifications and Themes
