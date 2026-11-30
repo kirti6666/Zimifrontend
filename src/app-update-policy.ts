@@ -7,7 +7,8 @@ export interface AppRelease {
 export interface UpdatePolicy { updateRequired: boolean; minimumVersionCode: number | null; release: AppRelease | null }
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const build = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 2147483647;
-const invalid = (stage: string) => Object.assign(new Error("Couldn't verify the available app version. Please try again."), { validationStage: stage });
+const checkFailure = (message: string) => Object.assign(new Error(message), { updateCheckFailure: true });
+const invalid = (stage: string) => Object.assign(checkFailure("Server issue. Couldn't verify the available app version. Please try again."), { validationStage: stage });
 /** Validate server and cached metadata identically; never accept an arbitrary download URL. */
 export function parseUpdatePolicy(value: unknown, installed: UpdateIdentity): UpdatePolicy {
   if (!object(value) || typeof value.updateRequired !== "boolean") throw invalid("policy-envelope");
@@ -40,18 +41,20 @@ export async function fetchUpdatePolicy(apiUrl: string, installed: UpdateIdentit
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => {
-      abort.abort(); reject(new Error("The version check took too long. Check your connection and retry."));
+      abort.abort(); reject(checkFailure("Connection is slow. The version check took too long. Please try again."));
     }, 12000); });
     return await Promise.race([(async () => {
       const url = `${apiUrl}/app/update-check?platform=android&versionCode=${installed.versionCode}`;
       const response = await fetch(url, { headers: { Accept: "application/json" }, credentials: "omit", redirect: "error", cache: "no-store", signal: abort.signal });
-      if (!response.ok) throw new Error("Can't check for app updates. Please try again.");
-      const body: unknown = await response.json();
+      if (!response.ok) throw checkFailure("Server issue. Can't check for app updates right now. Please try again.");
+      let body: unknown;
+      try { body = await response.json(); } catch { throw invalid("response-json"); }
       if (!object(body) || body.success !== true) throw invalid("response-envelope");
       return parseUpdatePolicy(body.data, installed);
     })(), timeout]);
   } catch (error) {
     if (error instanceof Error && "validationStage" in error) console.warn("APP_UPDATE_INVALID", error.validationStage);
-    throw error;
+    if (error instanceof Error && "updateCheckFailure" in error) throw error;
+    throw checkFailure("Connection issue. Check your internet and try again.");
   } finally { clearTimeout(timer); }
 }
