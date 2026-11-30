@@ -84,7 +84,7 @@ async function startVideoCall(page) {
     assert.equal(await page.evaluate(() => !!document.querySelector('.zr-pip video[data-zimi-local]')?.srcObject), true, 'The caller’s camera is back in the call');
     const notificationAt=await page.evaluate(()=>S.sec);
     await receive(page,'push.opened',{targetType:'thread',targetId:hostId,recipientId:memberId,category:'messages',profile:{...creator,role:'host'}});
-    assert.equal(await view(page),'thread','A conversation notification minimizes the connected call and opens its target');
+    assert.equal(await view(page),'host','A conversation notification minimizes the connected call and opens the sender profile');
     assert.equal(await page.evaluate(()=>S.bgCall?.callId),'member-call');
     assert.equal(await liveTracks(page),'audio,video','Notification navigation preserves the running microphone and camera');
     assert.equal((await sent(page,'call.end')).length,0);

@@ -468,7 +468,7 @@ async function realLogoutIsolation(page) {
 
 async function visualChecks(page) {
   const request = await loadAfter(page, () => page.locator('.zn-period-tabs').getByRole('button', { name: 'All', exact: true }).click());
-  const longNotice = { ...moreNotice, title: 'An announcement with a longer message', body: ('A longer announcement should stay readable on small screens.\n\n').repeat(30) + 'End of announcement.', targetType: 'creator', targetId: account.user.id };
+  const longNotice = { ...moreNotice, title: 'An announcement with a longer message', body: ('A longer announcement should stay readable on small screens.\n\n').repeat(30) + 'End of announcement.', targetType: 'appUpdate' };
   await result(page, request, [...notices, longNotice]);
   await stopSelecting(page);
   await button(page, 'Filter notifications').click();
@@ -512,6 +512,30 @@ async function visualChecks(page) {
     }
   }
   console.log('PASS notifications: 320/390/1280px light/dark layouts, reduced motion and screenshot artifacts');
+}
+
+async function personTargets(page) {
+  const self = await page.evaluate(() => S.user.id), sender = '507f1f77bcf86cd799439091';
+  const gift = { id: '507f1f77bcf86cd799439092', title: 'Asha sent you a gift', body: 'Asha sent Rose. Say thanks!', read: false, createdAt: new Date(now).toISOString(), audience: 'personal', category: 'gifts', targetType: 'thread', targetId: sender, actorId: sender, recipientId: self };
+  const request = await loadAfter(page, () => page.locator('.zn-period-tabs').getByRole('button', { name: 'All', exact: true }).click());
+  await result(page, request, [gift, moreNotice]);
+  const read = await requestAfter(page, 'notifications.read', () => button(page, `Open profile: ${gift.title}`).click());
+  assert.deepEqual(read.ids, [gift.id], 'Opening a person notification marks it read');
+  assert.equal(await detail(page).count(), 0, 'A person notification skips the details dialog');
+  const opened = (await sent(page, 'notifications.open')).at(-1);
+  assert.deepEqual([opened.targetType, opened.actorId], ['thread', sender], 'The bridge receives the notification target');
+  await receive(page, 'push.opened', { targetType: 'creator', targetId: sender, recipientId: self, category: 'gifts', profile: { id: sender, name: 'Asha', role: 'host', serverRole: 'host', verified: true } });
+  assert.deepEqual(await page.evaluate(() => [S.v, S.h]), ['host', sender], 'The gift sender profile opens');
+  await page.evaluate(() => go('home'));
+  await receive(page, 'push.opened', { targetType: 'thread', targetId: sender, actorId: sender, recipientId: self, category: 'messages' });
+  assert.deepEqual(await page.evaluate(() => [S.v, S.h]), ['host', sender], 'A message notification opens the sender profile');
+  await page.evaluate(() => go('home'));
+  await receive(page, 'push.opened', { targetType: 'call', targetId: '507f1f77bcf86cd799439093', actorId: '507f1f77bcf86cd799439094', recipientId: self, category: 'calls', expiresAt: new Date(now - 60000).toISOString() });
+  assert.deepEqual(await page.evaluate(() => [S.v, S.u]), ['user', '507f1f77bcf86cd799439094'], 'An ended call opens an unknown caller as a member profile');
+  await page.evaluate(() => go('home'));
+  await receive(page, 'push.opened', { targetType: 'creator', targetId: self, recipientId: self, category: 'follows' });
+  assert.notEqual(await page.evaluate(() => S.v), 'user', 'A notice about the account itself never opens it as another person');
+  console.log('PASS notifications: gift, message and call taps open the sender profile; inbox person rows skip details');
 }
 
 async function previewChecks(browser, errors) {
@@ -577,6 +601,7 @@ async function run() {
     await accountIsolation(page);
     await realLogoutIsolation(page);
     await visualChecks(page);
+    await personTargets(page);
     await previewChecks(browser, errors);
     assert.deepEqual(errors, [], 'The notification inbox has no uncaught or caught native handler errors');
   } finally {

@@ -200,6 +200,12 @@ keeps it identical to the original Next.js version.
   Do not infer online status from a welcome: approved offline hosts participate.
   Never show/replay these previews in the matching open conversation, during a
   call, after backgrounding or across account changes. Banners never mark read.
+- Tapping a notification about another person (message, gift, call, follow,
+  like, comment, creator online), in the tray or the Notifications inbox, opens
+  that person's profile (`notificationPerson` in `src/notification-target.ts`,
+  `znPerson` in `web/notifications.js`). Only a still-ringing call shows its
+  incoming stage instead; account, update, Team Chat and support notices keep
+  their own screens. The in-app chat banner still opens the conversation.
 - Private-chat history loads use `markRead=0`; acknowledge only visible incoming
   message IDs through `chat.read` while that conversation is in the foreground.
   Scrolling away, backgrounding or switching peers must not mark unseen messages.

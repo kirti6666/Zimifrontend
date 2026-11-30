@@ -22468,7 +22468,7 @@ function znRow(item){
   const id=esc(item.id),disabled=ZNotices.pending?'disabled':'',selected=ZNotices.selected.has(item.id);
   return `<article class="zh-notification ${item.read?'':'unread'} ${selected?'zn-selected':''}" data-notification-id="${id}">
     ${ZNotices.selecting?`<label class="zn-checkbox"><input type="checkbox" aria-label="Select notification: ${esc(item.title)}" ${selected?'checked':''} ${disabled} onchange="znSelection(this.closest('[data-notification-id]').dataset.notificationId,this.checked)"></label>`:''}
-    <button class="zn-notice-main" onclick="znDetails(this.closest('[data-notification-id]').dataset.notificationId)" aria-label="Open notification: ${esc(item.title)}">
+    <button class="zn-notice-main" onclick="znOpenNotice(this.closest('[data-notification-id]').dataset.notificationId)" aria-label="${znPerson(item)?'Open profile':'Open notification'}: ${esc(item.title)}">
       <span class="zn-notice-icon">${hi(item.audience==='announcements'?'broadcast':'bell',18)}</span>
       <span class="zn-notice-content"><span class="zn-notice-heading"><h3>${esc(item.title)}</h3><time datetime="${esc(item.createdAt||'')}" title="${esc(znDate(item))}">${esc(znRelative(item))}</time></span><p>${esc(item.body)}</p>${!item.read?'<span class="zn-unread-dot" aria-label="Unread"></span>':''}</span>
     </button></article>`;
@@ -22559,6 +22559,27 @@ function znRequestTarget(item){
   payload.notificationId=item.notificationId||item.id;znCloseDetail();
   if(DEMO)znRouteTarget(payload);else Native.send('notifications.open',payload);
 }
+function znPersonId(value){return typeof value==='string'&&/^[a-f\d]{24}$/i.test(value)?value:''}
+/** Mirrors notificationPerson in src/notification-target.ts. */
+function znPerson(data={}){
+  if(!['thread','call','post','creator'].includes(data.targetType))return '';
+  const person=znPersonId(data.actorId)||(['thread','creator'].includes(data.targetType)?znPersonId(data.targetId):'');
+  return person&&person!==S.user?.id?person:'';
+}
+function znOpenPerson(id,profile){
+  const known=profile?.id===id?profile:null;
+  if(known&&typeof zuRemember==='function')zuRemember(known);
+  // Both routes draw the same public profile; members keep the 'user' route.
+  const person=known||g(id);
+  const host=!!person&&(person.serverRole?person.serverRole==='host':person.host!==0&&person.role!=='sender');
+  go(host?'host':'user',id);
+}
+function znOpenNotice(id){
+  const item=Home.notifications.find(entry=>entry.id===id);if(!item)return;
+  if(!znPerson(item)){znDetails(id);return}
+  if(!item.read&&!ZNotices.pending)znUpdate(true,[id]);
+  znRequestTarget(item);
+}
 function znTargetBusy(){return ['live','broadcast','setup','precall','call','voice','dial','dialback','waiting','ring','incoming','hcall'].includes(S.v)||(typeof ZVerify!=='undefined'&&!!ZVerify.state)||!!S.connecting||!!S.inc||!!window.Room?.transition}
 function znRouteTarget(data={}){
   if(data.recipientId&&data.recipientId!==S.user?.id)return;
@@ -22572,6 +22593,9 @@ function znRouteTarget(data={}){
   }
   if(znTargetBusy()){ZNotices.pendingTarget=data;ZNotices.changed=true;return}
   ZNotices.pendingTarget=null;
+  // A message, gift, call, follow, like or comment opens that person's profile.
+  const person=znPerson(data);
+  if(person){znOpenPerson(person,data.profile);return}
   if(data.expiresAt&&Date.parse(data.expiresAt)<=Date.now()){znOpen();return}
   if(data.profile&&typeof zuRemember==='function')zuRemember(data.profile);
   const id=typeof data.targetId==='string'&&/^[a-f\d]{24}$/i.test(data.targetId)?data.targetId:'';

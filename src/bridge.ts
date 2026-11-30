@@ -26,7 +26,7 @@ import { beginUpdateActivity } from "./app-update-activity";
 import { createOfficialBridge, type OfficialWebMessage, type OfficialAppMessage } from "./official-bridge";
 import { clearDeliveredPush, dismissIncomingCallNotification, onPushTokenChange, pushDeliveryProtocol, registerPush, startPush, syncPushAccount, syncPushConversation, type PushMode, type PushStatus } from "./push";
 import { callAlertsSupported, openCallAlertSetting, readCallAlerts, type CallAlertSetting, type CallAlertStatus } from "./call-alerts";
-import { notificationTargetFrom, type NotificationTarget } from "./notification-target";
+import { notificationPerson, notificationTargetFrom, type NotificationTarget } from "./notification-target";
 import { notifyAppUpdate } from "./app-update-events";
 import { openDevicePermissionSettings, readDevicePermissions, requestDevicePermissions, type DevicePermissions } from "./device-permissions";
 import { createSupportBridge, type SupportWebMessage, type SupportAppMessage } from "./support-bridge";
@@ -988,7 +988,18 @@ export function createBridge(post: (msg: AppMessage) => void) {
     pushOpenPending = undefined;
     if (target.recipientId && target.recipientId !== accountId) return;
     const applicable = () => current(version) && sessionVersion === getSessionVersion() && revision === pushOpenRevision && sessionAvailable;
-    if (target.expiresAt && Date.parse(target.expiresAt) <= Date.now() && activeCall !== target.targetId) {
+    // Every tap about another person opens that person's profile. Only a call
+    // that is still ringing shows its Answer/Decline stage instead.
+    const person = notificationPerson(target, accountId);
+    const openPerson = async (id: string) => {
+      let profile: PublicProfile | undefined;
+      try { profile = await api.publicProfile(id); } catch { /* The profile screen loads it again and keeps Retry. */ }
+      if (applicable()) emit({ type: "push.opened", data: { targetType: "creator", targetId: id, ...(target.notificationId ? { notificationId: target.notificationId } : {}),
+        ...(target.category ? { category: target.category } : {}), ...(profile?.id === id ? { profile } : {}) } });
+    };
+    const expired = !!target.expiresAt && Date.parse(target.expiresAt) <= Date.now();
+    if (expired && activeCall !== target.targetId) {
+      if (person) return openPerson(person);
       emit({ type: "push.opened", data: { targetType: "inbox", notificationId: target.notificationId } });return;
     }
     try {
@@ -998,14 +1009,9 @@ export function createBridge(post: (msg: AppMessage) => void) {
         if (applicable()) emit({ type: "official.open", data: {} });return;
       } else if (target.targetType === "appUpdate") {
         notifyAppUpdate(false);
-      } else if (target.targetType === "thread" && target.targetId) {
-        const profile = await api.publicProfile(target.targetId);
-        if (applicable()) emit({ type: "push.opened", data: { ...target, profile } });
-        return;
-      } else if (target.targetType === "post" && target.targetId) {
-        const post = await api.notificationPost(target.targetId);
-        if (applicable()) emit({ type: "push.opened", data: { ...target, ...post } });
-        return;
+      } else if (target.targetType === "call" && target.targetId && activeCall === target.targetId) {
+        // The web restores this connected call from its minimized bar.
+        if (applicable()) emit({ type: "push.opened", data: target });return;
       } else if (target.targetType === "call" && target.targetId && !activeCall && !pendingOutgoing && !verifyCall) {
         const incoming = await api.notificationCall(target.targetId);
         if (!applicable()) return;
@@ -1013,15 +1019,22 @@ export function createBridge(post: (msg: AppMessage) => void) {
           holdCallActivity(incoming.callId);
           emit({ type: "call.incoming", data: incoming });return;
         }
-        if (target.actorId) {
-          const profile = await api.publicProfile(target.actorId);
-          if (applicable()) emit({ type: "push.opened", data: { ...target, targetType: "creator", targetId: target.actorId, profile } });
-          return;
-        }
+      }
+      if (person) return await openPerson(person);
+      if (target.targetType === "thread" && target.targetId) {
+        const profile = await api.publicProfile(target.targetId);
+        if (applicable()) emit({ type: "push.opened", data: { ...target, profile } });
+        return;
+      } else if (target.targetType === "post" && target.targetId) {
+        const post = await api.notificationPost(target.targetId);
+        if (applicable()) emit({ type: "push.opened", data: { ...target, ...post } });
+        return;
       }
       if (applicable()) emit({ type: "push.opened", data: target });
     } catch {
-      if (applicable()) emit({ type: "push.opened", data: { targetType: "inbox", notificationId: target.notificationId } });
+      if (!applicable()) return;
+      if (person) return openPerson(person);
+      emit({ type: "push.opened", data: { targetType: "inbox", notificationId: target.notificationId } });
     }
   };
   const flushNativeIncoming = async () => {

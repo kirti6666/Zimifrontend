@@ -4899,7 +4899,44 @@ test('notification call taps recheck the active incoming call and never accept a
   assert.equal(h.find('push.opened').at(-1).data.targetType, 'creator');assert.equal(h.find('push.opened').at(-1).data.profile.name, 'Missed caller');
   const count = h.count('notificationCall');
   h.push.open({ targetType: 'call', targetId: callId, recipientId: self, category: 'calls', expiresAt: new Date(0).toISOString() }); await settle();
-  assert.equal(h.count('notificationCall'), count); assert.equal(h.find('push.opened').at(-1).data.targetType, 'inbox'); h.bridge.close();
+  assert.equal(h.count('notificationCall'), count); assert.equal(h.find('push.opened').at(-1).data.targetType, 'inbox');
+  h.push.open({ targetType: 'call', targetId: callId, actorId: peer, recipientId: self, category: 'calls', expiresAt: new Date(0).toISOString() }); await settle();
+  assert.equal(h.count('notificationCall'), count, 'An expired ring is not re-read');
+  assert.deepEqual(['targetType', 'targetId', 'expiresAt'].map(key => h.find('push.opened').at(-1).data[key]), ['creator', peer, undefined], 'An expired call opens the caller profile');
+  h.bridge.close();
+});
+
+test('every notification about another person opens that person profile', async () => {
+  const h = harness(), self = '507f1f77bcf86cd799439011', peer = '507f1f77bcf86cd799439012', postId = '507f1f77bcf86cd799439013';
+  h.overrides.me = () => ({ ...account(self), requiresOnboarding: false });
+  h.overrides.publicProfile = id => ({ id, name: 'Sender', role: 'host' });
+  h.overrides.notificationPost = id => ({ ownerId: self, post: { id, kind: 'photo', url: 'https://cdn.example.test/photo.jpg' } });
+  await h.session.setSessionTokens(tokenPair()); h.bridge.handle({ type: 'ready', data: { demo: false } }); await settle();
+  const last = () => h.find('push.opened').at(-1).data;
+  for (const target of [
+    { targetType: 'thread', targetId: peer, actorId: peer, category: 'gifts' },
+    { targetType: 'thread', targetId: peer, actorId: peer, category: 'messages' },
+    { targetType: 'post', targetId: postId, actorId: peer, category: 'likes' },
+    { targetType: 'post', targetId: postId, actorId: peer, category: 'comments' },
+    { targetType: 'creator', targetId: peer, actorId: peer, category: 'follows' },
+    { targetType: 'creator', targetId: peer, actorId: peer, category: 'calls', expiresAt: new Date(Date.now() - 1000).toISOString() },
+  ]) {
+    const opened = h.find('push.opened').length;
+    h.push.open({ ...target, recipientId: self, notificationId: '507f1f77bcf86cd799439014' }); await settle();
+    assert.equal(h.find('push.opened').length, opened + 1, `${target.category} opens once`);
+    assert.deepEqual([last().targetType, last().targetId, last().profile?.name], ['creator', peer, 'Sender'], `${target.category} opens the sender profile`);
+  }
+  assert.equal(h.count('notificationPost'), 0, 'A like or comment does not open the recipient post');
+  h.bridge.handle({ type: 'notifications.open', data: { targetType: 'thread', targetId: peer, actorId: peer, category: 'gifts' } }); await settle();
+  assert.deepEqual([last().targetType, last().targetId], ['creator', peer], 'An inbox gift opens the sender profile');
+  h.overrides.publicProfile = () => { throw new Error('offline'); };
+  h.push.open({ targetType: 'thread', targetId: peer, actorId: peer, recipientId: self, category: 'gifts' }); await settle();
+  assert.deepEqual([last().targetType, last().targetId, last().profile], ['creator', peer, undefined], 'The profile screen loads it again when the prefetch fails');
+  h.push.open({ targetType: 'host', targetId: self, actorId: self, recipientId: self, category: 'earningsAlerts' }); await settle();
+  assert.equal(last().targetType, 'host', 'A notice about the account itself keeps its own screen');
+  h.push.open({ targetType: 'creator', targetId: self, actorId: self, recipientId: self, category: 'follows' }); await settle();
+  assert.equal(last().targetType, 'creator'); assert.equal(last().profile, undefined, 'The account itself is never resolved as another person');
+  h.bridge.close();
 });
 
 test('automatic invitations use a strict quoted endpoint and never start or accept on wallet refresh', async () => {
