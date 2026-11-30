@@ -126,7 +126,7 @@ async function startVideoCall(page) {
     /* A host's minimized call comes back when the next caller rings, with the banner. */
     const hostPage = await open(browser, host);
     await receive(hostPage, 'call.incoming', { callId: 'first-caller', from: { id: memberId, name: 'Rahul' }, rate: 0, voice: false });
-    await button(hostPage, 'Accept').click();
+    await button(hostPage, 'Answer').click();
     await hostPage.waitForFunction(() => __sent.some(message => message.type === 'call.accept'));
     await receive(hostPage, 'call.connected', { callId: 'first-caller', rate: 0, voice: false });
     assert.equal(await view(hostPage), 'hcall');

@@ -32,10 +32,10 @@ async function checkGeometry(page, label, slots = 2) {
   });
   const fitting = await page.evaluate(() => __sent.filter(message => message.type === 'native.media.layout').at(-1).data.slots.map(slot => {
     const video = document.querySelector(`video[data-zimi-${slot.kind}]`);
-    const stage = video.parentElement.matches('.zr-call:not(.zb-previewing)>.zr-video,.ringscr.dial.is-video>.ringbg') || video.hasAttribute('data-zimi-local') && !!video.closest('.zr-call.zb-previewing');
+    const stage = video.parentElement.matches('.zr-call:not(.zb-previewing)>.zr-video,.zr-call:not(.zb-previewing) .zr-pip,.ringscr.dial.is-video>.ringbg') || video.hasAttribute('data-zimi-local') && !!video.closest('.zr-call.zb-previewing');
     return { kind: slot.kind, emitted: slot.fit, css: getComputedStyle(video).objectFit, expected: stage ? 'cover' : 'contain', native: video.hasAttribute('data-zimi-native-video'), view: S.v };
   }));
-  assert.ok(fitting.every(value => value.emitted === value.expected && value.css === value.emitted), label + ': calls fill their stage while PiP and setup Beauty retain the complete frame: ' + JSON.stringify(fitting));
+  assert.ok(fitting.every(value => value.emitted === value.expected && value.css === value.emitted), label + ': calls fill their stage and PiP while setup Beauty retains the complete frame: ' + JSON.stringify(fitting));
 }
 
 (async () => {
@@ -85,7 +85,7 @@ async function checkGeometry(page, label, slots = 2) {
     assert.ok(layout.slots.every(slot => slot.width > 0 && slot.height > 0));
     assert.equal(layout.fullScreen, true, 'A visible video call requests an edge-to-edge native viewport');
     assert.equal(layout.slots.find(slot => slot.kind === 'remote').fit, 'cover');
-    assert.equal(layout.slots.find(slot => slot.kind === 'local').fit, 'contain');
+    assert.equal(layout.slots.find(slot => slot.kind === 'local').fit, 'cover', 'The call PiP fills its window too');
     await receive(page, 'app.insets', { top: 32, right: 0, bottom: 24, left: 0 });
     await page.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector('.zr-call>.zr-top')).paddingTop) === 32);
     assert.equal(await page.evaluate(() => {

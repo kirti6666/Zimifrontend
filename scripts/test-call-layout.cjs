@@ -46,7 +46,7 @@ async function checkLayout(page, label, voice = false) {
       fullStage: Math.abs(stage.left-box.left)<1 && Math.abs(stage.top-box.top)<1 && Math.abs(stage.width-box.width)<1 && Math.abs(stage.height-box.height)<1 && Math.abs(box.width-innerWidth)<1,
       opaqueChrome: [...room.querySelectorAll('.zr-top,.zr-bottom,.zr-call-stat,.hs-target-card')].filter(el=>getComputedStyle(el).backgroundColor!=='rgba(0, 0, 0, 0)').map(el=>el.className),
       incorrectVideoFit: [...room.querySelectorAll('video')].filter(el=>{
-        const expected=el.parentElement.matches('.zr-call:not(.zb-previewing)>.zr-video')?'cover':'contain';
+        const expected=el.parentElement.matches('.zr-call:not(.zb-previewing)>.zr-video,.zr-call:not(.zb-previewing) .zr-pip')?'cover':'contain';
         return getComputedStyle(el).objectFit!==expected||getComputedStyle(el).objectPosition!=='50% 50%';
       }).map(el=>el.outerHTML),
       blurred: [room,...room.querySelectorAll('*')].filter(el=>{const style=getComputedStyle(el);return style.backdropFilter!=='none'||/blur\(/.test(style.filter)}).map(el=>el.className),

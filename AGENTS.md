@@ -236,13 +236,26 @@ keeps it identical to the original Next.js version.
   Follow members back. The member pays the host's rate after answering, with
   no entry fee, on the `incoming` ring screen; blocks still stop calls. See
   `docs/POLICIES.md`.
+- Incoming calls share one stage (`ringStage` in `web/aurora-runtime.js`) for
+  hosts (`ring`) and members (`incoming`): the caller's photo washes the top,
+  ripples around the avatar, a live dot in the "Incoming video call" chip, a red
+  Decline and a call-green Answer (#16a34a on every theme, also on the native
+  lock-screen activity and the startup surface) with a halo. Hosts get "Decline
+  with a message" (three one-tap replies; members are never charged). Calls
+  must ring while the app is closed: `BinzoFirebaseMessagingService` posts the
+  ring inside FCM's own service window, and `web/call-alerts.js` ("Get calls
+  when BinzoLive is closed") opens the phone's notification, full-screen,
+  battery and manufacturer auto-launch settings: once a week on Home when
+  something needs fixing, once a day when a host goes online, and from
+  Notification preferences.
 - Outgoing calls (`dial` and `dialback`, both drawn by `vDial`) play a ringback
   tone drawn with Web Audio (`web/call-ringback.js`, no sound file) only while
   that screen shows and the app is in the foreground; any other view silences
   it. The avatar rings and "Calling" dots in `web/call-dial.css` follow the
   tone's 3s cycle through `--dial-phase`, so redraws do not restart them.
   A video call rings over the caller's own camera, full screen (portrait frames
-  cover, landscape frames stay whole, the front camera is mirrored), with Flip,
+  cover, landscape frames stay whole; the front camera is never mirrored, in
+  the native self-view or CSS, so it matches what the other person sees), with Flip,
   Camera and Mute beside Cancel. The same `video[data-zimi-local]` moves into
   the call when it is answered; with the camera off the plain calling screen shows.
 - Calls keep going behind other screens (`web/ongoing-call.js`). Back on the
@@ -335,12 +348,16 @@ keeps it identical to the original Next.js version.
   (grip, glow, three-column gift cards with tinted circles, a HOW MANY stepper
   of 1-999 with 5/10/20/50 chips, a summary card; goal chips 5K-1M plus an
   exact amount from 1,000 to 9,99,99,999 that − / + move by 10,000). Selection,
-  progress and Done use the theme accent, and corners stay 10px. The host's camera
+  progress and Done use the theme accent, and corners stay 10px. Like the member
+  gift sheet, opening Gift target and starting each call reload the live catalog
+  (a host stays online for hours); the target keeps its gift by name when an
+  admin replaced its record, and receipts count by gift ID or name. The host's camera
   retains its full source image: native Android requests 1920x1440 at 30 fps;
   the browser fallback captures 1280x720 with `resizeMode: 'none'`. Use
   `cover` on the visible video call's main stage and video dial preview so they
   fill the display without bars; preserve proportions and accept display cropping.
-  Standalone setup/beauty and PiP use `contain` to show the whole camera frame.
+  Standalone setup/beauty uses `contain` to show the whole camera frame; the
+  call PiP uses `cover` so the other person always fills that window.
   During a call the beauty dock overlays the existing full-screen local camera
   (`cover`, inset 0) instead of shrinking its video; the remote remains PiP.
   Visible native video calls remove native safe-area padding and pass the real

@@ -59,7 +59,7 @@ type QualitySnapshot = {
   sent?: number; frames?: number; encode?: number; delay?: number; bytes?: number;
   reports?: number; measurements?: number; remoteTimestamp?: number; fraction?: number; jitter?: number;
   freezes?: number; buffer?: number; emitted?: number; responses?: number; rtt?: number;
-  impairment?: number; impairedUntil?: number; latencyUntil?: number;
+  impairment?: number; impairedUntil?: number; latencyUntil?: number; warnUntil?: number;
 };
 const number = (value: unknown): number | undefined => typeof value === "number" && Number.isFinite(value) ? value : undefined;
 const increase = (value: unknown, before: unknown): number | undefined => {
@@ -482,7 +482,7 @@ export function createNativeMedia(
         const intervalLoss = before && received !== undefined && lost !== undefined && packets >= 20 ? lost / packets : undefined;
         if (stat.type === "remote-inbound-rtp") {
           let impairedUntil = Number(before?.impairedUntil || 0), impairment = Number(before?.impairment || 0);
-          let latencyUntil = Number(before?.latencyUntil || 0);
+          let latencyUntil = Number(before?.latencyUntil || 0), warnUntil = Number(before?.warnUntil || 0);
           // A collection timestamp advances even when the last RTCP report did
           // not. Prefer actual feedback counters; packet/remote timestamps are
           // the fallback, even if an optional measurement marker stays at zero.
@@ -496,20 +496,25 @@ export function createNativeMedia(
               snapshot.jitter !== undefined && before.jitter !== undefined && snapshot.jitter !== before.jitter));
           const reset = !!before && ([ [snapshot.reports, before.reports], [snapshot.measurements, before.measurements],
             [snapshot.received, before.received], [snapshot.lost, before.lost] ].some(([value, previous]) => value !== undefined && previous !== undefined && value < previous));
-          if (reset) { impairedUntil = latencyUntil = impairment = 0; }
+          if (reset) { impairedUntil = latencyUntil = warnUntil = impairment = 0; }
           if (feedback && !reset) {
             const loss = Math.max(snapshot.fraction !== undefined && snapshot.fraction >= 0 && snapshot.fraction <= 1 ? snapshot.fraction : 0, intervalLoss || 0);
             impairment = loss > .2 || stat.jitter > .2 ? 2 : loss > .08 || stat.jitter > .08 ? 1 : 0;
             impairedUntil = impairment ? now + RECEIVER_EVIDENCE_MS : 0;
             latencyUntil = stat.roundTripTime >= 1.2 ? now + RECEIVER_EVIDENCE_MS : 0;
+            // The sender adapts from 80 ms of jitter, but video jitter of 80-200 ms
+            // is ordinary on mobile data and distant relays with no visible damage.
+            // Only real loss or severe jitter warns the person on a stable line.
+            const warn = loss > .08 || stat.jitter > .2;
+            warnUntil = warn ? now + RECEIVER_EVIDENCE_MS : 0;
             freshNetwork = freshOutgoing = true;
-            if (impairment || latencyUntil) freshPoor = true;
+            if (warn || latencyUntil) freshPoor = true;
             if (impairment) outgoingPoor = true;
             if (impairment > 1) outgoingSevere = true;
           }
-          if (impairedUntil > now) heldPoor = heldOutgoingPoor = true;
-          if (latencyUntil > now) heldPoor = true;
-          Object.assign(snapshot, { impairment, impairedUntil, latencyUntil });
+          if (impairedUntil > now) heldOutgoingPoor = true;
+          if (warnUntil > now || latencyUntil > now) heldPoor = true;
+          Object.assign(snapshot, { impairment, impairedUntil, latencyUntil, warnUntil });
         }
         if (stat.type === "inbound-rtp" && before && updated) {
           const freezes = increase(snapshot.freezes, before.freezes), emitted = increase(snapshot.emitted, before.emitted), buffer = increase(snapshot.buffer, before.buffer);
@@ -519,7 +524,9 @@ export function createNativeMedia(
             // Receiving a bad picture must not reduce the picture we send.
             // A decoder/render freeze can be local CPU work or startup. Treat
             // it as a network warning only with fresh jitter/packet evidence.
-            if ((intervalLoss || 0) > .08 || emitted && buffer !== undefined && buffer / emitted > .2 ||
+            // A relayed call holds ~200-400 ms in its jitter buffer by design;
+            // only a much deeper buffer means the picture is visibly delayed.
+            if ((intervalLoss || 0) > .08 || emitted && buffer !== undefined && buffer / emitted > .4 ||
               (freezes || 0) > 0 && stat.jitter > .08) freshPoor = true;
           }
         }
@@ -537,8 +544,11 @@ export function createNativeMedia(
             }
           }
           if (sent && sent >= 20 && delay !== undefined && delay / sent > .08) {
-            outgoingPoor = freshPoor = true;
+            // A short pacer queue (e.g. bandwidth ramp-up after a keyframe) only
+            // lowers the sent quality; a long one is also shown as a warning.
+            outgoingPoor = true;
             outgoingSevere ||= delay / sent > .2;
+            if (delay / sent > .2) freshPoor = true;
           }
         }
       });

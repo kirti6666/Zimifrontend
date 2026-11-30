@@ -25,6 +25,7 @@ import { LIVE_STREAMING_ENABLED } from "./features";
 import { beginUpdateActivity } from "./app-update-activity";
 import { createOfficialBridge, type OfficialWebMessage, type OfficialAppMessage } from "./official-bridge";
 import { clearDeliveredPush, dismissIncomingCallNotification, onPushTokenChange, pushDeliveryProtocol, registerPush, startPush, syncPushAccount, syncPushConversation, type PushMode, type PushStatus } from "./push";
+import { callAlertsSupported, openCallAlertSetting, readCallAlerts, type CallAlertSetting, type CallAlertStatus } from "./call-alerts";
 import { notificationTargetFrom, type NotificationTarget } from "./notification-target";
 import { notifyAppUpdate } from "./app-update-events";
 import { openDevicePermissionSettings, readDevicePermissions, requestDevicePermissions, type DevicePermissions } from "./device-permissions";
@@ -48,6 +49,8 @@ export type WebMessage =
   | { type: "session.resume"; data: Record<string, never> }
   | { type: "data.reload"; data: Record<string, never> }
   | { type: "push.enable"; data: Record<string, never> }
+  | { type: "callAlerts.load"; data: Record<string, never> }
+  | { type: "callAlerts.open"; data: { kind: CallAlertSetting } }
   | { type: "permissions.load" | "permissions.request" | "permissions.settings" | "permissions.cancel"; data: { requestId: number } }
   | { type: "connection.check"; data: Record<string, never> }
   | { type: "home.reload"; data: HomeQuery }
@@ -175,6 +178,7 @@ export type AppMessage =
   | { type: "session.error" | "session.expired"; data: { message: string } }
   | { type: "auth.ok"; data: Account & { isNew: boolean; requestId?: number } }
   | { type: "permissions.status"; data: { permissions: DevicePermissions; requestId: number } }
+  | { type: "data.callAlerts"; data: { supported: boolean; status: CallAlertStatus | null; unavailable?: CallAlertSetting } }
   | { type: "permissions.error"; data: { message: string; requestId: number } }
   | { type: "auth.otpSent"; data: { phone: string; resendAfter: number; expiresIn: number; otpLength: number; requestId?: number } }
   | { type: "auth.error"; data: { message: string; code?: string; retryAfterSeconds?: number; action?: string; requestId?: number } }
@@ -325,7 +329,7 @@ export type AppMessage =
   | { type: "verify.error"; data: { callId: string; message: string } }
   | { type: "verify.connected"; data: { callId: string; peerId: string; initiator: false; voice: false } }
   | { type: "verify.ended"; data: { callId: string; status: string } }
-  | { type: "gift.received"; data: { gift: string; coins: number; from: string; id?: string; callId?: string; scope?: "call" | "stream" | "chat"; createdAt?: string; emittedAt?: string; diamondUnits?: number; diamondScale?: 1000000; streamId?: string; giftId?: string; giftName?: string; senderName?: string; emoji?: string; mediaUrl?: string; coverUrl?: string; durationMs?: number; senderAvatarUrl?: string; senderGender?: Gender } }
+  | { type: "gift.received"; data: { gift: string; coins: number; from: string; id?: string; quantity?: number; callId?: string; scope?: "call" | "stream" | "chat"; createdAt?: string; emittedAt?: string; diamondUnits?: number; diamondScale?: 1000000; streamId?: string; giftId?: string; giftName?: string; senderName?: string; emoji?: string; mediaUrl?: string; coverUrl?: string; durationMs?: number; senderAvatarUrl?: string; senderGender?: Gender } }
   | { type: "chat.message"; data: { from: string; name: string; avatarUrl?: string; text: string; id?: string; createdAt?: string; sequence?: number; orderAfterSequence?: number; clientId?: string; kind?: "text" | "image" | "voice" | "gift"; gift?: Message["gift"]; giftCallId?: string; imageUrl?: string; audioUrl?: string; durationMs?: number; reply?: Message["reply"]; inCall?: boolean; callId?: string; automated?: boolean } };
 
 /* Sends one message into the page. */
@@ -945,6 +949,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
   // the device decides whether it can receive it.
   let pushStatus: PushStatus = "unavailable";
   let pushSession: number | undefined;
+  let callAlertsWatched = false;
   let permissionAction: { requestId: number; document: number; sessionVersion: number; epoch: number; retired: boolean } | undefined;
   let pushOpenPending: NotificationTarget | undefined;
   let pushOpenRevision = 0;
@@ -1219,6 +1224,11 @@ export function createBridge(post: (msg: AppMessage) => void) {
     }
     if (accountId && getCachedToken() && !hostAccount?.requiresOnboarding) quietly(loadThemes(), "themes.load");
     if (pushSession === getSessionVersion() && sessionAvailable && pushStatus !== "registered") void syncPush("silent");
+    // Back from a phone settings screen opened by the calls-when-closed sheet.
+    if (callAlertsWatched && webReady) {
+      const version = epoch;
+      void readCallAlerts().then(status => { if (current(version) && webReady) emit({ type: "data.callAlerts", data: { supported: callAlertsSupported(), status } }); });
+    }
   });
   const loadLists = async () => {
     const version = epoch;
@@ -1467,6 +1477,20 @@ export function createBridge(post: (msg: AppMessage) => void) {
       case "session.resume": return restoreSession();
       case "data.reload": if (await getToken()) await loadLists(); return;
       case "push.enable": if (sessionAvailable && pushSession === getSessionVersion()) await syncPush("settings"); return;
+      // Calls-when-closed checklist. Reading is side-effect free; opening a
+      // screen re-reads the phone when the person returns to the app.
+      case "callAlerts.load": {
+        callAlertsWatched = true;
+        const status = await readCallAlerts();
+        if (current(version)) emit({ type: "data.callAlerts", data: { supported: callAlertsSupported(), status } });
+        return;
+      }
+      case "callAlerts.open": {
+        callAlertsWatched = true;
+        if (await openCallAlertSetting(msg.data.kind) || !current(version)) return;
+        emit({ type: "data.callAlerts", data: { supported: callAlertsSupported(), status: await readCallAlerts(), unavailable: msg.data.kind } });
+        return;
+      }
       case "permissions.cancel": {
         if (permissionAction?.requestId === msg.data.requestId && permissionAction.document === documentRevision &&
           permissionAction.sessionVersion === getSessionVersion() && permissionAction.epoch === version) permissionAction.retired = true;

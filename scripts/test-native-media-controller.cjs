@@ -522,6 +522,20 @@ test('stable distant-relay RTT with near-zero loss does not show poor connection
   h.controller.close(); await flush();
 });
 
+test('ordinary mobile jitter and a short pacer queue adapt video without warning a stable call', async () => {
+  for (const kind of ['jitter', 'pacer']) {
+    const h = fixture(), pc = await h.connect(); markConnected(pc);
+    for (let sample = 1; sample <= 6; sample++) {
+      // 120 ms video jitter, or a 100 ms average send delay per packet (500 packets per sample).
+      pc.stats = qualityStats({ sample, ...(kind === 'jitter' ? { jitter: .12 } : { delay: sample * 50 }) }); await h.tick(2000);
+    }
+    assert.equal(h.state().quality, 'good', `${kind}: no poor-connection warning without loss or severe delay`);
+    assert.equal(h.events.some(event => event.type === 'native.media.state' && event.data.quality === 'poor'), false, `${kind}: never flashes a warning`);
+    assert.ok(videoSender(pc).params.encodings[0].maxBitrate < 2500000 || videoSender(pc).params.encodings[0].scaleResolutionDownBy > 1, `${kind}: the sender still adapts`);
+    h.controller.close(); await flush();
+  }
+});
+
 test('extreme fresh RTT remains visible but propagation delay alone never reduces sender resolution', async () => {
   const h = fixture(), pc = await h.connect(); markConnected(pc);
   pc.stats = qualityStats({ sample: 1, rtt: 1.4 }); await h.tick(2000);

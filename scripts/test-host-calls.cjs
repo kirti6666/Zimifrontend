@@ -90,7 +90,7 @@ const shot = (page, name) => page.screenshot({ path: path.join(os.tmpdir(), `zim
     assert.match(await page.locator('.ringscr').innerText(), /User pays 50 coins\/min[\s\S]*User entry fee: 60 coins[\s\S]*diamonds/i);
     await receive('call.incoming', { callId: 'c5', from: { id: 'm5', name: 'Meera' }, voice: true, ...terms });
     assert.equal(await page.evaluate(() => S.caller.callId), 'c1', 'The ringing call keeps the screen');
-    await button('Accept').click();
+    await button('Answer').click();
     await page.waitForFunction(() => __sent.some(message => message.type === 'call.accept' && message.data.callId === 'c1'));
     await receive('call.connected', { callId: 'c1', initiator: false, peerId: 'm1', voice: false, ...terms, earlyEnds: earlyEnds(2) });
     await page.waitForFunction(() => S.v === 'hcall');

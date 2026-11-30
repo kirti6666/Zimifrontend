@@ -119,7 +119,8 @@ const ring = (callId, options = {}) => ({ callId, from: options.fromHost ? { id:
     assert.equal((await state(denied)).accepting, false);
     assert.equal((await state(denied)).live, 0);
     assert.match(await denied.locator('#app-notice').innerText(), /microphone|camera|permission/i);
-    assert.equal(await denied.getByRole('button', { name: 'Accept', exact: true }).isEnabled(), true, 'Permission failure leaves the ring retryable');
+    assert.equal(await denied.getByRole('button', { name: 'Answer', exact: true }).isEnabled(), true, 'Permission failure leaves the ring retryable');
+    assert.match(await denied.locator('.ring-error').innerText(), /microphone|camera|permission/i, 'A failed answer remains visible beside the retryable controls');
     await denied.evaluate(() => { __captureMode = 'allow'; });
     await action(denied, deniedCall, 'retry-answer');
     await awaitAccept(denied, deniedCall);

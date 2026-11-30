@@ -1662,24 +1662,56 @@ button.gpill[onclick]{cursor:pointer}
 .lgform .editinput:focus{border-color:var(--ink);box-shadow:none}
 .lgform .lgstep2,.lgform .lgp{margin:0}.lgform .wcopy{gap:6px}
 
-/* Incoming host calls share the quiet stage and expanding avatar rings in setup. */
-.ringscr.host.ring{padding:28px 24px;overflow-y:auto;overscroll-behavior:contain}
-.ringscr.host.ring .ringbg{inset:0;filter:none;transform:none;background:radial-gradient(ellipse at 50% 35%,color-mix(in srgb,var(--accent) 12%,transparent),transparent 62%)}
-.ringscr.host.ring .ringorb{animation:none;isolation:isolate;margin:10px 0}
-.ringscr.host.ring .ringorb::before,.ringscr.host.ring .ringorb::after{content:"";position:absolute;inset:-12px;z-index:-1;border:1px solid color-mix(in srgb,var(--accent) 35%,transparent);border-radius:50%;animation:host-call-ripple 2.4s ease-out infinite}
+/* Incoming calls (hosts and members) share one stage: the caller's photo washes
+   the top, the avatar ripples like a ringing phone and Answer invites the tap.
+   Colors stay on theme tokens, except the call-green Answer and red Decline. */
+.ringscr.host.ring{padding:28px 24px;overflow-y:auto;overscroll-behavior:contain;justify-content:flex-start;gap:22px}
+.ringscr.host.ring .ring-heading{display:flex;flex-direction:column;align-items:center;gap:10px;flex:none}
+.ringscr.host.ring .ring-brand{font-size:13px;font-weight:600;color:var(--muted)}
+.ringscr.host.ring .ring-identity{display:flex;flex-direction:column;align-items:center;justify-content:center;flex:1 0 auto;width:100%;padding:20px 0}
+.ringscr.host.ring .ringbg{inset:0;filter:none;transform:none;overflow:hidden;background:radial-gradient(ellipse at 50% 34%,color-mix(in srgb,var(--accent) 13%,transparent),transparent 64%)}
+.ringscr.host.ring .ringbg img{position:absolute;left:-15%;top:-12%;width:130%;height:66%;object-fit:cover;filter:blur(38px) saturate(1.15);opacity:.34;
+ -webkit-mask-image:linear-gradient(#000 30%,transparent 96%);mask-image:linear-gradient(#000 30%,transparent 96%);animation:ring-wash .6s ease-out both}
+[data-theme="dark"] .ringscr.host.ring .ringbg img{opacity:.5}
+.ringscr.host.ring .ringorb{position:relative;animation:none;isolation:isolate;margin:14px 0}
+.ringscr.host.ring .ringorb .hc-identity-avatar{outline:3px solid color-mix(in srgb,var(--accent) 50%,transparent);outline-offset:4px}
+.ringscr.host.ring .ringorb::before,.ringscr.host.ring .ringorb::after{content:"";position:absolute;inset:-14px;z-index:-1;border:2px solid color-mix(in srgb,var(--accent) 42%,transparent);background:color-mix(in srgb,var(--accent) 6%,transparent);border-radius:50%;animation:host-call-ripple 2.4s ease-out infinite}
 .ringscr.host.ring .ringorb::after{animation-delay:1.2s}
-.ringscr.host.ring h2{max-width:100%;overflow-wrap:anywhere;font-size:26px;letter-spacing:-.7px;line-height:1.2;margin-top:28px}
-.ringscr.host.ring .ringeye{font-size:10px;letter-spacing:.09em;margin-bottom:30px;border:1px solid var(--line)}
+.ringscr.host.ring h2{max-width:100%;overflow-wrap:anywhere;font-size:28px;font-weight:700;letter-spacing:-.6px;line-height:1.2;margin-top:30px}
+.ringscr.host.ring .ring-identity>p{margin-top:6px;font-size:14px;color:var(--muted)}
+.ringscr.host.ring .ringeye{font-size:15px;font-weight:600;letter-spacing:0;text-transform:none;margin:0;padding:7px 14px;border:1px solid var(--line);background:color-mix(in srgb,var(--surface) 82%,transparent);gap:8px;color:var(--ink)}
+.ringscr.host.ring .ringeye i{width:8px;height:8px;background:var(--online);animation:ringPulse 1s ease-in-out infinite}
+.ringscr.host.ring .ringeye svg{color:var(--muted)}
 .ringscr.host.ring .ringearn{margin-top:18px;border-color:color-mix(in srgb,var(--accent) 28%,transparent)}
 .ringscr.host.ring .ringfee{max-width:280px;line-height:1.5}
-.ringscr.host.ring .ringact{gap:64px;margin-top:54px}
-.ringscr.host.ring .rbtn{color:var(--muted)}
-.ringscr.host.ring .accept,.ringscr.host.ring .voiceend{width:60px;height:60px;transition:transform .18s,opacity .18s}
-.ringscr.host.ring .accept:active,.ringscr.host.ring .voiceend:active{transform:scale(.94)}
+.ringscr.host.ring .ringact{gap:clamp(40px,16vw,84px);margin:0;flex:none;align-items:flex-start}
+.ringscr.host.ring .accept,.ringscr.host.ring .voiceend{width:80px;height:80px;transition:transform .18s,opacity .18s;animation:none}
+.ringscr.host.ring .accept{position:relative;isolation:isolate}
+/* Answer is call green on every theme (as on the native ring and notification); Decline stays red. */
+.ringscr.host.ring .ringact .accept{background:#16a34a;color:#fff}
+.ringscr.host.ring .accept::before{content:"";position:absolute;inset:0;z-index:-1;background:inherit;border-radius:50%;animation:ring-answer-halo 1.6s ease-out infinite}
+.ringscr.host.ring .accept:disabled::before{display:none}
+.ringscr.host.ring .rbtn{gap:12px;font-size:14px;font-weight:600;color:var(--ink);min-width:104px}
+.ringscr.host.ring .ring-feedback{margin-top:20px;max-width:320px}
+.ringscr.host.ring .ring-connecting-note{display:block;font-size:13px;line-height:1.5;margin:0}
+.ringscr.host.ring .ring-error{color:var(--red)}
+.ringscr.host.ring .ring-spinner{width:26px;height:26px;border:2px solid rgb(255 255 255 / .35);border-top-color:#fff;border-radius:50%;animation:incoming-spin .8s linear infinite}
+.ringscr.host.ring button:focus-visible{outline:3px solid var(--ink);outline-offset:5px}
+.ringscr.host.ring .accept:active,.ringscr.host.ring .voiceend:active{transform:scale(.92)}
 .ringscr.host.ring .accept:disabled{opacity:.6;animation:none;cursor:wait}
+/* Decline with a message (hosts): a quiet toggle, then three one-tap replies. */
+.ringscr.host.ring .ring-replies{display:flex;flex-direction:column;align-items:center;gap:10px;flex:none;width:100%;max-width:340px;margin-top:-4px}
+.ringscr.host.ring .ring-reply-toggle{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:10px 16px;border:0;background:none;color:var(--muted);font-size:14px;font-weight:600}
+.ringscr.host.ring .ring-reply-list{display:flex;flex-direction:column;gap:8px;width:100%;animation:ring-replies .18s ease-out both}
+.ringscr.host.ring .ring-reply-list button{min-height:44px;padding:11px 14px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font-size:14px;font-weight:500;text-align:left;transition:transform .12s}
+.ringscr.host.ring .ring-reply-list button:active{transform:scale(.98)}
 .ring-connecting-note{font-size:11px;color:var(--muted);margin-top:22px}
-@keyframes host-call-ripple{from{transform:scale(.92);opacity:.7}to{transform:scale(1.4);opacity:0}}
-@media(max-height:600px){.ringscr.host.ring{justify-content:flex-start;padding-top:32px}.ringscr.host.ring .ringeye{margin-bottom:18px}.ringscr.host.ring .ringact{margin-top:28px}.ringscr.host.ring h2{margin-top:16px}}
-@media(prefers-reduced-motion:reduce){.ringscr.host.ring .ringorb::before,.ringscr.host.ring .ringorb::after,.ringscr.host.ring .ringeye i,.ringscr.host.ring .accept{animation:none}.ringscr.host.ring .ringorb::after{display:none}.ringscr.host.ring .accept,.ringscr.host.ring .voiceend{transition:none}}
+@keyframes host-call-ripple{from{transform:scale(.92);opacity:.8}to{transform:scale(1.5);opacity:0}}
+@keyframes ring-answer-halo{from{transform:scale(1);opacity:.45}to{transform:scale(1.5);opacity:0}}
+@keyframes ring-wash{from{opacity:0}}
+@keyframes ring-replies{from{opacity:0;transform:translateY(6px)}}
+@keyframes incoming-spin{to{transform:rotate(360deg)}}
+@media(max-height:600px){.ringscr.host.ring{padding-top:20px;gap:16px}.ringscr.host.ring .ring-identity{padding:10px 0}.ringscr.host.ring h2{margin-top:18px}.ringscr.host.ring .ringorb .hc-identity-avatar{width:92px!important;height:92px!important}.ringscr.host.ring .ring-feedback{margin-top:12px}.ringscr.host.ring .accept,.ringscr.host.ring .voiceend{width:68px;height:68px}}
+@media(prefers-reduced-motion:reduce){.ringscr.host.ring .ringorb::before,.ringscr.host.ring .ringorb::after,.ringscr.host.ring .ringeye i,.ringscr.host.ring .accept,.ringscr.host.ring .accept::before,.ringscr.host.ring .ring-spinner,.ringscr.host.ring .ringbg img,.ringscr.host.ring .ring-reply-list{animation:none}.ringscr.host.ring .ringorb::after,.ringscr.host.ring .accept::before{display:none}.ringscr.host.ring .accept,.ringscr.host.ring .voiceend{transition:none}}
 /* A member who is short of coins can add them from the ring screen. */
 .ring-add-coins{margin-top:12px;padding:9px 16px;min-height:40px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font-size:12px;font-weight:600}

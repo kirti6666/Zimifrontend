@@ -10,6 +10,15 @@ internal object BinzoNotificationPolicy {
   val categories = setOf("calls", "messages", "likes", "comments", "gifts", "appUpdates", "liveAlerts", "earningsAlerts", "announcements")
   private val id = Regex("^[a-fA-F0-9]{24}$")
   fun validId(value: String?) = value != null && id.matches(value)
+  fun preservesAccountPreferences(currentOwner: String?, nextOwner: String?): Boolean = validId(nextOwner) && currentOwner == nextOwner
+  fun callNotificationTag(recipient: String?, callId: String?): String? =
+    if (validId(recipient) && validId(callId)) "binzo.call:$recipient:$callId" else null
+  fun callerAvatarUrl(value: String?): String? {
+    if (value == null || value.length > 2048 || value.any { it.isWhitespace() || it.isISOControl() }) return null
+    return runCatching { java.net.URI(value).takeIf {
+      it.scheme == "https" && !it.host.isNullOrBlank() && it.rawUserInfo == null && it.rawFragment == null
+    }?.toASCIIString() }.getOrNull()
+  }
   /** A process-local screen hint. A paused/destroyed activity cannot keep it. */
   class VisibleConversation {
     private var foreground = false

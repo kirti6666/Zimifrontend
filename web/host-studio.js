@@ -1,7 +1,7 @@
 /* Host targets track member gift spending from accepted receipts. They are not
    host earnings; confirmed Diamond rewards and eligibility belong to Wallet. */
 const HostStudio = {
-  sheet: '', goal: 1000000, goalDraft: null, giftId: '', giftCount: 10, giftScroll: 0,
+  sheet: '', goal: 1000000, goalDraft: null, giftId: '', giftName: '', giftCount: 10, giftScroll: 0,
   receivedCoins: 0, received: Object.create(null), giftNames: Object.create(null),
   receipts: new Set(), lastView: '', accountId: '', focus: '', opener: null, mounted: null, openedAt: 0
 };
@@ -16,7 +16,9 @@ function hsAllowed() { return ['setup', 'hcall'].includes(S.v) && isApprovedHost
 function hsCatalog() { return Array.isArray(Home.gifts) ? Home.gifts : []; }
 function hsTargetGift() {
   const gifts = hsCatalog();
-  return gifts.find(gift => gift.id === HostStudio.giftId) || gifts[0] || null;
+  // A refreshed catalog can replace the chosen gift's record (an admin re-upload):
+  // the target stays the same gift by name and then shares its current ID.
+  return gifts.find(gift => gift.id === HostStudio.giftId) || (HostStudio.giftName && gifts.find(gift => gift.name === HostStudio.giftName)) || gifts[0] || null;
 }
 function hsGiftArt(gift) {
   const src = gift && giftStillUrl(gift.name, gift.mediaUrl, gift.coverUrl);
@@ -24,7 +26,9 @@ function hsGiftArt(gift) {
 }
 function hsGiftProgress(gift = hsTargetGift()) {
   if (!gift) return 0;
-  return (HostStudio.received[gift.id] || 0) + (HostStudio.giftNames[gift.name] || 0);
+  // Every receipt is counted under its gift ID and its name, so a gift whose
+  // record was replaced mid-session still counts toward the same target.
+  return Math.max(HostStudio.received[gift.id] || 0, HostStudio.giftNames[gift.name] || 0);
 }
 /* Short coin amounts such as 5K, 500K and 1.25M, as on the reference goal chips. */
 function hsCompact(value) {
@@ -57,7 +61,9 @@ function hsOpenSheet(kind) {
   HostStudio.opener = active?.getAttribute('aria-label') || active?.getAttribute('data-hs-focus') || null;
   HostStudio.focus = 'close'; HostStudio.sheet = kind; HostStudio.openedAt = Date.now(); HostStudio.giftScroll = 0;
   if (typeof Room !== 'undefined') Room.sheet = '';
-  if (kind === 'gift-target' && !DEMO && !hsCatalog().length && !contentPending('catalog') && !ContentLoading.catalog.error) {
+  // Like the member gift sheet, choosing a target always reads the live catalog,
+  // so a host who stayed online never picks an archived or replaced gift.
+  if (kind === 'gift-target' && !DEMO && !contentPending('catalog')) {
     contentStart('catalog'); Native.send('catalog.load');
   }
   r(); hsAfter();
@@ -127,8 +133,9 @@ function hsGoalCommit(input) {
   HostStudio.goal = typed; HostStudio.goalDraft = null; input.value = n(typed);
 }
 function hsChooseGift(id, open = false) {
-  if (!hsAllowed() || !hsCatalog().some(gift => gift.id === id)) return;
-  HostStudio.giftId = id;
+  const chosen = hsCatalog().find(gift => gift.id === id);
+  if (!hsAllowed() || !chosen) return;
+  HostStudio.giftId = id; HostStudio.giftName = chosen.name;
   if (open) { hsOpenSheet('gift-target'); HostStudio.focus = `gift-${id}`; hsAfter(); }
   else { HostStudio.focus = `gift-${id}`; hsPaintSheet(); }
 }
@@ -278,7 +285,7 @@ function hsReceiveGift(data) {
   const name = data.giftName || gift?.name || (typeof data.gift === 'string' ? data.gift : '');
   const quantity = Math.max(1, Math.min(100, Math.floor(Number(data.quantity) || 1)));
   if (id) HostStudio.received[id] = (HostStudio.received[id] || 0) + quantity;
-  else if (name) HostStudio.giftNames[name] = (HostStudio.giftNames[name] || 0) + quantity;
+  if (name) HostStudio.giftNames[name] = (HostStudio.giftNames[name] || 0) + quantity;
   hsPaintTargets();
 }
 function hsResetProgress() {
@@ -286,7 +293,7 @@ function hsResetProgress() {
 }
 function hsReset() {
   window.ZimiBeauty?.compare?.(false);
-  hsResetProgress(); Object.assign(HostStudio, { sheet: '', goal: 1000000, goalDraft: null, giftId: '', giftCount: 10, focus: '', opener: null, mounted: null, lastView: '', cardDraft:'',cardSaving:false,cardPreparing:false,cardPrepareId:null,cardError:'',cardRequestId:null });
+  hsResetProgress(); Object.assign(HostStudio, { sheet: '', goal: 1000000, goalDraft: null, giftId: '', giftName: '', giftCount: 10, focus: '', opener: null, mounted: null, lastView: '', cardDraft:'',cardSaving:false,cardPreparing:false,cardPrepareId:null,cardError:'',cardRequestId:null });
 }
 function hsAfter() {
   const panel = HostStudio.sheet === 'appearance' ? document.querySelector('[data-zimi-beauty-panel]') : null;
@@ -325,11 +332,20 @@ document.addEventListener('keydown', event => {
 });
 document.addEventListener('aurora:navigate', () => {
   window.ZimiBeauty?.compare?.(false);
-  if (S.v === 'hcall' && HostStudio.lastView !== 'hcall') { hsResetProgress(); hsPaintTargets(); }
+  const entered = S.v === 'hcall' && HostStudio.lastView !== 'hcall';
+  if (entered) { hsResetProgress(); hsPaintTargets(); }
   HostStudio.lastView = S.v; HostStudio.sheet = ''; HostStudio.focus = ''; HostStudio.mounted = null;
-  if (S.v === 'hcall' && !DEMO && !hsCatalog().length && !contentPending('catalog')) { contentStart('catalog'); Native.send('catalog.load'); }
+  // Each call starts from the live catalog: a target gift archived or replaced
+  // while the host stayed online would never match the member's gifts, and the
+  // server refuses to share an inactive target gift with the member.
+  if (entered && !DEMO && !contentPending('catalog')) { contentStart('catalog'); Native.send('catalog.load'); }
 });
-Native.on('data.catalog', () => { if (HostStudio.sheet === 'gift-target' && S.v === 'setup') r(); });
+Native.on('data.catalog', () => {
+  const current = hsTargetGift();
+  if (current && HostStudio.giftId && current.id !== HostStudio.giftId && current.name === HostStudio.giftName) HostStudio.giftId = current.id;
+  if (S.v === 'hcall') hsPaintTargets();
+  if (HostStudio.sheet === 'gift-target' && S.v === 'setup') r();
+});
 Native.on('operation.error', data => { if (data.action === 'catalog.load' && HostStudio.sheet === 'gift-target' && S.v === 'setup') r(); });
 Native.on('session', data => { if (HostStudio.accountId !== data.user?.id) { hsReset(); HostStudio.accountId = data.user?.id || ''; } });
 ['session.none', 'session.expired'].forEach(type => Native.on(type, () => { hsReset(); HostStudio.accountId = ''; }));

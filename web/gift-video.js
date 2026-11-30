@@ -76,31 +76,49 @@ const giftVideoFragment=`
     gl_FragColor=vec4(min(foreground,vec3(alpha))*source.a,alpha*source.a);
   }`;
 
-function giftScreenColor(video,sample){
+/* Reads the frame's 24 perimeter samples. `relaxed` accepts a darker or
+   compressed screen that a partly covered border shows on fewer samples.
+   With `report`, also returns how many opaque samples look green at all, so the
+   caller can hold back a frame that would show an un-keyed screen. */
+function giftScreenColor(video,sample,relaxed=false,report=false){
   const context=sample.getContext('2d',{willReadFrequently:true});
   if(!context)return null;
   context.clearRect(0,0,24,24);
   context.drawImage(video,0,0,24,24);
-  const pixels=context.getImageData(0,0,24,24).data,candidates=[];
+  const pixels=context.getImageData(0,0,24,24).data,candidates=[],tint=[0,0,0];
+  let greenish=0;
   for(const position of [1,5,10,14,18,22]){
     [[position,1],[22,position],[position,22],[1,position]].forEach(([x,y],side)=>{
-      const offset=(y*24+x)*4,rgb=Array.from(pixels.subarray(offset,offset+3),value=>value/255);
-      if(pixels[offset+3]>240&&rgb[1]-Math.max(rgb[0],rgb[2])>=.12)candidates.push({rgb,side});
+      const offset=(y*24+x)*4,rgb=Array.from(pixels.subarray(offset,offset+3),value=>value/255),dominance=rgb[1]-Math.max(rgb[0],rgb[2]);
+      if(pixels[offset+3]>240&&dominance>=.06&&rgb[1]>=.25){greenish++;rgb.forEach((value,channel)=>{tint[channel]+=value})}
+      if(pixels[offset+3]>240&&(relaxed?dominance>=.08&&rgb[1]>=.25:dominance>=.12))candidates.push({rgb,side});
     });
   }
+  const result=color=>report?{color,greenish,tint:greenish?tint.map(value=>value/greenish):null}:color;
   // A broad, consistent perimeter avoids mistaking a green foreground object
   // for the backdrop, and tolerates artwork crossing one or more corners.
-  if(candidates.length<12)return null;
+  const needed=relaxed?8:12;
+  if(candidates.length<needed)return result(null);
   const median=[0,1,2].map(channel=>candidates.map(item=>item.rgb[channel]).sort((a,b)=>a-b)[Math.floor(candidates.length/2)]);
-  const screen=candidates.filter(item=>item.rgb.reduce((sum,value,channel)=>sum+(value-median[channel])**2,0)<.035);
-  if(screen.length<12||new Set(screen.map(item=>item.side)).size<2)return null;
-  return [0,1,2].map(channel=>screen.reduce((sum,item)=>sum+item.rgb[channel],0)/screen.length);
+  const screen=candidates.filter(item=>item.rgb.reduce((sum,value,channel)=>sum+(value-median[channel])**2,0)<(relaxed?.06:.035));
+  if(screen.length<needed||new Set(screen.map(item=>item.side)).size<2)return result(null);
+  return result([0,1,2].map(channel=>screen.reduce((sum,item)=>sum+item.rgb[channel],0)/screen.length));
+}
+/* True when a WebM's alpha channel was not honored by this WebView's decoder:
+   its border then arrives opaque and green instead of transparent. */
+function giftAlphaIgnored(video){
+  try{
+    const sample=document.createElement('canvas');sample.width=sample.height=24;
+    const ignored=!!giftScreenColor(video,sample,true);
+    sample.width=sample.height=1;
+    return ignored;
+  }catch{return false}
 }
 
 function createGiftVideoRenderer(canvas,video){
   const gl=canvas.getContext('webgl',{alpha:true,premultipliedAlpha:true,depth:false,stencil:false,antialias:false,preserveDrawingBuffer:false});
   if(!gl)throw new Error('Gift video compositor is unavailable');
-  let program=null,buffer=null,texture=null,sample=null,disposed=false,screen=null,samples=0;
+  let program=null,buffer=null,texture=null,sample=null,disposed=false,screen=null,samples=0,frames=0,hold=false;
   const shaders=[],initialTime=Number(video.currentTime)||0;
   const destroy=()=>{
     if(disposed)return;
@@ -157,16 +175,30 @@ function createGiftVideoRenderer(canvas,video){
       draw(){
         if(disposed||gl.isContextLost())throw new Error('Gift video compositor stopped');
         if(sample){
-          screen=giftScreenColor(video,sample);samples++;
-          if(screen){
-            const cb=-.168736*screen[0]-.331264*screen[1]+.5*screen[2],cr=.5*screen[0]-.418688*screen[1]-.081312*screen[2],strength=Math.hypot(cb,cr);
-            gl.uniform3fv(greenUniform,screen);
-            gl.uniform2f(thresholdUniform,Math.max(.02,strength*.10),Math.max(.07,strength*.40));
-            gl.uniform1f(keyedUniform,1);
+          // Sample every opening frame, then every eighth, until the screen is
+          // found: black intros and artwork covering the border are common.
+          if(samples<48||frames%8===0){
+            const strict=giftScreenColor(video,sample,false,true);
+            screen=strict.color||(samples>=4?giftScreenColor(video,sample,true):null);
+            samples++;
+            const elapsed=(Number(video.currentTime)||0)-initialTime;
+            // Out of time with a green border still showing: key its average tint
+            // rather than ever showing an un-keyed green screen.
+            if(!screen&&strict.greenish>=4&&elapsed>=6)screen=strict.tint;
+            if(screen){
+              const cb=-.168736*screen[0]-.331264*screen[1]+.5*screen[2],cr=.5*screen[0]-.418688*screen[1]-.081312*screen[2],strength=Math.hypot(cb,cr);
+              gl.uniform3fv(greenUniform,screen);
+              gl.uniform2f(thresholdUniform,Math.max(.02,strength*.10),Math.max(.07,strength*.40));
+              gl.uniform1f(keyedUniform,1);
+            }
+            // Until a key exists, a frame with a green border stays hidden.
+            hold=!screen&&strict.greenish>=4;
+            // Ordinary (non-green) video keeps the original short sampling budget.
+            if(screen||!hold&&(samples>=48||elapsed>=2)){sample.width=sample.height=1;sample=null;hold=false}
           }
-          // Retry black/covered opening frames, then stop all CPU sampling.
-          if(screen||samples>=48||(Number(video.currentTime)||0)-initialTime>=2){sample.width=sample.height=1;sample=null}
+          frames++;
         }
+        if(hold){gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);return}
         gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,video);
         gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
       },

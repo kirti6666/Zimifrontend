@@ -9,8 +9,8 @@ const ts = require('typescript');
 const plugin = require('../plugins/with-notifications');
 const root = path.resolve(__dirname, '..'), owner = '507f1f77bcf86cd799439011', call = '507f1f77bcf86cd799439012';
 const plain = value => JSON.parse(JSON.stringify(value));
-function wrapper(osName = 'android', available = true) {
-  const calls = [], native = { protocol: 'binzo.push.v1', setAccount: async (...args) => calls.push(['account', ...plain(args)]), setActiveConversation: async (...args) => calls.push(['conversation', ...plain(args)]), dismissCall: async id => calls.push(['dismiss', id]) };
+function wrapper(osName = 'android', available = true, prepare = true) {
+  const calls = [], native = { protocol: 'binzo.push.v1', ...(prepare ? { prepareAccount: async id => calls.push(['prepare', id]) } : {}), setAccount: async (...args) => calls.push(['account', ...plain(args)]), setActiveConversation: async (...args) => calls.push(['conversation', ...plain(args)]), dismissCall: async id => calls.push(['dismiss', id]) };
   const cache = new Map();
   const load = relative => {
     const filename = path.resolve(root, relative);if (cache.has(filename)) return cache.get(filename).exports;
@@ -30,10 +30,13 @@ function jar(group, artifact, version) {
 }
 (async () => {
   const h = wrapper();assert.equal(h.api.pushDeliveryProtocol(), 'binzo.push.v1');
-  await h.api.syncPushAccount(owner);assert.equal(h.calls[0][2], false, 'An account-only sync cannot enable unverified category settings');
+  await h.api.syncPushAccount(owner);assert.deepEqual(h.calls[0], ['prepare', owner], 'Cold restoration preserves only native-confirmed same-owner settings');
   await h.api.syncPushAccount(owner, { pushNotifications: true, notificationPreferences: { calls: true, messages: false, earningsAlerts: false } });
   assert.equal(h.calls[1][1], owner);assert.equal(h.calls[1][2], true);assert.equal(h.calls[1][3].messages, false);assert.equal('quietHours' in h.calls[1][3], false);
-  await h.api.syncPushAccount(null);assert.equal(h.calls[2][1], null);assert.equal(h.calls[2][2], false);
+  await h.api.syncPushAccount(null);assert.deepEqual(h.calls[2], ['prepare', null]);
+  await h.api.syncPushAccount(owner, { pushNotifications: false });assert.equal(h.calls.at(-1)[0], 'account');assert.equal(h.calls.at(-1)[2], false, 'Explicit opt-out must replace saved settings');
+  await h.api.syncPushAccount('invalid');assert.deepEqual(h.calls.at(-1), ['prepare', null]);
+  const legacy = wrapper('android', true, false);await legacy.api.syncPushAccount(owner);assert.equal(legacy.calls[0][0], 'account');assert.equal(legacy.calls[0][2], false, 'Older native modules retain their safe compatibility path');
   await h.api.dismissIncomingCallNotification(call);await h.api.dismissIncomingCallNotification('invalid');assert.deepEqual(h.calls.at(-1), ['dismiss', call]);
   await h.api.syncPushConversation(owner, call);assert.deepEqual(h.calls.at(-1), ['conversation', owner, call]);
   await h.api.syncPushConversation(owner, 'invalid');assert.deepEqual(h.calls.at(-1), ['conversation', null, null]);
@@ -42,7 +45,17 @@ function jar(group, artifact, version) {
   const manifest = { application: [{ $: {} }] };plugin.configureManifest(manifest);plugin.configureManifest(manifest);
   assert.equal(manifest.application[0].receiver.length, 2);assert.equal(manifest.application[0].receiver[0].$['tools:node'], 'remove');
   const receiver = manifest.application[0].receiver[1];assert.equal(receiver.$['android:exported'], 'false');assert.ok(receiver['intent-filter'][0].action.some(action => action.$['android:name'] === 'expo.modules.notifications.NOTIFICATION_EVENT'));
-  assert.deepEqual(manifest['uses-permission'].map(item => item.$['android:name']), ['android.permission.USE_FULL_SCREEN_INTENT'], 'Only the incoming-call fullscreen permission is added');
+  assert.deepEqual(manifest['uses-permission'].map(item => item.$['android:name']), ['android.permission.USE_FULL_SCREEN_INTENT', 'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'],
+    'Only the full-screen call and battery-exemption request permissions are added');
+  // FCM's own service rings a call: Expo's service is replaced, exactly once.
+  const services = manifest.application[0].service;
+  assert.deepEqual(services.map(item => [item.$['android:name'], item.$['tools:node'] ?? null]), [['expo.modules.notifications.service.ExpoFirebaseMessagingService', 'remove'], ['.BinzoFirebaseMessagingService', null]]);
+  assert.equal(services[1].$['android:exported'], 'false');
+  assert.deepEqual(services[1]['intent-filter'][0].action.map(action => action.$['android:name']), ['com.google.firebase.MESSAGING_EVENT']);
+  // Manufacturer auto-launch screens must be visible to Android 11+ package queries.
+  assert.deepEqual(manifest.queries[0].package.map(item => item.$['android:name']), plugin.AUTOSTART_PACKAGES);
+  const kotlinAlerts = fs.readFileSync(path.join(root, 'plugins/android/BinzoCallAlerts.kt'), 'utf8');
+  for (const name of plugin.AUTOSTART_PACKAGES) assert.ok(kotlinAlerts.includes(`"${name}/`), `${name} is queried only for a screen BinzoCallAlerts opens`);
   assert.equal(manifest.application[0].activity.length, 1, 'The native ringing activity is registered once');
   const incoming = manifest.application[0].activity[0].$;
   assert.equal(incoming['android:name'], '.BinzoIncomingCallActivity');assert.equal(incoming['android:exported'], 'false');
@@ -63,6 +76,21 @@ fun main() {
  val now = 1_800_000_000_000L
  val owner = "${owner}"
  val call = "${call}"
+ check(BinzoNotificationPolicy.preservesAccountPreferences(owner, owner))
+ check(!BinzoNotificationPolicy.preservesAccountPreferences(owner, call))
+ check(!BinzoNotificationPolicy.preservesAccountPreferences(null, owner))
+ check(!BinzoNotificationPolicy.preservesAccountPreferences(owner, null))
+ check(!BinzoNotificationPolicy.preservesAccountPreferences(null, null))
+ check(!BinzoNotificationPolicy.preservesAccountPreferences("invalid", "invalid"))
+ val tag = BinzoNotificationPolicy.callNotificationTag(owner, call)
+ check(tag == "binzo.call:$owner:$call")
+ check(tag == BinzoNotificationPolicy.callNotificationTag(owner, call))
+ check(tag != BinzoNotificationPolicy.callNotificationTag(call, owner))
+ check(BinzoNotificationPolicy.callNotificationTag(null, call) == null)
+ check(BinzoNotificationPolicy.callNotificationTag(owner, "invalid") == null)
+ val avatar = "https://images.example.test/caller.jpg?signature=one&expires=two"
+ check(BinzoNotificationPolicy.callerAvatarUrl(avatar) == avatar)
+ for (bad in listOf(null, "", "http://images.example.test/a.jpg", "file:///private/avatar.jpg", "https://user:secret@images.example.test/a.jpg", "https://images.example.test/a.jpg#fragment", "https://images.example.test/a b.jpg", "https://images.example.test/" + "a".repeat(2048))) check(BinzoNotificationPolicy.callerAvatarUrl(bad) == null)
  val expires = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date(now + 30_000))
  val data = mapOf("protocol" to "binzo.push.v1", "action" to "notify", "recipientId" to owner, "category" to "calls", "targetType" to "call", "targetId" to call, "expiresAt" to expires)
  fun valid(change: Map<String,String> = emptyMap(), account: String? = owner, enabled: Boolean = true, allowed: Set<String> = setOf("calls", "messages")) = BinzoNotificationPolicy.validate(data + change, account, enabled, allowed, now)

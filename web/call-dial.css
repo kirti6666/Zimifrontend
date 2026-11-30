@@ -31,13 +31,13 @@
 .ringscr.dial .dialdock .voiceend{width:52px;height:52px}
 .ringscr.dial .dialdock .voiceend svg{width:22px;height:22px}
 /* The caller sees their own camera filling the screen while it rings. Display
-   fitting preserves proportions and the front camera is mirrored once.
+   fitting preserves proportions; the front camera keeps its normal (unmirrored) orientation.
    White type rides on scrims, as on other camera stages, and the avatar shrinks to keep
    the caller's face clear. */
 .ringscr.dial.is-video{color:#fff}
 .ringscr.dial.is-video .ringbg{background:var(--media-canvas);animation:none}
 .ringscr.dial .ringbg>:is(video,svg){position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 40%}
-.ringscr.dial .ringbg>video[data-zimi-facing=user]{transform:scaleX(-1)}
+.ringscr.dial .ringbg>video[data-zimi-facing=user]{transform:none}
 .ringscr.dial.is-video .ringbg>video{object-fit:cover!important;object-position:center}
 .dialscrim{position:absolute;inset:0;background:linear-gradient(180deg,rgb(0 0 0 / .62),rgb(0 0 0 / .28) 30%,transparent 48%,transparent 58%,rgb(0 0 0 / .62))}
 .ringscr.dial:not(.is-video) .ringbg>video{visibility:hidden}

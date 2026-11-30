@@ -232,7 +232,9 @@ window.ZimiGiftPlayback=(()=>{
             // Admin-processed WebM already contains its alpha channel. Let the
             // video compositor preserve it, including legitimate green art;
             // only legacy MP4 sources need the runtime chroma-key pass.
-            const nativeAlpha=/\.webm$/i.test(new URL(item.media).pathname);
+            // A WebView whose decoder drops the alpha channel shows the WebM's
+            // opaque green border instead: key that file like a legacy MP4.
+            const nativeAlpha=/\.webm$/i.test(new URL(item.media).pathname)&&!giftAlphaIgnored(video);
             const surface=nativeAlpha?video:(item.canvas=document.createElement('canvas'));
             surface.className=options.imageClass||'';
             surface.dataset.mediaUrl=item.media;surface.dataset.transferId=item.transferId||item.requestId||'';

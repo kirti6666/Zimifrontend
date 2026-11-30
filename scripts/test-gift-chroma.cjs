@@ -131,8 +131,26 @@ const near = (actual, expected, tolerance, label) => {
       const compressedRim = { edge: rim.read(59, 60), subject: rim.read(80, 60),
         foliage: rim.read(32, 60), backdrop: rim.read(55, 60) };
       rim.renderer.destroy();
+      // A muddy, uneven screen that the strict border check rejects must still
+      // never be shown un-keyed: frames are held, then keyed by the relaxed check.
+      const muddy = fixture(null, (context, width, height) => {
+        for (let y = 0; y < height; y += 4) for (let x = 0; x < width; x += 4) {
+          const red = 60 + (x * 7 + y * 3) % 20, blue = 55 + (x * 3 + y * 7) % 20;
+          context.fillStyle = color([red, Math.max(red, blue) + 22 + (x * 5 + y * 11) % 14, blue]);
+          context.fillRect(x, y, 4, 4);
+        }
+        context.fillStyle = 'rgb(220,100,140)'; context.fillRect(60, 40, 40, 40);
+      });
+      const muddyFirst = muddy.read(8, 8), muddyStrict = giftScreenColor(muddy.source, Object.assign(document.createElement('canvas'), { width: 24, height: 24 }));
+      for (let i = 0; i < 8; i++) muddy.draw();
+      const muddyResult = { strict: muddyStrict, first: muddyFirst, background: muddy.read(8, 8), subject: muddy.read(80, 60) };
+      muddy.renderer.destroy();
+      // WebM: an opaque green border means this decoder ignored the alpha channel.
+      const opaqueWebm = fixture([30, 200, 60]), clearWebm = fixture(null, context => { context.fillStyle = 'rgb(220,100,140)'; context.fillRect(60, 40, 40, 40); });
+      const webm = { ignored: giftAlphaIgnored(opaqueWebm.source), honored: giftAlphaIgnored(clearWebm.source) };
+      opaqueWebm.renderer.destroy(); clearWebm.renderer.destroy();
       CanvasRenderingContext2D.prototype.getImageData = readImageData;
-      return { greens, corners, delayed, passthrough, alpha, edgePixels, neutralGlow, compressedRim };
+      return { greens, corners, delayed, passthrough, alpha, edgePixels, neutralGlow, compressedRim, muddyResult, webm };
     });
 
     for (const result of results.greens) {
@@ -168,6 +186,11 @@ const near = (actual, expected, tolerance, label) => {
     near(results.compressedRim.subject, [220, 100, 140, 255], 3, 'Compressed-edge refinement preserves the pink interior');
     near(results.compressedRim.foliage, [77, 91, 45, 255], 3, 'Compressed-edge refinement preserves interior olive foliage');
     assert.equal(results.compressedRim.backdrop[3], 0, 'Backdrop adjoining the compressed edge remains transparent');
+    assert.equal(results.muddyResult.strict, null, 'The uneven fixture really fails the strict border check');
+    assert.equal(results.muddyResult.first[3], 0, `An uneven green screen is held, never shown un-keyed: ${results.muddyResult.first}`);
+    assert.equal(results.muddyResult.background[3], 0, 'An uneven green screen is keyed by the relaxed border check');
+    near(results.muddyResult.subject, [220, 100, 140, 255], 3, 'Relaxed keying preserves the subject');
+    assert.deepEqual(results.webm, { ignored: true, honored: false }, 'Only a WebM whose alpha was dropped falls back to keying');
     assert.deepEqual(errors, [], 'Renderer produces no browser errors');
     console.log('PASS gift chroma: varied green mattes, preserved foreground and alpha, soft despilled edges and neutral glow, compressed green rims, corner contamination, dark intro calibration, native dimensions, bounded CPU sampling, and repeated cleanup.');
   } finally { await browser.close(); }

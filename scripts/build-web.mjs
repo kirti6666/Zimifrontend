@@ -144,6 +144,7 @@ const page = (demo, hosted = false) =>
   read("web/all-creators.css") +
   read("web/leaderboard.css") +
   read("web/referral.css") +
+  read("web/call-alerts.css") +
   read("web/agency.css") +
   read("web/support.css") +
   read("web/official-chat.css") +
@@ -200,6 +201,7 @@ const page = (demo, hosted = false) =>
   "\n" + read("web/ongoing-call.js") +
   "\n" + read("web/host-calls.js") +
   "\n" + read("web/incoming-call.js") +
+  "\n" + read("web/call-alerts.js") +
   "\n" + read("web/host-studio.js") +
   "\n" + read("web/verification-call.js") +
   "\n" + read("web/chats.js") +

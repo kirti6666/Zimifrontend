@@ -5,6 +5,7 @@ import { SUPPORT_CATEGORIES, SUPPORT_STATUSES } from "./api/support";
 import { officialCursor, officialMessageId } from "./api/official";
 import { validNativeMediaLayout, validNativeMediaRequest } from "./native-media/protocol";
 import { validPayoutKycInput, validPayoutQuoteProof } from "./payout-verification";
+import { validCallAlertSetting } from "./call-alerts";
 
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -88,7 +89,8 @@ export function parseWebMessage(raw: string): WebMessage | null {
     case "call.nativeResult": valid = typeof d.callId === "string" && /^[a-f\d]{24}$/i.test(d.callId) && typeof d.actionId === "string" && /^[A-Za-z0-9._:-]{1,160}$/.test(d.actionId) && (d.action === "open" || d.action === "answer") && (d.outcome === "handedOff" || d.outcome === "error") && Object.keys(d).every(key=>["callId","actionId","action","outcome"].includes(key)); break;
     case "app.exit.request": case "app.launched": valid = Object.keys(d).length === 0; break;
     case "session.resume": case "data.reload": case "auth.logout": valid = true; break;
-    case "connection.check": case "wallet.load": case "transactions.load": case "push.enable": valid = Object.keys(d).length === 0; break;
+    case "connection.check": case "wallet.load": case "transactions.load": case "push.enable": case "callAlerts.load": valid = Object.keys(d).length === 0; break;
+    case "callAlerts.open": valid = validCallAlertSetting(d.kind) && Object.keys(d).every(key => key === "kind"); break;
     case "permissions.load": case "permissions.request": case "permissions.settings": case "permissions.cancel":
       valid = Number.isSafeInteger(d.requestId) && Number(d.requestId) > 0 && Object.keys(d).every(key => key === "requestId"); break;
     case "beauty.auth": valid = Number.isSafeInteger(d.requestId) && Number(d.requestId) > 0 &&

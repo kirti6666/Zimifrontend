@@ -168,6 +168,7 @@ export function connectRealtime(_initialToken: string, onEvent: (event: ServerEv
       emit("gift.received", {
         gift: string(gift.giftName) || idOf(gift.giftId) || "Gift", coins: gift.coins, from: idOf(gift.senderId),
         id: idOf(gift), streamId: idOf(gift.streamId), giftId: idOf(gift.giftId), giftName: string(gift.giftName),
+        ...(Number.isSafeInteger(gift.quantity) && Number(gift.quantity) >= 1 && Number(gift.quantity) <= 100 ? { quantity: Number(gift.quantity) } : {}),
         ...(idOf(gift.callId) ? { callId: idOf(gift.callId) } : {}),
         ...(["call", "stream", "chat"].includes(string(gift.scope)) ? { scope: string(gift.scope) } : {}),
         ...(string(gift.createdAt) ? { createdAt: string(gift.createdAt) } : {}), ...(string(gift.emittedAt) ? { emittedAt: string(gift.emittedAt) } : {}),
