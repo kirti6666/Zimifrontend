@@ -15,10 +15,12 @@ const host = { id: id(2), name: 'Host', role: 'host', serverRole: 'host', hostSt
 const gift = { id: id(3), name: 'Pink Rose Bouquet', emoji: '🌹', coins: 5, mediaUrl: origin + '/rose.mp4', coverUrl: origin + '/cover.png', durationMs: 8000 };
 const callId = id(4);
 const receive = (page, type, data) => page.evaluate(message => Native.receive(message), { type, data });
+const pageErrors = [];
 
-async function open(browser, account, reducedMotion = 'no-preference') {
+async function open(browser, account, reducedMotion = 'no-preference', options = {}) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion });
   page.setDefaultTimeout(10000);
+  page.on('pageerror', error => pageErrors.push(error.message));
   await page.route(/^https?:\/\//, route => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
@@ -30,19 +32,47 @@ async function open(browser, account, reducedMotion = 'no-preference') {
       body: video ? clip : cover,
     });
   });
-  await page.addInitScript(() => {
+  await page.addInitScript(options => {
     window.__sent = [];
+    window.__giftVideoStats = [];
     window.ReactNativeWebView = { postMessage: raw => __sent.push(JSON.parse(raw)) };
+    if (options.rafOnly) {
+      Object.defineProperty(HTMLVideoElement.prototype, 'requestVideoFrameCallback', { configurable: true, value: undefined });
+      Object.defineProperty(HTMLVideoElement.prototype, 'cancelVideoFrameCallback', { configurable: true, value: undefined });
+    }
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function(type, ...args) {
+      if (options.noWebGL && this.dataset.mediaUrl && /webgl/.test(type)) return null;
+      return getContext.call(this, type, ...args);
+    };
+    const upload = WebGLRenderingContext.prototype.texImage2D;
+    WebGLRenderingContext.prototype.texImage2D = function(...args) {
+      const result = upload.apply(this, args), video = args.at(-1);
+      if (this.canvas.dataset.mediaUrl && video instanceof HTMLVideoElement) {
+        let stats = window.__giftVideoStats.find(item => item.canvas === this.canvas);
+        if (!stats) {
+          stats = { canvas: this.canvas, video, uploads: [], draws: 0 };
+          window.__giftVideoStats.push(stats);
+        }
+        stats.uploads.push({ decoded: video.getVideoPlaybackQuality?.().totalVideoFrames ?? video.webkitDecodedFrameCount, time: video.currentTime });
+      }
+      return result;
+    };
     const draw = WebGLRenderingContext.prototype.drawArrays;
     WebGLRenderingContext.prototype.drawArrays = function(...args) {
       draw.apply(this, args);
       if (!this.canvas.dataset.mediaUrl) return;
+      const stats = window.__giftVideoStats.find(item => item.canvas === this.canvas);
+      if (stats) stats.draws++;
+      // One pixel probe verifies the matte without synchronously reading every
+      // video frame back to the CPU during the upload-scheduling checks.
+      if (stats?.draws > 1) return;
       const corner = new Uint8Array(4), center = new Uint8Array(4);
       this.readPixels(8, 8, 1, 1, this.RGBA, this.UNSIGNED_BYTE, corner);
       this.readPixels(this.canvas.width / 2, this.canvas.height / 2, 1, 1, this.RGBA, this.UNSIGNED_BYTE, center);
       window.__giftPixels = { corner: [...corner], center: [...center] };
     };
-  });
+  }, options);
   await page.goto(pathToFileURL(path.join(__dirname, '../assets/aurora.html')).href);
   await receive(page, 'session', { user: account, verification: account === host ? 'verified' : 'none', requiresOnboarding: false });
   await receive(page, 'data.home', { hosts: [host], stage: [], featured: null, total: 1, page: 1 });
@@ -55,7 +85,74 @@ async function expectKeyedVideo(page, stage, transferId) {
   const canvas = page.locator(`#${stage}[data-state="playing"] canvas[data-transfer-id="${transferId}"]`);
   await canvas.waitFor();
   assert.equal(await canvas.evaluate(el => getComputedStyle(el).objectFit), 'contain');
+  const geometry = await canvas.evaluate(el => {
+    const video = window.__giftVideoStats.find(item => item.canvas === el)?.video;
+    const stage = el.closest('[data-state="playing"]'), overlay = getComputedStyle(stage);
+    return { canvas: [el.width, el.height], video: [video?.videoWidth, video?.videoHeight],
+      pointerEvents: overlay.pointerEvents, backgroundColor: overlay.backgroundColor, backgroundImage: overlay.backgroundImage };
+  });
+  assert.ok(geometry.video.every(size => size > 0), 'The original MP4 has decoded native dimensions');
+  assert.deepEqual(geometry.canvas, geometry.video, 'The compositor keeps the actual video resolution');
+  assert.equal(geometry.pointerEvents, 'none', 'Gift playback never captures call or chat controls');
+  assert.ok(['rgba(0, 0, 0, 0)', 'transparent'].includes(geometry.backgroundColor), 'The overlay has no opaque background');
+  assert.equal(geometry.backgroundImage, 'none', 'The overlay adds no backdrop');
   await page.waitForFunction(() => __giftPixels?.corner[3] === 0 && __giftPixels.center[3] > 200 && __giftPixels.center[0] > __giftPixels.center[1]);
+}
+
+async function enqueueFixture(page, transferId) {
+  await page.evaluate(({ gift, transferId }) => {
+    window.__fallback = ZimiGiftPlayback.create({ id: 'zc-gift-playback', imageClass: 'zc-gift-playback-art', available: () => true });
+    __fallback.enqueue({ transferId, media: gift.mediaUrl, poster: gift.coverUrl });
+  }, { gift, transferId });
+}
+
+async function expectStillFallback(page) {
+  await page.locator(`#zc-gift-playback[data-state="playing"] img[src="${gift.coverUrl}"]`).waitFor();
+  assert.equal(await page.locator('#zc-gift-playback canvas, #zc-gift-playback video').count(), 0, 'A failed compositor leaves only the still cover');
+  await page.evaluate(() => { __fallback.clear(); __fallback.clear(); });
+  assert.equal(await page.locator('#zc-gift-playback').count(), 0, 'Repeated cleanup removes the fallback safely');
+}
+
+async function expectRafFrameDeduplication(browser) {
+  const page = await open(browser, member, 'no-preference', { rafOnly: true });
+  await enqueueFixture(page, 'raf-only');
+  await expectKeyedVideo(page, 'zc-gift-playback', 'raf-only');
+  assert.equal(await page.evaluate(() => typeof __giftVideoStats[0].video.requestVideoFrameCallback), 'undefined');
+  await page.waitForFunction(() => __giftVideoStats[0]?.uploads.length >= 4);
+  const baseline = await page.evaluate(() => {
+    const stats = __giftVideoStats[0], decoded = stats.video.getVideoPlaybackQuality().totalVideoFrames;
+    return { uploads: stats.uploads.length, draws: stats.draws, decoded };
+  });
+  await page.waitForFunction(baseline => {
+    const stats = __giftVideoStats[0];
+    return stats.video.getVideoPlaybackQuality().totalVideoFrames >= baseline.decoded + 12 && stats.uploads.length >= baseline.uploads + 3;
+  }, baseline);
+  const playback = await page.evaluate(baseline => {
+    const stats = __giftVideoStats[0];
+    return { uploads: stats.uploads.slice(baseline.uploads), draws: stats.draws - baseline.draws,
+      decoded: stats.video.getVideoPlaybackQuality().totalVideoFrames - baseline.decoded };
+  }, baseline);
+  assert.ok(playback.uploads.length >= 3, 'The rAF fallback presents new decoded MP4 frames');
+  assert.equal(playback.draws, playback.uploads.length, 'Each texture upload has exactly one draw');
+  assert.ok(playback.uploads.length <= playback.decoded + 1, 'Uploads follow decoded frames instead of every display refresh');
+  assert.ok(playback.uploads.length <= new Set(playback.uploads.map(item => item.decoded)).size + 1, 'The rAF fallback does not repeatedly upload the same decoded frame');
+  const paused = await page.evaluate(async () => {
+    const stats = __giftVideoStats[0];
+    const displayTicks = async count => { for (let i = 0; i < count; i++) await new Promise(requestAnimationFrame); };
+    stats.video.pause();
+    await displayTicks(4);
+    const uploads = stats.uploads.length, draws = stats.draws, decoded = stats.video.getVideoPlaybackQuality().totalVideoFrames;
+    await displayTicks(12);
+    return { uploads: stats.uploads.length - uploads, draws: stats.draws - draws,
+      decoded: stats.video.getVideoPlaybackQuality().totalVideoFrames - decoded };
+  });
+  assert.equal(paused.decoded, 0, 'The paused fixture has no new decoded frames');
+  assert.equal(paused.uploads, 0, 'Display refreshes do not re-upload a paused video frame');
+  assert.equal(paused.draws, 0, 'Display refreshes do not redraw a paused video frame');
+  await page.evaluate(() => { __fallback.clear(); __fallback.clear(); });
+  assert.equal(await page.locator('#zc-gift-playback').count(), 0);
+  assert.equal(await page.evaluate(() => __giftVideoStats.every(item => item.video.paused && !item.video.getAttribute('src'))), true, 'Cleanup stops decoding and releases video sources');
+  await page.close();
 }
 
 (async () => {
@@ -112,6 +209,29 @@ async function expectKeyedVideo(page, stage, transferId) {
     await sender.locator(`#zc-gift-playback[data-state="playing"] img[src="${gift.coverUrl}"]`).waitFor();
     assert.equal(await sender.locator('#zc-gift-playback canvas').count(), 0);
     await sender.evaluate(() => __fallback.clear());
+
+    const unavailable = await open(browser, member, 'no-preference', { noWebGL: true });
+    await enqueueFixture(unavailable, 'webgl-unavailable');
+    await expectStillFallback(unavailable);
+    assert.equal(await unavailable.evaluate(() => __giftVideoStats.length), 0, 'Unavailable WebGL never uploads the MP4');
+    await unavailable.close();
+
+    const lost = await open(browser, member);
+    await enqueueFixture(lost, 'context-lost');
+    await expectKeyedVideo(lost, 'zc-gift-playback', 'context-lost');
+    const contextLost = await lost.locator('#zc-gift-playback canvas').evaluate(canvas => {
+      const extension = canvas.getContext('webgl').getExtension('WEBGL_lose_context');
+      if (!extension) return false;
+      extension.loseContext();
+      return true;
+    });
+    assert.equal(contextLost, true, 'The test browser can simulate a lost WebGL context');
+    await expectStillFallback(lost);
+    assert.equal(await lost.evaluate(() => __giftVideoStats.every(item => item.video.paused && !item.video.getAttribute('src'))), true, 'Context loss stops and releases the video decoder');
+    await lost.close();
+
+    await expectRafFrameDeduplication(browser);
+
     await sender.emulateMedia({ reducedMotion: 'no-preference' });
     await sender.evaluate(peer => { go('host', peer); homeGifts(peer); }, host.id);
     await receive(sender, 'data.catalog', { gifts: [gift], packs: [] });
@@ -122,7 +242,8 @@ async function expectKeyedVideo(page, stage, transferId) {
     assert.equal(await sender.locator('#zc-gift-playback').count(), 0);
     await receive(sender, 'gift.sent', { ...sent, ...profileAttempt, id: id(8) });
     await expectKeyedVideo(sender, 'zc-gift-playback', id(8));
-    console.log('PASS actual MP4: static cover in lists and receipts, confirmed chat and call playback, transparent green, no duplicate, and still fallbacks');
+    assert.deepEqual(pageErrors, [], 'Playback and repeated cleanup produce no page errors');
+    console.log('PASS actual MP4: native-resolution transparent nonblocking chat/call playback, static covers, no duplicate, decoded-frame rAF updates, and still fallbacks for unavailable video/WebGL, context loss and reduced motion');
   } finally {
     await browser.close();
   }

@@ -18,6 +18,18 @@ const dialog=page=>page.getByRole('dialog',{name:'Send a gift',exact:true});
 const giftButton=(page,name)=>dialog(page).locator('.zw-gifts>button').filter({has:page.locator('b').filter({hasText:new RegExp('^'+name+'$')})});
 const themeState=page=>page.evaluate(()=>({view:S.v,theme:document.documentElement.dataset.theme,themeId:document.documentElement.dataset.themeId,dark:localStorage.getItem('zimi.darkMode')}));
 
+async function checkSelectedBorder(page,name,label){
+  const button=giftButton(page,name);
+  assert.equal(await button.getAttribute('aria-pressed'),'true',`${label}: the bordered gift is selected`);
+  const borders=await button.evaluate(node=>{
+    const style=getComputedStyle(node);
+    return ['Top','Right','Bottom','Left'].map(side=>({width:parseFloat(style['border'+side+'Width']),
+      style:style['border'+side+'Style'],color:style['border'+side+'Color']}));
+  });
+  assert.ok(borders.every(border=>border.width>=1&&border.style==='solid'&&
+    !['transparent','rgba(0, 0, 0, 0)'].includes(border.color)),`${label}: selected gift has a visible solid border on every side: ${JSON.stringify(borders)}`);
+}
+
 async function openGifts(page){
   await page.setViewportSize({width:320,height:740});
   await page.evaluate(target=>homeGifts(target),creator.id);
@@ -100,6 +112,14 @@ async function checkLayout(page,label){
     await page.evaluate(target=>go('thread',target),creator.id);await receive(page,'data.thread',{with:creator.id,canSend:true,messages:[]});
     await page.locator('#ti').fill('Keep my draft');await openGifts(page);
     await giftButton(page,'Rose').click();assert.equal(await giftButton(page,'Rose').getAttribute('aria-pressed'),'true');
+    for(const viewport of [{width:320,height:740},{width:390,height:844},{width:768,height:844}]){
+      await page.setViewportSize(viewport);await checkSelectedBorder(page,'Rose',`${viewport.width}px gift picker`);
+    }
+    await giftButton(page,'Kiss').click();await checkSelectedBorder(page,'Kiss','Changed selection');
+    assert.equal(await giftButton(page,'Rose').getAttribute('aria-pressed'),'false','Changing the selected gift clears its previous selection');
+    assert.equal(await dialog(page).locator('.zw-gifts>button[aria-pressed="true"]').count(),1,'The picker marks exactly one gift as selected');
+    await giftButton(page,'Rose').click();await checkSelectedBorder(page,'Rose','Restored selection');
+    await page.setViewportSize({width:320,height:740});
     const send=dialog(page).getByRole('button',{name:'Send gift',exact:true});assert.equal(await send.isEnabled(),true);
     await send.click();const attempt=await last(page,'gift.send');assert.equal(attempt.gift,gifts[1].id);assert.equal(attempt.coins,123);
     assert.equal(await dialog(page).count(),0,'Explicit Send closes the picker for immediate presentation');
@@ -175,6 +195,6 @@ async function checkLayout(page,label){
     assert.equal(await target.count(),0,'Android Back dismisses Gift target first');
     assert.equal(await page.evaluate(()=>S.v),'setup');
     assert.equal(await page.evaluate(()=>__sent.filter(message=>message.type==='gift.send').length),giftSends,'Setting a target never sends a gift');
-    assert.deepEqual(errors,[]);console.log('PASS gift modals: Chat four-column catalog, host Gift target reference sheet (three columns, stepper, summary), artwork, real prices, retry, scroll and focus, target quantity and Back');
+    assert.deepEqual(errors,[]);console.log('PASS gift modals: Chat four-column catalog with a visible selected border, host Gift target reference sheet (three columns, stepper, summary), artwork, real prices, retry, scroll and focus, target quantity and Back');
   }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});

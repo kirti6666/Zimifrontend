@@ -54,10 +54,26 @@ const idle = page => page.waitForFunction(()=>!__player.active);
     await page.evaluate(({origin,poster})=>__player.enqueue({transferId:'slow',media:origin+'/slow.svg',poster,durationMs:350}),{origin,poster});
     await slow.request;
     assert.deepEqual(await page.evaluate(()=>({visible:!__player.element.hidden,state:__player.active.state,started:!!__player.active.at,feedback:!!__player.element.querySelector('[data-gift-loading]')})),{visible:true,state:'loading',started:false,feedback:true},'The cold original has immediate presentation while its first response is held');
+    const loading=page.locator('#zc-gift-playback [data-gift-loading]');
+    await loading.waitFor({state:'visible'});
+    assert.equal((await loading.innerText()).trim(),'','Loading feedback contains no visible text');
+    const spinner=await loading.locator('svg').evaluate(svg=>{
+      const box=svg.getBoundingClientRect(),style=getComputedStyle(svg),circle=svg.querySelector('circle');
+      return {width:box.width,height:box.height,animation:style.animationName,duration:style.animationDuration,
+        circle:!!circle,radius:circle?.r.baseVal.value,stroke:circle?getComputedStyle(circle).strokeWidth:null};
+    });
+    assert.ok(spinner.width>=16&&Math.abs(spinner.width-spinner.height)<.5,'Loading uses a visible square SVG viewport for its circular spinner');
+    assert.ok(spinner.circle&&spinner.radius>0&&parseFloat(spinner.stroke)>0,'The spinner draws an actual circular ring');
+    assert.notEqual(spinner.animation,'none','Normal motion animates the loading spinner');
+    assert.ok(parseFloat(spinner.duration)>0,'Spinner animation has a finite nonzero duration');
+    await page.emulateMedia({reducedMotion:'reduce'});
+    assert.equal(await loading.locator('svg').evaluate(svg=>getComputedStyle(svg).animationName),'none','Reduced motion keeps a static loading ring');
+    await page.emulateMedia({reducedMotion:'no-preference'});
     await page.evaluate(()=>{window.__image=__player.active.image});
     await page.waitForTimeout(450);
     assert.equal(await page.evaluate(()=>__events.filter(event=>event.type==='start').length),0,'Poster time cannot consume or announce motion playback');
     slow.release();await playing(page,'slow');
+    assert.equal(await page.locator('#zc-gift-playback [data-gift-loading]').count(),0,'Loading ring is removed once the original artwork starts playing');
     assert.equal(await page.evaluate(()=>__player.active.image===__image),true,'The original animation replaces the poster in the same image node');
     assert.equal(await page.evaluate(()=>__decodes),0,'Playback does not wait for decoding all animation frames');
     const started=await page.evaluate(()=>__player.active.at);await idle(page);
@@ -207,6 +223,6 @@ const idle = page => page.waitForFunction(()=>!__player.active);
     await page.evaluate(()=>__player.cancel('cancel-public-image'));await publicAborted;releasePublic();
     await page.evaluate(()=>__player.clear(true));
     assert.deepEqual(errors,[]);
-    console.log('PASS shared gift playback: immediate original poster, pending promotion/late acknowledgment, priority/queue/socket dedup, cancellation races, bounded warming, no all-frame decode, exact 4K >16 MiB bytes and tappable full-surface presentation');
+    console.log('PASS shared gift playback: immediate poster and motion-aware text-free spinner, pending promotion/late acknowledgment, priority/queue/socket dedup, cancellation races, bounded warming, no all-frame decode, exact 4K >16 MiB bytes and tappable full-surface presentation');
   }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});

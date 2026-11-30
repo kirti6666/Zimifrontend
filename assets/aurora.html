@@ -2945,19 +2945,10 @@ html:root[data-theme="dark"] .zc-thread{
 .zc-call-bubble.is-missed .zc-call-icon,.zc-call-bubble.is-missed small{color:var(--theme-danger,#e5486a);opacity:1}
 
 .zc-msg-gift .zc-msg-stack{width:fit-content;max-width:min(80%,180px)}
-.zc-gift-card{width:100%;padding:8px 0;background:transparent;border:1px solid var(--line);border-radius:10px;box-shadow:none}
-.zc-gift-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:2px;padding-inline:8px}
-.zc-gift-top>span{display:flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:var(--muted)}
-.zc-gift-top>b{font-size:12px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums}
-.zc-gift-body{display:flex;flex-direction:column;align-items:center;gap:5px;min-width:0;text-align:center}
-.zc-gift-body>div{min-width:0;max-width:100%;padding-inline:8px}
+.zc-gift-card{width:100%;padding:0;background:transparent;border:0;border-radius:10px;box-shadow:none}
 .zc-gift-icon{display:flex;justify-content:center;width:100%;height:auto;font-size:44px;line-height:1}
 .zc-gift-icon>img{display:block;width:auto;height:auto;max-width:100%;max-height:144px;margin:0;object-fit:contain}
 .zc-gift-icon>span{display:grid;place-items:center;min-width:96px;min-height:96px}
-.zc-gift-body h3{font-size:14px;font-weight:650;line-height:1.3;overflow-wrap:anywhere}
-.zc-gift-value{display:inline-flex;align-items:center;gap:4px;margin-top:3px;font-size:12px;font-weight:650;color:var(--ink);font-variant-numeric:tabular-nums}
-.zc-gift-value>span{font-weight:400;color:var(--muted)}
-.zc-gift-person{margin-top:5px;padding-inline:8px;text-align:center;font-size:11px;line-height:1.4;color:var(--muted)}
 
 .zc-voice{width:100%;padding:12px 14px 14px;border-radius:20px;border-top-left-radius:6px;background:var(--surface)}
 .zc-voice-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;font-size:12px;font-weight:700;letter-spacing:.9px;text-transform:uppercase;color:var(--muted)}
@@ -11135,8 +11126,9 @@ function giftIsFree(gift){return gift?.coins===0}
 function giftPriceLabel(gift){return giftIsFree(gift)?'Free':n(gift?.coins)+' coins'}
 function giftPriceMarkup(gift,size=13){return giftIsFree(gift)?'Free':coinIcon(size)+' '+n(gift?.coins)}
 
-/* Composite the original MP4 over the app without displaying the source video.
-   Dark foliage keeps its color; pixels dominated by the screen green fade out. */
+/* Composite decoded gift frames on the GPU at their original resolution.
+   Only a tiny, bounded startup sample crosses back to the CPU. The source video
+   is never displayed, so failed processing falls back to the gift's still. */
 const giftVideoVertex=`
   attribute vec2 position;
   varying vec2 uv;
@@ -11145,85 +11137,168 @@ const giftVideoVertex=`
     gl_Position=vec4(position,0.,1.);
   }`;
 const giftVideoFragment=`
+  #ifdef GL_FRAGMENT_PRECISION_HIGH
+  precision highp float;
+  #else
   precision mediump float;
+  #endif
   varying vec2 uv;
   uniform sampler2D frame;
   uniform vec3 green;
   uniform vec2 threshold;
+  uniform vec2 texel;
+  uniform float keyed;
+  vec2 chroma(vec3 rgb){
+    return vec2(dot(rgb,vec3(-.168736,-.331264,.5)),
+                dot(rgb,vec3(.5,-.418688,-.081312)));
+  }
+  float screenAmount(vec3 rgb){
+    vec2 color=chroma(rgb),key=chroma(green);
+    // Allow modest backdrop lighting variation without treating every green
+    // leaf as screen. Chroma distance keeps other hues and neutral detail intact.
+    vec3 luma=vec3(.299,.587,.114);
+    float shade=clamp(dot(rgb,luma)/max(dot(green,luma),.0001),.65,1.);
+    float difference=distance(color,key*shade);
+    float dominance=smoothstep(.02,.08,rgb.g-max(rgb.r,rgb.b));
+    float likeness=dominance*(1.-smoothstep(threshold.x,threshold.y,difference));
+    // Neutral glows contain a measurable screen contribution. Recover that
+    // coverage too, rather than turning translucent sparkles into gray rings.
+    float contribution=clamp((rgb.g-max(rgb.r,rgb.b))/max(green.g-max(green.r,green.b),.001),0.,1.);
+    return keyed*max(likeness,contribution*smoothstep(0.,.1,likeness));
+  }
   void main(){
-    vec3 rgb=texture2D(frame,uv).rgb;
-    float excess=rgb.g-max(rgb.r,rgb.b);
-    float removed=smoothstep(threshold.x,threshold.y,excess);
+    vec4 source=texture2D(frame,uv);
+    vec3 rgb=source.rgb;
+    float removed=screenAmount(rgb);
+    float edgeSpill=0.;
+    float excess=rgb.g-(rgb.r+rgb.b)*.5;
+    // 4:2:0 video can spread screen green a couple of pixels into the subject.
+    // Refine only green-tinted pixels adjoining the matte. Non-green foreground
+    // and already-transparent background avoid the four extra texture samples.
+    if(keyed>.5&&removed<.98&&excess>.005){
+      vec3 a=texture2D(frame,uv+vec2(texel.x,0.)).rgb;
+      vec3 b=texture2D(frame,uv-vec2(texel.x,0.)).rgb;
+      vec3 c=texture2D(frame,uv+vec2(0.,texel.y)).rgb;
+      vec3 d=texture2D(frame,uv-vec2(0.,texel.y)).rgb;
+      float nearby=max(max(screenAmount(a),screenAmount(b)),max(screenAmount(c),screenAmount(d)));
+      if(nearby>.8){
+        // Compressed rims can be fully opaque. Despill them independently of
+        // alpha, preserving their coverage and the color of interior details.
+        edgeSpill=smoothstep(.8,1.,nearby)*smoothstep(.005,.025,excess);
+        // Recover coverage from the neighboring foreground color and the key,
+        // rather than eroding every green edge (which would damage green gifts).
+        vec3 foreground=a-green;
+        if(dot(b-green,b-green)>dot(foreground,foreground))foreground=b-green;
+        if(dot(c-green,c-green)>dot(foreground,foreground))foreground=c-green;
+        if(dot(d-green,d-green)>dot(foreground,foreground))foreground=d-green;
+        float coverage=clamp(dot(rgb-green,foreground)/max(dot(foreground,foreground),.0001),0.,1.);
+        removed=max(removed,nearby*(1.-coverage));
+      }
+    }
     float alpha=1.-removed;
+    // Subtract the screen contribution only at keyed edges, then output
+    // premultiplied alpha so compositing over light and dark UI has no halo.
     vec3 foreground=max(rgb-removed*green,0.);
-    foreground.g=mix(foreground.g,min(foreground.g,max(foreground.r,foreground.b)),removed);
-    gl_FragColor=vec4(min(foreground,vec3(alpha)),alpha);
+    float spill=max(smoothstep(0.,.02,removed),edgeSpill);
+    foreground.g=mix(foreground.g,min(foreground.g,(foreground.r+foreground.b)*.5),spill);
+    gl_FragColor=vec4(min(foreground,vec3(alpha))*source.a,alpha*source.a);
   }`;
 
-function giftScreenColor(video){
-  const sample=document.createElement('canvas');
-  sample.width=sample.height=16;
-  const context=sample.getContext('2d');
-  context.drawImage(video,0,0,16,16);
-  const pixels=context.getImageData(0,0,16,16).data;
-  const corners=[0,15,240,255].map(offset=>Array.from(pixels.subarray(offset*4,offset*4+3),value=>value/255));
-  const green=corners.filter(([r,g,b])=>g-Math.max(r,b)>=.15);
-  if(green.length<3)return null;
-  return [0,1,2].map(channel=>green.reduce((sum,pixel)=>sum+pixel[channel],0)/green.length);
+function giftScreenColor(video,sample){
+  const context=sample.getContext('2d',{willReadFrequently:true});
+  if(!context)return null;
+  context.clearRect(0,0,24,24);
+  context.drawImage(video,0,0,24,24);
+  const pixels=context.getImageData(0,0,24,24).data,candidates=[];
+  for(const position of [1,5,10,14,18,22]){
+    [[position,1],[22,position],[position,22],[1,position]].forEach(([x,y],side)=>{
+      const offset=(y*24+x)*4,rgb=Array.from(pixels.subarray(offset,offset+3),value=>value/255);
+      if(pixels[offset+3]>240&&rgb[1]-Math.max(rgb[0],rgb[2])>=.12)candidates.push({rgb,side});
+    });
+  }
+  // A broad, consistent perimeter avoids mistaking a green foreground object
+  // for the backdrop, and tolerates artwork crossing one or more corners.
+  if(candidates.length<12)return null;
+  const median=[0,1,2].map(channel=>candidates.map(item=>item.rgb[channel]).sort((a,b)=>a-b)[Math.floor(candidates.length/2)]);
+  const screen=candidates.filter(item=>item.rgb.reduce((sum,value,channel)=>sum+(value-median[channel])**2,0)<.035);
+  if(screen.length<12||new Set(screen.map(item=>item.side)).size<2)return null;
+  return [0,1,2].map(channel=>screen.reduce((sum,item)=>sum+item.rgb[channel],0)/screen.length);
 }
 
 function createGiftVideoRenderer(canvas,video){
-  const gl=canvas.getContext('webgl',{alpha:true,premultipliedAlpha:true,depth:false,antialias:false});
+  const gl=canvas.getContext('webgl',{alpha:true,premultipliedAlpha:true,depth:false,stencil:false,antialias:false,preserveDrawingBuffer:false});
   if(!gl)throw new Error('Gift video compositor is unavailable');
-  const destroy=()=>gl.getExtension('WEBGL_lose_context')?.loseContext();
+  let program=null,buffer=null,texture=null,sample=null,disposed=false,screen=null,samples=0;
+  const shaders=[],initialTime=Number(video.currentTime)||0;
+  const destroy=()=>{
+    if(disposed)return;
+    disposed=true;
+    if(sample){sample.width=sample.height=1;sample=null}
+    for(const shader of shaders)gl.deleteShader(shader);
+    gl.deleteTexture(texture);gl.deleteBuffer(buffer);gl.deleteProgram(program);
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+  };
   try{
-    const screen=giftScreenColor(video);
+    if(!video.videoWidth||!video.videoHeight||Math.max(video.videoWidth,video.videoHeight)>gl.getParameter(gl.MAX_TEXTURE_SIZE))throw new Error('Gift video dimensions are unsupported');
     const compile=(type,source)=>{
       const shader=gl.createShader(type);
+      shaders.push(shader);
       gl.shaderSource(shader,source);
       gl.compileShader(shader);
       if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw new Error('Gift video shader could not compile');
       return shader;
     };
     const vertex=compile(gl.VERTEX_SHADER,giftVideoVertex),fragment=compile(gl.FRAGMENT_SHADER,giftVideoFragment);
-    const program=gl.createProgram();
+    program=gl.createProgram();
     gl.attachShader(program,vertex);
     gl.attachShader(program,fragment);
     gl.linkProgram(program);
     if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw new Error('Gift video shader could not link');
     gl.deleteShader(vertex);
     gl.deleteShader(fragment);
+    shaders.length=0;
     gl.useProgram(program);
-    const buffer=gl.createBuffer();
+    buffer=gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
     gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
     const position=gl.getAttribLocation(program,'position');
     gl.enableVertexAttribArray(position);
     gl.vertexAttribPointer(position,2,gl.FLOAT,false,0,0);
-    const texture=gl.createTexture();
+    texture=gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D,texture);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
-    const dominance=screen?screen[1]-Math.max(screen[0],screen[2]):0;
-    gl.uniform3fv(gl.getUniformLocation(program,'green'),screen||[0,0,0]);
-    gl.uniform2f(gl.getUniformLocation(program,'threshold'),screen?dominance*.24:1,screen?dominance*.77:2);
+    const greenUniform=gl.getUniformLocation(program,'green'),thresholdUniform=gl.getUniformLocation(program,'threshold'),keyedUniform=gl.getUniformLocation(program,'keyed');
+    gl.uniform1i(gl.getUniformLocation(program,'frame'),0);
+    gl.uniform2f(gl.getUniformLocation(program,'texel'),2/video.videoWidth,2/video.videoHeight);
+    gl.uniform3f(greenUniform,0,1,0);
+    gl.uniform2f(thresholdUniform,.03,.12);
+    gl.uniform1f(keyedUniform,0);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
     canvas.width=video.videoWidth;
     canvas.height=video.videoHeight;
     gl.viewport(0,0,canvas.width,canvas.height);
+    sample=document.createElement('canvas');sample.width=sample.height=24;
     return {
       draw(){
-        if(gl.isContextLost())throw new Error('Gift video compositor stopped');
-        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,video);
+        if(disposed||gl.isContextLost())throw new Error('Gift video compositor stopped');
+        if(sample){
+          screen=giftScreenColor(video,sample);samples++;
+          if(screen){
+            const cb=-.168736*screen[0]-.331264*screen[1]+.5*screen[2],cr=.5*screen[0]-.418688*screen[1]-.081312*screen[2],strength=Math.hypot(cb,cr);
+            gl.uniform3fv(greenUniform,screen);
+            gl.uniform2f(thresholdUniform,Math.max(.02,strength*.10),Math.max(.07,strength*.40));
+            gl.uniform1f(keyedUniform,1);
+          }
+          // Retry black/covered opening frames, then stop all CPU sampling.
+          if(screen||samples>=48||(Number(video.currentTime)||0)-initialTime>=2){sample.width=sample.height=1;sample=null}
+        }
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,video);
         gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
       },
-      destroy(){
-        gl.deleteTexture(texture);
-        gl.deleteBuffer(buffer);
-        gl.deleteProgram(program);
-        destroy();
-      }
+      destroy
     };
   }catch(error){destroy();throw error}
 }
@@ -11355,8 +11430,9 @@ window.ZimiGiftPlayback=(()=>{
       const video=item?.video;
       if(!video)return;
       if(item.videoFrame!==undefined){
-        if(video.cancelVideoFrameCallback)video.cancelVideoFrameCallback(item.videoFrame);
+        if(item.videoUsesFrameCallback&&video.cancelVideoFrameCallback)video.cancelVideoFrameCallback(item.videoFrame);
         else cancelAnimationFrame(item.videoFrame);
+        item.videoFrame=undefined;
       }
       video.onloadeddata=video.onended=video.onerror=null;
       video.pause();video.removeAttribute('src');video.load();
@@ -11474,15 +11550,26 @@ window.ZimiGiftPlayback=(()=>{
     }
     function startVideo(item){
       const video=item.video;
+      const decodedFrame=()=>{
+        const count=video.getVideoPlaybackQuality?.().totalVideoFrames||video.webkitDecodedFrameCount;
+        return Number.isFinite(count)&&count>0?count:video.currentTime;
+      };
+      let lastFrame=decodedFrame();
+      item.videoUsesFrameCallback=typeof video.requestVideoFrameCallback==='function';
       const tick=()=>{
         if(active!==item||item.video!==video)return;
-        try{item.renderer.draw()}catch{videoStill(item);return}
+        try{
+          // Older WebViews fall back to display ticks. Reuse the last GPU frame
+          // until the decoder advances instead of uploading 24fps video at 60Hz.
+          const frame=item.videoUsesFrameCallback?video.currentTime:decodedFrame();
+          if(!video.paused&&!video.ended&&video.readyState>=2&&(item.videoUsesFrameCallback||frame!==lastFrame)){item.renderer.draw();lastFrame=frame}
+        }catch{videoStill(item);return}
         schedule();
       };
       function schedule(){
-        item.videoFrame=video.requestVideoFrameCallback?video.requestVideoFrameCallback(tick):requestAnimationFrame(tick);
+        item.videoFrame=item.videoUsesFrameCallback?video.requestVideoFrameCallback(tick):requestAnimationFrame(tick);
       }
-      video.play().then(()=>{if(active===item&&item.video===video)tick()},()=>{if(item.video===video)videoStill(item)});
+      video.play().then(()=>{if(active===item&&item.video===video)schedule()},()=>{if(item.video===video)videoStill(item)});
     }
     async function cacheCompleted(item){
       if(item.cacheFillStarted||item.corsRetried)return;
@@ -11504,7 +11591,9 @@ window.ZimiGiftPlayback=(()=>{
       clearFeedback(item);
       portal.dataset.state='playing';portal.dataset.startedAt=String(item.at);position();
       // Downloads and poster visibility do not consume motion playback time.
-      item.timer=timer=setTimeout(()=>finish(item),item.durationMs+(item.video?750:0));
+      // Video's ended event owns normal completion. A separate stall watchdog
+      // leaves room for decoder buffering without truncating the final frames.
+      item.timer=timer=setTimeout(()=>finish(item),item.video?Math.max(10000,item.durationMs+5000):item.durationMs);
       options.onStart?.(item);
       if(item.video)startVideo(item);
     }
@@ -20327,10 +20416,10 @@ function zcHostCall(id,voice){const h=g(id)||Chats.rows.find(c=>c.user.id===id)?
  hostCallMember(id,voice,{name:h?.n||h?.name,avatarUrl:h?.avatarUrl,city:h?.c||h?.city,gender:h?.gender})}
 function zcThreadLive(h){if(!h.stream)return '';const id=domId(h.id),name=first(h.n),viewers=h.stream.viewers||h.viewers;return `<section class="zc-thread-live" aria-label="${esc(name)} is live now"><span class="zc-thread-live-cover">${homeCover(h)}<b><i></i>LIVE</b></span><div class="zc-thread-live-text"><h2><span>${esc(name)} is Live Now</span><i></i></h2><p>${esc(h.stream.title||h.tag||'Streaming now')}${viewers?' · '+homeCompact(viewers)+' watching':''}</p></div><div class="zc-thread-live-actions"><button class="zc-thread-join" onclick="homeOpen('${id}')">Join Stream</button>${!isHost()&&(h.available||DEMO)?`<button class="zc-thread-call" onclick="homeCall('${id}')">${hi('vid',18)} 1:1 Call${h.rate>0?` (${n(h.rate)}c/m)`:''}</button>`:''}</div></section>`}
 function zcThreadNote(h){return `<p class="zc-thread-note">${hi('lock',13)} Never share sign-in codes or payment details${h.verified?' · Creator ID verified':''}</p>`}
-function zcGiftCard(m,h){
+function zcGiftCard(m){
  const x=m.gift||{},still=giftStillUrl(x.name,x.mediaUrl||x.image||'',x.coverUrl),quantity=Number.isSafeInteger(x.quantity)&&x.quantity>1?x.quantity:0;
  const mark=still?`<img src="${still}" alt="" loading="lazy" decoding="async">`:`<span aria-hidden="true">${x.html?giftGlyph(x.html):esc(x.emoji||String.fromCodePoint(0x1f381))}</span>`;
- return `<div class="zc-gift-card" aria-label="${m.mine?'Gift sent':'Gift received'}: ${esc(x.name||'Gift')}${quantity?', quantity '+quantity:''}, ${giftPriceLabel(x)}"><div class="zc-gift-top"><span>${hi('gift',14)} ${m.mine?'Gift sent':'Gift received'}</span>${quantity?`<b>&times;${n(quantity)}</b>`:''}</div><div class="zc-gift-body"><span class="zc-gift-icon">${mark}</span><div><h3>${esc(x.name||'Gift')}</h3><span class="zc-gift-value">${giftIsFree(x)?'Free':coinIcon(13)+' '+n(x.coins)+' <span>coins</span>'}</span></div></div><p class="zc-gift-person">${m.mine?'Delivered to':'From'} ${esc(first(h.n))}</p></div>`;
+ return `<div class="zc-gift-card" role="img" aria-label="${m.mine?'Gift sent':'Gift received'}: ${esc(x.name||'Gift')}${quantity?', quantity '+quantity:''}, ${giftPriceLabel(x)}"><span class="zc-gift-icon">${mark}</span></div>`;
 }
 function zcVoiceMemo(m){return window.ZimiChatVoice?.messageView(m)||''}
 function zcVoiceToggle(button,id){window.ZimiChatVoice?.play(id)}
@@ -20339,7 +20428,7 @@ function zcBubble(m,h,{showSeen=false,groupStart=true,groupEnd=true}={}){
  const tick=m.mine&&!m.local&&m.status!=='failed'&&groupEnd&&!showSeen?`<span class="zc-tick ${m.status==='read'?'read':''}" role="img" aria-label="${m.status==='read'?'Read':'Sent'}">${ci(m.status==='read'?'checks':'check',16)}</span>`:'',actionable=zcActionable(m);
  const open=actionable?` role="button" tabindex="0" aria-haspopup="dialog" aria-description="Swipe ${m.mine?'left':'right'} to reply, or hold for message options" onclick="if(event.detail===0)zcMessageMenu('${domId(m.id)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();zcMessageMenu('${domId(m.id)}')}"`:'';
  const metaBody=`${m.edited&&!m.deleted?'<span class="zc-edited">Edited</span>':''}${m.status==='failed'?'<b>Not sent</b>':m.local&&m.status==='sending'?'<span>Sending...</span>':tick}`,meta=metaBody?`<span class="zc-meta">${metaBody}</span>`:'';
- const body=m.deleted?`<div class="bub zc-deleted">${m.mine?'You deleted this message':'This message was deleted'}</div>`:m.kind==='gift'?zcGiftCard(m,h):m.kind==='voice'?zcVoiceMemo(m):m.kind==='image'?zcPhotoBubble(m,open):`<div class="bub"${open}>${escChat(m.text)}</div>`;
+ const body=m.deleted?`<div class="bub zc-deleted">${m.mine?'You deleted this message':'This message was deleted'}</div>`:m.kind==='gift'?zcGiftCard(m):m.kind==='voice'?zcVoiceMemo(m):m.kind==='image'?zcPhotoBubble(m,open):`<div class="bub"${open}>${escChat(m.text)}</div>`;
  const avatar=m.mine?'':groupEnd?`<span class="zc-msg-avatar" aria-hidden="true">${zcPhoto(h)}</span>`:'<span class="zc-msg-avatar-spacer" aria-hidden="true"></span>';
  return `<div class="zc-msg ${m.mine?'mine':'theirs'} zc-msg-${m.kind||'text'} ${zcGroupClasses(groupStart,groupEnd)}${showSeen?' zc-receipt-boundary':''}" id="zc-m-${domId(m.id)}">${avatar}<div class="zc-msg-stack"${actionable?` data-message-id="${domId(m.id)}"`:''}>${actionable?`<span class="zc-swipe-cue" aria-hidden="true">${ci('reply',18)}</span>`:''}${!m.deleted?zcQuote(m.reply,h,m.mine):''}${body}${meta}${zcSeenMarkup(m,showSeen)}</div></div>`
 }

@@ -125,8 +125,9 @@ window.ZimiGiftPlayback=(()=>{
       const video=item?.video;
       if(!video)return;
       if(item.videoFrame!==undefined){
-        if(video.cancelVideoFrameCallback)video.cancelVideoFrameCallback(item.videoFrame);
+        if(item.videoUsesFrameCallback&&video.cancelVideoFrameCallback)video.cancelVideoFrameCallback(item.videoFrame);
         else cancelAnimationFrame(item.videoFrame);
+        item.videoFrame=undefined;
       }
       video.onloadeddata=video.onended=video.onerror=null;
       video.pause();video.removeAttribute('src');video.load();
@@ -244,15 +245,26 @@ window.ZimiGiftPlayback=(()=>{
     }
     function startVideo(item){
       const video=item.video;
+      const decodedFrame=()=>{
+        const count=video.getVideoPlaybackQuality?.().totalVideoFrames||video.webkitDecodedFrameCount;
+        return Number.isFinite(count)&&count>0?count:video.currentTime;
+      };
+      let lastFrame=decodedFrame();
+      item.videoUsesFrameCallback=typeof video.requestVideoFrameCallback==='function';
       const tick=()=>{
         if(active!==item||item.video!==video)return;
-        try{item.renderer.draw()}catch{videoStill(item);return}
+        try{
+          // Older WebViews fall back to display ticks. Reuse the last GPU frame
+          // until the decoder advances instead of uploading 24fps video at 60Hz.
+          const frame=item.videoUsesFrameCallback?video.currentTime:decodedFrame();
+          if(!video.paused&&!video.ended&&video.readyState>=2&&(item.videoUsesFrameCallback||frame!==lastFrame)){item.renderer.draw();lastFrame=frame}
+        }catch{videoStill(item);return}
         schedule();
       };
       function schedule(){
-        item.videoFrame=video.requestVideoFrameCallback?video.requestVideoFrameCallback(tick):requestAnimationFrame(tick);
+        item.videoFrame=item.videoUsesFrameCallback?video.requestVideoFrameCallback(tick):requestAnimationFrame(tick);
       }
-      video.play().then(()=>{if(active===item&&item.video===video)tick()},()=>{if(item.video===video)videoStill(item)});
+      video.play().then(()=>{if(active===item&&item.video===video)schedule()},()=>{if(item.video===video)videoStill(item)});
     }
     async function cacheCompleted(item){
       if(item.cacheFillStarted||item.corsRetried)return;
@@ -274,7 +286,9 @@ window.ZimiGiftPlayback=(()=>{
       clearFeedback(item);
       portal.dataset.state='playing';portal.dataset.startedAt=String(item.at);position();
       // Downloads and poster visibility do not consume motion playback time.
-      item.timer=timer=setTimeout(()=>finish(item),item.durationMs+(item.video?750:0));
+      // Video's ended event owns normal completion. A separate stall watchdog
+      // leaves room for decoder buffering without truncating the final frames.
+      item.timer=timer=setTimeout(()=>finish(item),item.video?Math.max(10000,item.durationMs+5000):item.durationMs);
       options.onStart?.(item);
       if(item.video)startVideo(item);
     }
