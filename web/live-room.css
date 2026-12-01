@@ -270,3 +270,7 @@
 }
 @media(max-height:660px){.zr-voice-stage{padding-block:6px}.zr-voice-call .zr-voice-stage .zr-voice{gap:8px}.zr-voice-call .zr-voice-stage .zr-voice>.av{width:76px!important;height:76px!important}.zr-voice-call .zr-voice-stage h2{font-size:20px}.zr-voice-controls{padding-top:10px;gap:28px}}
 @media(max-height:460px){.zr-voice-call .zr-call-feed,.zr-voice-call .hs-gift-rail{display:none}.zr-voice-call .zr-voice-stage .zr-voice{flex-direction:row;gap:12px}.zr-voice-call .zr-voice-stage .zr-voice>.av{width:44px!important;height:44px!important}.zr-voice-call .zr-voice-stage h2{font-size:18px;-webkit-line-clamp:1}.zr-voice-call .zr-voice-stage .zr-voice>span{display:none}.zr-voice-controls{padding-top:6px}.zr-voice-controls .zr-round{width:44px;height:44px;flex-basis:44px}.zr-voice-control>small{font-size:11px}}
+
+/* An answer prepares media on the existing call canvas, before paid controls. */
+.zr-answer-status{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;padding:10px 12px;background:var(--room-glass);color:var(--room-ink);border-radius:10px;font-size:12px;line-height:1.5}
+.zr-answer-status p{margin:0;min-width:0;overflow-wrap:anywhere}.zr-answer-status .zr-pink{flex:none}

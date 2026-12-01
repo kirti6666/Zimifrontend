@@ -1,4 +1,5 @@
 import { mediaDevices, MediaStream, RTCPeerConnection, type MediaStreamTrack } from "react-native-webrtc";
+import { AppState } from "react-native";
 import { api } from "../api/endpoints";
 import {
   applyBeauty, BEAUTY_PROCESSOR, beautySupported, configureBeauty, onBeautyStatus,
@@ -99,6 +100,12 @@ export function createNativeMedia(
     playbackMuted: false, status: "", quality: "good", beautyStatus: "idle",
   };
   let generation = 0, closed = false, capture: Promise<MediaStream> | null = null;
+  let foreground = AppState.currentState !== "background" && AppState.currentState !== "inactive";
+  const foregroundWaiters = new Set<(error?: Error) => void>();
+  const activitySubscription = AppState.addEventListener("change", next => {
+    foreground = next === "active";
+    if (foreground) for (const finish of [...foregroundWaiters]) finish();
+  });
   let retiring: Promise<void> = Promise.resolve(), mutations: Promise<unknown> = Promise.resolve();
   let session: Session | null = null, expectedCall: string | null = null, handoffCall: string | null = null;
   let earlySignals: Signal[] = [], beautyWanted = false, settings: BeautyCommand[] = [];
@@ -173,6 +180,7 @@ export function createNativeMedia(
   }
   function stop() {
     generation++; beautyRevision++;
+    for (const finish of [...foregroundWaiters]) finish(cancelled());
     releaseCallService();
     disposePeer();
     const pendingCapture = capture;
@@ -306,6 +314,20 @@ export function createNativeMedia(
     // mute state. Native getUserMedia accepts video-only acquisition.
     const task = (async () => {
       await retiring;
+      if (version !== generation || closed) throw cancelled();
+      // A notification Answer can reach warm JS before MainActivity resumes.
+      // Wait for that lifecycle transition instead of opening a background
+      // camera, failing preparation and sending the user back to Answer.
+      // Unknown startup state is not evidence that capture is in background.
+      foreground = AppState.currentState !== "background" && AppState.currentState !== "inactive";
+      if (!foreground) await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => finish(new Error("Return to BinzoLive to start your camera and microphone.")), 10000);
+        const finish = (error?: Error) => {
+          clearTimeout(timer); foregroundWaiters.delete(finish);
+          if (error) reject(error); else resolve();
+        };
+        foregroundWaiters.add(finish);
+      });
       if (version !== generation || closed) throw cancelled();
       const opened = await mediaDevices.getUserMedia({ audio: !existing, video: video ? { ...CAMERA, facingMode: state.facing } : false });
       if (version !== generation || closed) { stopStream(opened); throw cancelled(); }
@@ -807,6 +829,10 @@ export function createNativeMedia(
         if (data.action === "rtc.signal" && session?.pc && !connected(session.pc)) recover(session);
         break;
       case "app.foreground": case "realtime.status": {
+        if (event.type === "app.foreground") {
+          foreground = true;
+          for (const finish of [...foregroundWaiters]) finish();
+        }
         if (session?.pc && (event.type === "app.foreground" || data.connected)) {
           if (!connected(session.pc)) recover(session);
           else void sample(session);
@@ -815,6 +841,6 @@ export function createNativeMedia(
       }
     }
   }
-  function close() { if (closed) return; stop(); beautySubscription?.remove(); serviceSubscription?.remove(); closed = true; }
+  function close() { if (closed) return; stop(); beautySubscription?.remove(); serviceSubscription?.remove(); activitySubscription.remove(); closed = true; }
   return { handle, event, stop, close };
 }

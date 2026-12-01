@@ -9,6 +9,7 @@ const Ongoing = { timer: 0, pickup: 0 };
 
 function callMinimize() {
   if (!CALL_VIEWS.includes(S.v) || S.bgCall) return;
+  if (S.answering) return cancelIncomingAnswer();
   if (window.Room?.transition) return appNotice('Your call is connecting. Please wait for the call controls.');
   if (S.connecting || S.inc) return appNotice('Answer or decline the incoming call first.');
   const view = S.v, host = view === 'hcall' || view === 'dialback';

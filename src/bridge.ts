@@ -6,7 +6,7 @@ import { ApiError, checkConnection, errorMessage, getConnectionStatus, onConnect
 import { api } from "./api/endpoints";
 import { createCallRecovery } from "./call-recovery";
 import { createCallRinging } from "./call-ringing";
-import { clearIncomingCallAction, getVerifiedIncomingCall, onIncomingCallAction, type NativeCallAction } from "./incoming-call-actions";
+import { clearIncomingCallAction, getVerifiedIncomingCall, onIncomingCallAction, resolveIncomingCall, type NativeCallAction } from "./incoming-call-actions";
 import { messageFrom } from "./api/adapters";
 import type { LeaderboardPeriod, ProfileMvpPeriod, RelationshipKind, Relationships } from "./api/types";
 import type { CoinPaymentMethod, UpiApp, UpiAppsInstalled, UpiPlatform } from "./api/types";
@@ -388,10 +388,13 @@ export function createBridge(post: (msg: AppMessage) => void) {
   const publicFollows = new Map<string, { on: boolean; revision: number; sessionVersion: number }>();
   const threadPermissions = new Map<string, { canSend: boolean; reason?: string }>();
   let hostRevision = 0;
+  // Reconnect freshness can change while a user is answering. Actual revocation
+  // remains a separate barrier that no older positive account read can cross.
+  let hostAuthorityRevision = 0;
   let hostChecking = false;
   let activeHostCall = false;
   /** A host's call this member picked up; the member is its callee. */
-  let answeredHostCall: string | undefined;
+  let answeredHostCall: { callId: string; generation: number } | undefined;
   let publishingAt: number | undefined;
   // Home lists every host, online or offline, each with their status.
   let homeQuery: HomeQuery = { mode: "popular" };
@@ -537,12 +540,19 @@ export function createBridge(post: (msg: AppMessage) => void) {
   ringing.foreground(appActive);
   const liveCalls = new Set<string>();
   let switchingCall = false;
+  const canReceiveIncomingCall = (callId: string) => !cancelledCalls.has(callId) && activeCall !== callId && !liveCalls.has(callId);
   const emit = (message: AppMessage) => {
     if (closed) return;
+    // Replayed socket/notification snapshots cannot reopen Answer while this
+    // call is accepting or connected, nor resurrect a locally ended call.
+    if (message.type === "call.incoming" && !canReceiveIncomingCall(message.data.callId)) return;
     if ((message.type === "call.connected" || message.type === "call.ended") && awaitingOutgoingAnswer?.callId === message.data.callId)
       awaitingOutgoingAnswer = undefined;
     ringing.observe(message as unknown as { type: string; data: Record<string, unknown> });
-    if (message.type === "call.connected" || message.type === "call.ended") void dismissIncomingCallNotification(message.data.callId).catch(() => {});
+    if (message.type === "call.connected" || message.type === "call.ended") {
+      if (accountId) resolveIncomingCall(message.data.callId, accountId);
+      void dismissIncomingCallNotification(message.data.callId).catch(() => {});
+    }
     // A call answered on a locked phone shows over the lock screen until no
     // call remains. Call waiting keeps it: a "switch" ending hands over to the
     // next call, and a failed second call leaves the first one running.
@@ -674,7 +684,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
     }
     if (accountRole !== nextRole || approvedHost(hostAccount) !== approvedHost(account)) threadPermissions.clear();
     accountRole = nextRole;
-    if (approvedHost(hostAccount) && !approvedHost(account)) hostRevision++;
+    if (approvedHost(hostAccount) && !approvedHost(account)) { hostRevision++; hostAuthorityRevision++; }
     accountId = account.user.id; hostStatus = account.user.hostStatus; hostAccount = account;
     if (nativePushOwner !== accountId) void syncNativePush(accountId).catch(() => {});
     syncChatNotificationContext();
@@ -686,7 +696,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
   const invalidateHostAccess = (checking: boolean) => {
     threadPermissions.clear();
     hostRevision++; hostChecking = checking;
-    if (!checking) hostAccount = undefined;
+    if (!checking) { hostAuthorityRevision++; hostAccount = undefined; }
     publishHostAccess();
   };
   const refreshHostAccount = async () => {
@@ -709,9 +719,12 @@ export function createBridge(post: (msg: AppMessage) => void) {
     if (authorityChanged) publishHostAccess();
     emit({ type: "profile.account", data: account });
   };
-  const requireApprovedHost = async (allowMemberPhotos = false) => {
-    const version = epoch, sessionVersion = getSessionVersion(), revision = hostRevision;
-    const account = await api.me(true);
+  const requireApprovedHost = async (allowMemberPhotos = false, resumeIncoming = false) => {
+    const version = epoch, sessionVersion = getSessionVersion(), authority = hostAuthorityRevision;
+    let revision = hostRevision, account = await api.me(true);
+    while (resumeIncoming && current(version) && sessionVersion === getSessionVersion() && authority === hostAuthorityRevision && revision !== hostRevision) {
+      revision = hostRevision; account = await api.me(true);
+    }
     if (!current(version) || sessionVersion !== getSessionVersion()) throw new ApiError("Your sign-in changed. Please try again.", 409);
     if (revision !== hostRevision) throw new ApiError("Your creator approval changed. Please try again.", 403);
     applyHostAccount(account);
@@ -722,7 +735,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
     const wasRinging = callActivities.has(callId);
     holdCallActivity(callId);
     const generation = ++callGeneration, sessionVersion = getSessionVersion();
-    activeCall = callId; activeHostCall = false; answeredHostCall = callId;
+    activeCall = callId; activeHostCall = false; answeredHostCall = { callId, generation };
     try {
       const details = await api.acceptCall(callId);
       if (!current(version) || sessionVersion !== getSessionVersion() || generation !== callGeneration || cancelledCalls.has(callId)) {
@@ -732,7 +745,13 @@ export function createBridge(post: (msg: AppMessage) => void) {
       emit({ type: "call.connected", data: { callId, initiator: false, ...details } });
     } catch (error) {
       if (current(version) && generation === callGeneration) {
-        activeCall = undefined; answeredHostCall = undefined;
+        const uncertain = error instanceof ApiError && (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500);
+        // The server can publish acceptance before its HTTP receipt reaches us.
+        // A lost receipt must neither stop accepted media nor revoke this user's
+        // explicit answer while the matching accepted event is still in transit.
+        if (uncertain && liveCalls.has(callId)) return;
+        activeCall = undefined;
+        if (!uncertain) answeredHostCall = undefined;
         if (!wasRinging) finishCallActivity(callId);
         emit({ type: "call.failed", data: { message: userFacingError(error, "call.accept"), callId, ...(error instanceof ApiError && error.code ? { code: error.code } : {}) } });
       }
@@ -1026,7 +1045,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
       } else if (target.targetType === "call" && target.targetId && !activeCall && !pendingOutgoing && !verifyCall) {
         const incoming = await api.notificationCall(target.targetId);
         if (!applicable()) return;
-        if (incoming && (hasHostAccess() || accountRole === "user" && incoming.fromHost)) {
+        if (incoming && canReceiveIncomingCall(incoming.callId) && (hasHostAccess() || accountRole === "user" && incoming.fromHost)) {
           holdCallActivity(incoming.callId);
           emit({ type: "call.incoming", data: incoming });return;
         }
@@ -1056,7 +1075,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
     // Connected hosts keep their current media while the existing web banner
     // offers the waiting call. Pending/outgoing/member calls remain exclusive.
     const busy = () => !!pendingOutgoing || !!verifyCall || !!activeCall &&
-      !(hasHostAccess() && liveCalls.has(activeCall) && activeCall !== action.callId);
+      !(approvedHost(hostAccount) && liveCalls.has(activeCall) && activeCall !== action.callId);
     if (action.recipientId !== accountId || cancelledCalls.has(action.callId) || Date.parse(action.expiresAt) <= Date.now() || busy()) {
       clearIncomingCallAction(action.actionId); return;
     }
@@ -1069,6 +1088,10 @@ export function createBridge(post: (msg: AppMessage) => void) {
         if (current(version) && session === getSessionVersion() && document === documentRevision && nativeIncoming?.actionId === action.actionId && nativeIncoming.action === action.action &&
           (busy() || cancelledCalls.has(action.callId) || Date.parse(action.expiresAt)<=Date.now())) clearIncomingCallAction(action.actionId);
         return;
+      }
+      if (hostChecking && approvedHost(hostAccount)) {
+        await requireApprovedHost(false, true);
+        if (!applicable()) return;
       }
       if (!incoming || incoming.recipientId !== accountId || !(hasHostAccess() || accountRole === "user" && incoming.fromHost)) { clearIncomingCallAction(action.actionId); return; }
       handledIncomingActions.add(key);
@@ -1357,6 +1380,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
         holdCallActivity(callId);
         if (event.data?.streamId === activeStream?.id) activeStream = undefined;
       }
+      if (event.type === "call.incoming" && typeof callId === "string" && !canReceiveIncomingCall(callId)) return;
       if (event.type === "call.incoming" && typeof callId === "string" && !hasHostAccess() &&
         !(accountRole === "user" && event.data?.fromHost === true)) {
         if (hostChecking && approvedHost(hostAccount)) {
@@ -1364,7 +1388,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
           // before showing it, without treating temporary uncertainty as a decline.
           const version = epoch;
           void requireApprovedHost().then(() => {
-            if (current(version) && hasHostAccess() && !cancelledCalls.has(callId)) { holdCallActivity(callId); emit(event as AppMessage); }
+            if (current(version) && hasHostAccess() && canReceiveIncomingCall(callId)) { holdCallActivity(callId); emit(event as AppMessage); }
           }).catch(() => {
             if (current(version) && !hostChecking && !approvedHost(hostAccount)) void api.declineCall(callId).catch(() => {});
           });
@@ -1380,7 +1404,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
       }
       if (event.type === "call.connected" && typeof callId === "string") {
         if (event.data?.initiator === false && !hasHostAccess() && !(hostChecking && activeHostCall && activeCall === callId) &&
-          !(accountRole === "user" && answeredHostCall === callId)) {
+          !(accountRole === "user" && answeredHostCall?.callId === callId && answeredHostCall.generation === callGeneration)) {
           quietly(endCancelledCall(callId, getSessionVersion()), "call.end");
           emit({ type: "call.ended", data: { callId } }); return;
         }
@@ -2465,20 +2489,20 @@ export function createBridge(post: (msg: AppMessage) => void) {
         return;
       }
       case "call.accept": {
-        if (cancelledCalls.has(msg.data.callId)) return;
+        if (!canReceiveIncomingCall(msg.data.callId)) return;
         if (accountRole === "user") return acceptHostCall(msg.data.callId, version);
         const wasRinging = callActivities.has(msg.data.callId);
         const previousCall = activeCall && liveCalls.has(activeCall) ? { id: activeCall, host: activeHostCall } : undefined;
         holdCallActivity(msg.data.callId);
-        const generation = ++callGeneration, sessionVersion = getSessionVersion();
+        const generation = ++callGeneration, sessionVersion = getSessionVersion(), authority = hostAuthorityRevision;
         const intent = { callId: msg.data.callId, generation, connected: false };
         pendingHostAccept = intent;
         activeCall = msg.data.callId; activeHostCall = true;
         try {
-          const approval = await requireApprovedHost();
+          await requireApprovedHost(false, true);
           if (generation !== callGeneration || cancelledCalls.has(msg.data.callId)) { finishCallActivity(msg.data.callId); return; }
           const details = await api.acceptCall(msg.data.callId);
-          if (!current(version) || sessionVersion !== getSessionVersion() || generation !== callGeneration || cancelledCalls.has(msg.data.callId) || approval !== hostRevision || !hasHostAccess()) {
+          if (!current(version) || sessionVersion !== getSessionVersion() || generation !== callGeneration || cancelledCalls.has(msg.data.callId) || authority !== hostAuthorityRevision || !approvedHost(hostAccount)) {
             try { await endCancelledCall(msg.data.callId, sessionVersion); } finally { finishCallActivity(msg.data.callId); }
             return;
           }

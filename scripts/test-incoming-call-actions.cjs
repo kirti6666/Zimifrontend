@@ -73,6 +73,58 @@ test('expiry and shutdown release listeners/timers without delivering stale pend
   const pending=deferred(),last=deferred(),retired=harness({pending:pending.promise,last:last.promise}),off=retired.api.startIncomingCallActions();off();pending.resolve(hint());last.resolve(response());await settle();assert.equal(retired.api.getIncomingCallAction(),null);assert.equal(retired.timers.size,0);
 });
 
+test('completed answer or decline cannot reopen through a different native or Expo action ID',async()=>{
+  for(const choice of ['answer','decline']){
+    const h=harness({initial:hint()}),stop=h.api.startIncomingCallActions();await settle();
+    h.api.requestIncomingCallAction('native-action-one',choice);
+    h.api.clearIncomingCallAction('native-action-one');
+    h.native(hint({actionId:'late-native-open'}));
+    h.expo(response({},'DEFAULT','late-expo-open'));
+    h.native(hint({actionId:'late-native-answer',action:'answer'}));
+    assert.equal(h.api.getIncomingCallAction(),null,'An accepted call never becomes an unanswered call again');
+    assert.ok(h.acks.includes('late-native-open'),'Discarded native actions are acknowledged');
+    const waiting=hint({actionId:'different-waiting-call',callId:'507f1f77bcf86cd799439003'});h.native(waiting);
+    assert.equal(h.api.getIncomingCallAction().callId,waiting.callId,'A distinct waiting call remains available');stop();
+  }
+});
+
+test('an open-only handoff still permits the subsequent explicit answer',async()=>{
+  const h=harness({initial:hint()}),stop=h.api.startIncomingCallActions();await settle();
+  h.api.clearIncomingCallAction('native-action-one');
+  h.native(hint({actionId:'explicit-answer',action:'answer'}));
+  assert.equal(h.api.getIncomingCallAction().action,'answer');stop();
+});
+
+test('authenticated web acceptance prevents a late Open after the native handoff',async()=>{
+  const h=harness({initial:hint()}),stop=h.api.startIncomingCallActions();await settle();
+  h.api.clearIncomingCallAction('native-action-one');
+  h.api.resolveIncomingCall(hint().callId,hint().recipientId);
+  h.native(hint({actionId:'post-connection-open'}));h.expo(response());
+  assert.equal(h.api.getIncomingCallAction(),null);
+  const waiting=hint({actionId:'waiting',callId:'507f1f77bcf86cd799439003'});h.native(waiting);
+  h.api.resolveIncomingCall(hint().callId,hint().recipientId);
+  assert.equal(h.api.getIncomingCallAction().callId,waiting.callId);stop();
+});
+
+test('repeated same-call answer keeps the verified handoff and accepts an intentional decline',async()=>{
+  const h=harness({initial:hint({action:'answer'})}),stop=h.api.startIncomingCallActions();await settle();
+  h.api.setVerifiedIncomingCall('native-action-one',incoming(),7);
+  const observed=[];h.api.onIncomingCallAction(action=>observed.push(action));
+  h.native(hint({actionId:'repeated-answer',action:'answer'}));
+  assert.equal(observed.length,1,'Duplicate delivery does not restart screen or bridge preparation');
+  assert.equal(h.api.getIncomingCallAction().actionId,'native-action-one');
+  assert.ok(h.api.getVerifiedIncomingCall('native-action-one',7));assert.ok(h.acks.includes('repeated-answer'));
+  h.native(hint({actionId:'intentional-decline',action:'decline'}));
+  assert.equal(h.api.getIncomingCallAction().action,'decline');stop();
+});
+
+test('a terminal event before its ring prevents a delayed incoming action from flashing Answer',async()=>{
+  const pending=deferred(),h=harness({pending:pending.promise}),stop=h.api.startIncomingCallActions();
+  h.native({action:'ended',callId:hint().callId,recipientId:hint().recipientId});
+  pending.resolve(hint());await settle();h.native(hint({actionId:'late-terminal-open'}));
+  assert.equal(h.api.getIncomingCallAction(),null);stop();
+});
+
 const incoming=(extra={})=>({callId:hint().callId,recipientId:hint().recipientId,expiresAt:hint().expiresAt,from:{id:'507f1f77bcf86cd799439004',name:'Verified Asha',avatarUrl:'',city:'Pune'},voice:false,fromHost:false,rate:35,entryFee:5,feeHoldSeconds:30,...extra});
 test('verified incoming cache binds action, recipient, call and session while surviving an explicit action change',()=>{
   const h=harness({initial:hint()}),value=incoming();h.api.setVerifiedIncomingCall('native-action-one',value,7);value.from.name='Mutated outside';

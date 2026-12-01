@@ -11,6 +11,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 
 function fixture(options = {}) {
   const calls = [], events = [], states = [], peers = [], captures = [], timers = new Map();
+  const activityListeners = new Set(); let activityState = Object.hasOwn(options, 'activityState') ? options.activityState : 'active';
   let now = 1000, trackId = 0, streamId = 0, requestId = 0, beautyListener, serviceStopped;
   class Track {
     constructor(kind, settings = {}) { this.id = `track-${++trackId}`; this.kind = kind; this.enabled = true; this.readyState = 'live'; this.settings = settings; this.effects = []; this.volume = 1; }
@@ -66,7 +67,7 @@ function fixture(options = {}) {
     beautyAuthAndroid: async () => { calls.push(['androidAuth']); if (options.authFailure) throw new Error('Unavailable'); return options.license ? options.license.promise : { licenseToken: 'fixture-token' }; },
   };
   const mediaDevices = {
-    getUserMedia: async constraints => { captures.push(plain(constraints)); return options.capture ? options.capture.promise : makeStream(!!constraints.video, !!constraints.audio); },
+    getUserMedia: async constraints => { captures.push(plain(constraints)); if (options.foregroundOnly && activityState !== 'active') throw new Error('Background capture is unavailable'); return options.capture ? options.capture.promise : makeStream(!!constraints.video, !!constraints.audio); },
   };
   const clock = { ...Date, now: () => now };
   const module = { exports: {} };
@@ -78,6 +79,7 @@ function fixture(options = {}) {
     setTimeout: (work, delay) => timeout(work, delay, false), setInterval: (work, delay) => timeout(work, delay, true),
     clearTimeout: id => timers.delete(id), clearInterval: id => timers.delete(id),
     require: name => {
+      if (name === 'react-native') return { AppState: { get currentState() { return activityState; }, addEventListener(_event, listener) { activityListeners.add(listener); return { remove() { activityListeners.delete(listener); } }; } } };
       if (name === 'react-native-webrtc') return { mediaDevices, MediaStream: Stream, RTCPeerConnection: Peer };
       if (name === '../api/endpoints') return { api };
       if (name === '../../modules/binzo-media') return beauty;
@@ -94,8 +96,33 @@ function fixture(options = {}) {
   async function rpc(action, data = {}) { const id = ++requestId; await controller.handle({ action, requestId: id, data }); return events.find(event => event.type === 'native.media.result' && event.data.requestId === id)?.data; }
   async function connect(data = {}) { controller.event({ type: 'call.connected', data: { callId: 'call-one', peerId: 'peer-one', initiator: true, ...data } }); await flush(); return peers.at(-1); }
   async function tick(delay) { now += delay; const found = [...timers].filter(([, timer]) => timer.delay === delay); found.forEach(([id, timer]) => { if (!timer.interval) timers.delete(id); timer.work(); }); await flush(); }
-  return { controller, rpc, connect, tick, calls, events, states, peers, captures, timers, makeStream, Track, Stream, beautyListener: status => beautyListener(status), serviceStopped: (id, lease = calls.filter(call => call[0] === 'startCallService' && call[1] === id).at(-1)?.[3]) => serviceStopped(id, lease), state: () => states.at(-1) };
+  return { controller, rpc, connect, tick, calls, events, states, peers, captures, timers, makeStream, Track, Stream, activityListeners, activity: async next => { activityState = next; activityListeners.forEach(listener => listener(next)); await flush(); }, beautyListener: status => beautyListener(status), serviceStopped: (id, lease = calls.filter(call => call[0] === 'startCallService' && call[1] === id).at(-1)?.[3]) => serviceStopped(id, lease), state: () => states.at(-1) };
 }
+
+test('notification answer waits for the Activity to resume before opening permissioned media', async () => {
+  const h = fixture({ activityState: 'background', foregroundOnly: true });
+  const preparation = h.rpc('prepare', { video: true }); await flush();
+  assert.equal(h.captures.length, 0, 'A warm notification action can reach JS before Android resumes the app');
+  await h.activity('active'); const result = await preparation;
+  assert.equal(result.error, undefined); assert.equal(result.result.hasVideo, true); assert.equal(h.captures.length, 1);
+  h.controller.close(); assert.equal(h.activityListeners.size, 0);
+});
+
+test('cancelling an answer while awaiting foreground releases it without capturing on later resume', async () => {
+  const h = fixture({ activityState: 'background', foregroundOnly: true });
+  const preparation = h.rpc('prepare', { video: true }); await flush();
+  h.controller.stop(); const result = await preparation;
+  assert.match(result.error, /cancelled/i); await h.activity('active'); assert.equal(h.captures.length, 0);
+  h.controller.close(); assert.equal(h.timers.size, 0); assert.equal(h.activityListeners.size, 0);
+});
+
+test('unknown startup activity state does not delay capture and a missing resume has a bounded retry', async () => {
+  const unknown = fixture({ activityState: null });
+  const ready = await unknown.rpc('prepare', { video: true }); assert.equal(ready.error, undefined); assert.equal(unknown.captures.length, 1); unknown.controller.close();
+  const inactive = fixture({ activityState: 'inactive', foregroundOnly: true });
+  const preparation = inactive.rpc('prepare', { video: true }); await flush(); await inactive.tick(10000);
+  assert.match((await preparation).error, /Return to BinzoLive/); assert.equal(inactive.captures.length, 0); assert.equal(inactive.timers.size, 0); inactive.controller.close();
+});
 
 test('permissioned preview and an unanswered incoming call do not start a foreground capture service', async () => {
   const h = fixture(); await h.rpc('prepare', { video: true });

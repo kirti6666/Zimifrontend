@@ -110,8 +110,27 @@ export function IncomingCallScreen({ action, verified, error, allowed, choose, r
   const canvas = dark ? "#000000" : "#ffffff", surface = dark ? "#1b1d22" : "#f3f4f6", accent = theme?.colors.primary ?? "#c71862";
   const avatar = verified?.from.avatarUrl || action.callerAvatarUrl;
   const [failedAvatar, setFailedAvatar] = useState<string | undefined>();
+  const answered = useRef<string | null>(null);
+  if (connecting) answered.current = action.actionId;
   const busy = (connecting || declining) && !error;
   const status = error || (declining ? "Declining call…" : connecting ? allowed ? voice ? "Preparing your microphone…" : "Preparing your camera and microphone…" : "Getting your call ready…" : "Only you and your caller can join");
+  // Cold startup can precede the bundled call stage. Keep its first frame a
+  // call canvas, never a second Incoming/Answer page. The web stage acknowledges
+  // mounting before this surface is removed; capture and server acceptance can
+  // then finish on that same visible call stage.
+  if (connecting || declining && answered.current === action.actionId) {
+    const callInk = voice ? ink : "#ffffff", callMuted = voice ? muted : "#c4c4cc";
+    return <SafeAreaProvider><SafeAreaView style={[styles.surface, styles.callSurface, { backgroundColor: voice ? canvas : "#08090c" }]} accessibilityViewIsModal accessibilityLabel={voice ? "Voice call" : "Video call"} onLayout={() => { void SplashScreen.hideAsync().catch(() => {}); }}>
+      <StatusBar style={!voice || dark ? "light" : "dark"} />
+      <View style={styles.callIdentity}><Text style={[styles.callName, { color: callInk }]} accessibilityRole="header">{name}</Text><Text style={[styles.callKind, { color: callMuted }]}>{voice ? "Voice call" : "Video call"}</Text></View>
+      <View style={styles.callFeedback}>
+        {busy && <ActivityIndicator color={callInk} accessibilityLabel={declining ? "Ending call" : "Connecting call"} />}
+        <Text style={[styles.callStatus, { color: error ? "#ff9399" : callMuted }]} accessibilityLiveRegion="polite">{error || (declining ? "Ending call…" : "Connecting…")}</Text>
+        {!!error && <Pressable accessibilityRole="button" accessibilityLabel="Retry call connection" onPress={retry} style={({ pressed }) => [styles.retry, styles.callRetry, pressed && styles.pressed]}><Text style={styles.callRetryText}>Retry connection</Text></Pressable>}
+      </View>
+      <View style={styles.callFooter}><Pressable accessibilityRole="button" accessibilityLabel="End call" accessibilityState={{ disabled: declining && !error, busy: declining && !error }} onPress={() => choose("decline")} disabled={declining && !error} style={({ pressed }) => [styles.callEnd, styles.decline, declining && !error && styles.disabled, pressed && styles.pressed]}><CallGlyph decline /></Pressable><Text style={[styles.caption, { color: callInk }]}>End call</Text></View>
+    </SafeAreaView></SafeAreaProvider>;
+  }
   return <SafeAreaProvider><SafeAreaView style={[styles.surface, { backgroundColor: canvas }]} accessibilityViewIsModal onLayout={() => { void SplashScreen.hideAsync().catch(() => {}); }}>
     <StatusBar style={dark ? "light" : "dark"} />
     <ScrollView bounces={false} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
@@ -170,6 +189,9 @@ function CallGlyph({ video = false, decline = false }: { video?: boolean; declin
   </View>;
 }
 const styles = StyleSheet.create({
+  callSurface:{paddingHorizontal:22,paddingTop:16,paddingBottom:28},callIdentity:{gap:5},callName:{fontSize:18,fontWeight:"700"},callKind:{fontSize:12},
+  callFeedback:{flex:1,alignItems:"center",justifyContent:"center",gap:12},callStatus:{fontSize:14,textAlign:"center",lineHeight:21},callRetry:{backgroundColor:"#292a30"},callRetryText:{color:"#ffffff",fontSize:14,fontWeight:"600"},
+  callFooter:{alignItems:"center",gap:10},callEnd:{width:60,height:60,borderRadius:30,alignItems:"center",justifyContent:"center"},
   surface:{position:"absolute",top:0,left:0,right:0,bottom:0},content:{flexGrow:1,paddingHorizontal:24,paddingTop:28,paddingBottom:28,alignItems:"center"},
   heading:{alignItems:"center",gap:10},brand:{fontSize:13,fontWeight:"600"},kind:{fontSize:16,fontWeight:"500"},
   identity:{flex:1,alignItems:"center",justifyContent:"center",paddingVertical:40,width:"100%"},avatar:{width:120,height:120,borderRadius:60,borderWidth:3,alignItems:"center",justifyContent:"center",overflow:"hidden"},photo:{position:"absolute",width:"100%",height:"100%"},

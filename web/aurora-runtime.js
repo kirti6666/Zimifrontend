@@ -185,7 +185,7 @@ function go(v,id,{returnRoute}={}){
  if(v==='payout-history'&&window.ZimiHostAccess&&!window.ZimiHostAccess.financialHost()){appNotice('Withdrawals are available to host accounts.');return}
  if(!window.ZIMI_LIVE_STREAMING_ENABLED&&['live','broadcast'].includes(v)){appNotice('Live streaming is temporarily unavailable. Connect with a creator in a 1:1 call.');return}
  if(v==='thread'&&window.zcGuardChat&&!zcGuardChat(id||S.h))return;
- if(window.ZimiHostAccess&&["broadcast","setup","waiting","ring","hcall","dialback","awards","payout","host-statistics"].includes(v)&&!isApprovedHost()){window.ZimiHostAccess.guard();return}
+ if(window.ZimiHostAccess&&["broadcast","setup","waiting","ring","hcall","dialback","awards","payout","host-statistics"].includes(v)&&!isApprovedHost()&&!hostCallChecking(v)){window.ZimiHostAccess.guard();return}
  if(window.ZimiHome&&S.v==='live'&&v!=='live'&&Home.stream){
   homeRequestStreamClose(Home.stream.id,Home.hosting);
   window.ZimiMedia?.stop();Home.stream=null;Home.messages=[];
@@ -217,9 +217,13 @@ function go(v,id,{returnRoute}={}){
  window.ZimiAds?.beforeNavigate(v);
  const navigationChange=window.ZimiNavigation?.before(v);
  S.v=v;if(id)S.h=id;S.tray=0;
+ if(S.answering&&v!==S.answering.view){
+  const held=v==='coins'&&typeof CallInvitations!=='undefined'&&CallInvitations.topup?.callId===S.answering.callId;
+  retireIncomingAnswer(held,held);
+ }
  if(window.contentBeforeNavigate)contentBeforeNavigate(v);
  window.ZimiPublicProfile?.afterNavigate(v,returnRoute);
- if(v==="call"||v==="voice"){S.sec=0;S.gifted=0;S.favGot=0;S.cmp=0;S.swap=0;
+ if((v==="call"||v==="voice")&&!S.answering){S.sec=0;S.gifted=0;S.favGot=0;S.cmp=0;S.swap=0;
   S.rmsgs=[["sys","",DEMO&&!window.ZimiHome?`Connected &middot; entry fee ${n(g(S.h).fee)} coins charged`:S.callRate?`Connected · ${n(S.callRate)} coins a minute, billed by the second`:'Connected · Free call']].concat(DEMO?[["host",g(S.h).n.split(" ")[0],"hey, you made it"]]:[]);S.giftN=0;S.spent=DEMO&&!window.ZimiHome?g(S.h).fee:0;
   if(DEMO&&!window.ZimiHome)S.bal-=g(S.h).fee;S.t=setInterval(()=>{S.sec++;if(DEMO&&!window.ZimiHome&&S.sec%60===0){S.bal=Math.max(0,S.bal-g(S.h).rate);S.spent+=g(S.h).rate}tick()},1000)}
  /* outgoing calls: the preview picks up by itself, the app waits for call.connected */
@@ -228,7 +232,7 @@ function go(v,id,{returnRoute}={}){
  if(v==="waiting"){const t=S.tasks.find(x=>x.k==="sessions");if(t&&!S.online)t.p++;S.online=1;
   if(!window.ZimiHome)Native.send("presence.set",{online:true,visible:!!S.vis});
   if(DEMO)S.wt=setTimeout(()=>{S.ringBack={view:"waiting"};S.caller=nextCaller();go("ring")},3200)}
- if(v==="hcall"){S.sec=0;S.earned=0;S.recvN=0;S.callersN=1;S.tray=0;S.gifted=0;S.favGot=0;S.swap=0;
+ if(v==="hcall"&&!S.answering){S.sec=0;S.earned=0;S.recvN=0;S.callersN=1;S.tray=0;S.gifted=0;S.favGot=0;S.swap=0;
   S.cstart=0;S.feeOk=0;S.feeHide=0;S.confirm=0;S.feeLog=[];
   /* The preview has no server: it shows the default terms. */
   if(DEMO){S.callRate=S.callRate||MY_RATE;S.callFee=MY_FEE;S.feeHold=FEE_HOLD;S.earlyLimit=EARLY_LIMIT;S.penaltyCoins=MY_FEE}
@@ -493,8 +497,9 @@ function resetFx(){S.bsel={Beauty:0,Makeup:0,Sticker:0,Filters:0,"Image quality"
 function fxCss(){
  const f=["","saturate(1.25) contrast(1.05)","sepia(.35) saturate(1.3)","hue-rotate(-12deg) saturate(1.2)","grayscale(.35) contrast(1.15)","hue-rotate(25deg) saturate(1.1)"][S.bsel.Filters]||"";
  return (S.bsel.Beauty?"brightness(1.08) ":"")+f}
-function camOn(){return isHost()?S.cam:S.scam}
-function toggleCam(){if(isHost())S.cam=S.cam?0:1;else S.scam=S.scam?0:1;r()}
+function hostCallCamera(){return S.v==='hcall'||S.bgCall?.view==='hcall'||isHost()}
+function camOn(){return hostCallCamera()?S.cam:S.scam}
+function toggleCam(){if(hostCallCamera())S.cam=S.cam?0:1;else S.scam=S.scam?0:1;r()}
 function video(p){
  if(p===me&&!camOn())return `<div class="vcoff">${I("camoff",22)}<span>Camera off</span></div>`;
  if(!DEMO&&window.ZimiMedia)return `<video class="zh-call-video ${p===me?'zh-call-local':''}" ${p===me?'data-zimi-local muted':'data-zimi-remote'} autoplay playsinline></video>`;
@@ -1003,6 +1008,9 @@ function vSettings(){
    both have a wallet; only admin-approved hosts can withdraw earnings. */
 const A=()=>S.acct[S.role];
 const isHost=()=>S.role==="host"&&(!window.ZimiHostAccess||isApprovedHost());
+/* A reconnect approval lookup cannot discard an existing incoming/accepted
+   call. The native bridge still revalidates authority before accepting it. */
+function hostCallChecking(view){return !!window.ZimiHostAccess?.checking()&&!!(view==='ring'&&S.v==='ring'&&S.caller?.callId||view==='hcall'&&S.callId&&S.caller?.callId===S.callId)}
 const MY_RATE=TIERS[1]/60;              /* host per-minute rate: 3,000/h tier */
 /* Entry fee rules. The sender pays when the host picks up and it is not refundable.
    The host is only paid the fee once the call passes FEE_HOLD seconds; a call that
@@ -1175,6 +1183,9 @@ Native.on('operation.error',d=>{const sent=S.ringReplySent;if(sent&&d.action==='
 /* ---- Member: a host they follow back, or allowed to video call, is calling ---- */
 function memberIncoming(d){
  if(window.ZimiCallInvitations?.receiveIncoming(d))return;
+ /* Socket reconnects and the native handoff can deliver the same ring. Keep
+    its pending media request, explicit answer and any retry error intact. */
+ if(S.memberRing?.callId===d.callId)return;
  /* S.callId outlives a finished call, so only the screen tells whether the member is busy. */
  const busy=["dial","call","voice","incoming"].includes(S.v)||!!S.bgCall||window.Home?.preparingCall;
  if(busy&&S.memberRing?.callId!==d.callId){Native.send("call.decline",{callId:d.callId});return}
@@ -1193,15 +1204,65 @@ function vMemberRing(){const m=S.memberRing,h=m&&g(m.id);if(!h)return "";
   terms:`<span class="ringearn">${m.rate>0?`${gem}${n(m.rate)} coins/min · charged once you answer`:'Free call &middot; gifts are optional'}</span>
   ${short?`<span class="ringfee">You need ${n(m.rate)} coins to answer. Add coins while the caller waits, then return and choose Answer.</span><button type="button" class="ring-add-coins" onclick="memberRingAddCoins()">Add coins</button>`:''}`})}
 async function acceptMemberRing(nativeAnswer=false){const m=S.memberRing;if(!m||S.acceptingCall)return;
+ if(nativeAnswer&&(m.topupRequired||m.rate>0&&coinWalletReady()&&S.bal<m.rate)){
+  beginIncomingAnswer(false);m.topupRequired=true;failIncomingAnswer('Add coins to connect this call.');return;
+ }
  if(m.topupRequired)return coinRequireRecharge(memberRingAddCoins);
  if(m.rate>0&&!nativeAnswer&&!coinWalletReady())return;
  if(m.rate>0&&coinWalletReady()&&S.bal<m.rate)return coinRequireRecharge(memberRingAddCoins);
- S.acceptingCall=true;m.error="";r();
+ return prepareIncomingAnswer(beginIncomingAnswer(false),()=>S.memberRing===m)}
+/* Answer immediately mounts the real call stage. Capture and server acceptance
+   are provisional: only call.connected starts the clock, gifts and billing UI. */
+function beginIncomingAnswer(host){
+ const person=host?S.caller:S.memberRing;
+ if(!person?.callId||S.acceptingCall)return null;
+ if(!host&&!person.voice&&!S.answering)S.scam=1;
+ const submitted=S.answering?.callId===person.callId&&S.answering.submitted===true;
+ const answer={callId:person.callId,host,voice:!!person.voice,peerId:person.id,view:host?'hcall':person.voice?'voice':'call',submitted,error:''};
+ S.answering=answer;S.acceptingCall=true;S.callId=answer.callId;person.error='';
+ S.callRate=0;S.callFee=0;S.callEnd=null;S.sec=0;S.earned=0;S.spent=0;S.gifted=0;S.rmsgs=[];S.swap=0;
+ if(typeof Home!=='undefined')Home.mediaStatus='Connecting…';
+ go(answer.view,host?undefined:person.id);
+ return answer;
+}
+async function prepareIncomingAnswer(answer,allowed=()=>true){
+ if(!answer)return;
  try{
-  if(window.ZimiMedia?.prepare)await window.ZimiMedia.prepare(!m.voice);
-  if(S.v!=="incoming"||S.memberRing!==m){S.acceptingCall=false;window.ZimiMedia?.stop();return}
-  Native.send("call.accept",{callId:m.callId});
- }catch(error){S.acceptingCall=false;m.error=error?.message||"Your camera or microphone could not be started. Try again.";r()}}
+  await window.ZimiMedia?.prepare(!answer.voice);
+  if(S.answering!==answer||S.v!==answer.view||!allowed())return;
+  answer.submitted=true;
+  if(typeof Home!=='undefined')Home.mediaStatus='Connecting…';
+  r();Native.send('call.accept',{callId:answer.callId});
+ }catch(error){
+  if(S.answering!==answer||S.v!==answer.view)return;
+  failIncomingAnswer(error?.message||'Your camera or microphone could not be started. Try again.');
+ }
+}
+function failIncomingAnswer(message){
+ if(!S.answering)return;
+ S.acceptingCall=false;S.answering.error=message;window.ZimiMedia?.stop();r();
+}
+function retryIncomingAnswer(){
+ const answer=S.answering;if(!answer?.error||S.acceptingCall)return;
+ if(!answer.host&&S.memberRing?.topupRequired)return incomingAnswerAddCoins();
+ return answer.host?homeAcceptCall():acceptMemberRing();
+}
+function incomingAnswerAddCoins(){
+ if(!S.answering||S.answering.host||S.acceptingCall)return;
+ // Checkout holds the same real incoming call; it does not auto-answer later.
+ memberRingAddCoins();
+}
+function retireIncomingAnswer(remote=false,keepMember=false){
+ const answer=S.answering;if(!answer)return;
+ S.answering=null;S.acceptingCall=false;S.callId=null;S.callRate=0;S.callFee=0;if(!keepMember)S.memberRing=null;
+ window.ZimiMedia?.stop();
+ if(!remote)Native.send(answer.submitted?'call.end':'call.decline',{callId:answer.callId,...(answer.submitted?{reason:'cancelled'}:{})});
+ return answer;
+}
+function cancelIncomingAnswer(remote=false){
+ const answer=retireIncomingAnswer(remote);if(!answer)return;
+ ringReturn(answer.host?'waiting':'home');if(answer.host)ringQueued();
+}
 function declineMemberRing(){const m=S.memberRing;if(!m)return;S.memberRing=null;S.acceptingCall=false;window.ZimiMedia?.stop();Native.send("call.decline",{callId:m.callId});ringReturn()}
 function memberRingAddCoins(){if(window.ZimiCallInvitations)return ZimiCallInvitations.topupIncoming();appNotice("Coin purchases for this call are unavailable right now.")}
 
@@ -1239,7 +1300,7 @@ function incBanner(){const c=S.inc;
   <button class="yes" aria-label="Switch to this call" onclick="hostEnd('switch')">${I("vid",17)}</button></div>`}
 
 function declineRing(){S.acceptingCall=false;Native.send("call.decline",{callId:S.caller.callId});addMissed(S.caller);ringReturn("waiting");ringQueued()}
-function acceptRing(){if(window.ZimiHostAccess&&!window.ZimiHostAccess.guard())return;if(!DEMO&&window.ZimiHome)return homeAcceptCall();Native.send("call.accept",{callId:S.caller.callId});go("hcall")}
+function acceptRing(){if(!DEMO&&window.ZimiHome)return homeAcceptCall();if(window.ZimiHostAccess&&!window.ZimiHostAccess.guard())return;Native.send("call.accept",{callId:S.caller.callId});go("hcall")}
 /* A second caller while the host is in a call: a banner, never a busy signal. */
 function ringIncoming(c){
  S.inc=c||nextCaller();
@@ -1259,6 +1320,7 @@ function logFee(byHost){
  const early=!!byHost&&!S.feeOk;if(early)S.early=(S.early||0)+1;
  const entry={n:S.caller.n,fee:S.callFee,ok:!!S.feeOk,early};S.feeLog.push(entry);return entry}
 function hostEnd(kind){
+ if(S.answering)return cancelIncomingAnswer();
  if(kind==='switch'&&(!S.inc||S.connecting))return;
  if(hcFeePending()){S.confirm=kind;S.more=0;S.tray=0;if(window.Room)Room.sheet='';return r()}
  kind==="switch"?acceptInc():endCall()}
@@ -1272,7 +1334,7 @@ function confirmEnd(){
    <p class="warn">This would be early ending ${nth} today. Ending more than ${EARLY_LIMIT} calls before 1 minute can lead to a penalty or a temporary pause on calls.</p>
    <button class="keep" onclick="S.confirm=0;r()">Keep talking</button>
    <button class="anyway" onclick="S.confirm=0;${k==="switch"?"acceptInc()":"endCall()"}">${k==="switch"?"Switch anyway":"End call anyway"}</button></div></div>`}
-async function acceptInc(){if(window.ZimiHostAccess&&!window.ZimiHostAccess.guard())return;clearTimeout(S.it);
+async function acceptInc(){if(window.ZimiHostAccess&&!hostCallChecking(S.v)&&!window.ZimiHostAccess.guard())return;clearTimeout(S.it);
  if(!S.inc||S.connecting)return r();
  const from=S.caller,to=S.inc;
  S.inc=null;S.tray=0;S.more=0;S.confirm=0;if(window.Room)Room.sheet='';
@@ -1341,6 +1403,7 @@ function paintHostTick(){
 /* ---- Ending a call: both sides land on a summary ---- */
 /* remote: the other side hung up, so there is nothing to tell the server */
 function endCall(remote){
+ if(S.answering)return cancelIncomingAnswer(remote);
  if(window.ZimiMedia)window.ZimiMedia.stop();
  const callId=S.v==="hcall"?S.caller.callId:S.callId,rate=S.callRate||0,end=S.callEnd?.callId===callId?S.callEnd:null;
  /* A caller still waiting on the server rings as soon as this call ends. */
@@ -1640,7 +1703,7 @@ function zimiSecureScreen(){const on=["call","voice","hcall","chats","thread","s
 function r(){
  if(S.v==='explore'||(S.v==='board'&&!window.ZIMI_CREATOR_LEADERBOARD_ENABLED))S.v='home';
  if(!window.ZIMI_LIVE_STREAMING_ENABLED&&['live','broadcast'].includes(S.v))S.v='home';
- if(window.ZimiHostAccess&&["broadcast","setup","waiting","ring","hcall","dialback","awards","payout","host-statistics"].includes(S.v)&&!isApprovedHost()&&!(window.ZimiHostAccess.checking?.()&&S.v==="hcall"&&S.callId))S.v="home";
+ if(window.ZimiHostAccess&&["broadcast","setup","waiting","ring","hcall","dialback","awards","payout","host-statistics"].includes(S.v)&&!isApprovedHost()&&!hostCallChecking(S.v))S.v="home";
  const inboxFocus=window.zcCaptureFocus?.();
  const supportFocus=window.ZimiSupport?.capture();
  const officialFocus=window.ZimiOfficialChat?.capture();
@@ -1756,6 +1819,12 @@ for(const type of ['session','auth.ok','session.none','session.expired'])Native.
 Native.on("verification.status",d=>{S.kycBusy=false;A().kyc=d.status==="rejected"?"none":d.status;S.kerr=d.message||(d.status==="rejected"?"Your application needs an update before it can be approved.":"");if(!DEMO&&d.status==="verified"&&!isHost()){Native.send("session.resume");return}refresh();obHaptic(d.message?"error":"success")});
 
 Native.on("call.connected",d=>{
+ if(S.answering){
+  const answer=S.answering;if(d.callId!==answer.callId)return;
+  S.answering=null;S.acceptingCall=false;S.memberRing=null;S.callRate=d.rate||0;S.callFee=d.entryFee||0;
+  if(answer.host)hcCallTerms(d);
+  go(answer.view,answer.host?undefined:answer.peerId);if(answer.host)ringQueued();return;
+ }
  /* An answer to a minimized outgoing call opens the call screen. */
  if(["dial","dialback"].includes(S.bgCall?.view))callRestore(false);
  /* A minimized host call only takes its own updated terms. */
@@ -1771,6 +1840,7 @@ Native.on("call.connected",d=>{
  /* The answer and the realtime event both report the call; the answer adds today's early endings. */
  else if(S.v==="hcall")hcCallTerms(d)});
 Native.on("call.failed",d=>{
+ if(S.answering){if(!d.callId||d.callId===S.answering.callId)failIncomingAnswer(d.message||"The call couldn't connect. Try again.");return}
  /* A failed waiting-call switch must leave the original peer and choice flow intact. */
  if(S.v==="hcall"&&S.connecting&&d.callId===S.connecting.to.callId)return hcSwitchFailed(d.message||"The call couldn't be answered. Try again.");
  if((S.v==="hcall"||S.bgCall?.view==="hcall")&&d.callId&&d.callId!==(S.bgCall?.callId||S.callId))return;
@@ -1781,12 +1851,16 @@ Native.on("call.failed",d=>{
  else if(S.v==="dialback")dialReturn(d.message||"The call didn't go through. Try again.");
  else if(S.v==="incoming"&&d.callId&&S.memberRing?.callId===d.callId){S.memberRing.error=d.message||"The call couldn't be answered. Try again.";r()}
  else if(S.v==="ring"){S.caller.error=d.message||"The call didn't connect. Please try again.";appNotice(S.caller.error);r()}});
-Native.on("call.incoming",d=>{if(d.fromHost&&!isHost())return memberIncoming(d);if(window.ZimiHostAccess&&!isApprovedHost()){Native.send("call.decline",{callId:d.callId});return}const c=personFrom({...d.from,callId:d.callId});
+Native.on("call.incoming",d=>{
+ /* A delayed ring for the call being answered is never a second waiting call. */
+ if(d.callId&&(S.bgCall?.callId===d.callId||["hcall","call","voice"].includes(S.v)&&S.callId===d.callId||S.connecting?.to.callId===d.callId))return;
+ if(d.fromHost&&!isHost())return memberIncoming(d);if(window.ZimiHostAccess&&!isApprovedHost()){Native.send("call.decline",{callId:d.callId});return}const c=personFrom({...d.from,callId:d.callId});
  if(window.ZimiHome&&S.v==='live'&&Home.hosting){Native.send('call.decline',{callId:d.callId});appNotice('Finish your live session before accepting a private call.');return}
  c.voice=!!d.voice;c.rate=d.rate||0;c.fee=d.entryFee||0;c.hold=d.feeHoldSeconds||0;
  /* A minimized host call comes back to show the banner; other minimized calls ignore it, as on screen. */
  if(S.bgCall?.view==="hcall"){callRestore();return ringIncoming(c)}
  if(S.bgCall)return;
+ if(S.answering){S.queuedInc=c;return}
  /* Already in a call: the new caller rings as a banner, never a busy signal. */
  if(S.v==="hcall")return ringIncoming(c);
  /* One ring screen at a time: a caller arriving meanwhile rings once that one is answered or declined. */
@@ -1799,6 +1873,7 @@ function ringQueued(){const q=S.queuedInc;if(!q)return;S.queuedInc=null;
  S.acceptingCall=false;S.ringReplies=false;S.ringBack=ringOrigin();S.caller=q;go("ring")}
 /* the other side hung up, or a ringing call was given up */
 Native.on("call.ended",d=>{const id=d.callId;
+ if(S.answering&&S.answering.callId===id)return cancelIncomingAnswer(true);
  /* A minimized call ends as it would on screen: a summary, or the unanswered notice. */
  if(ongoingMatches(id))callRestore(false);
  /* The server's charge replaces the summary's estimate once it arrives. */

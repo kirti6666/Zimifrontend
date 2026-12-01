@@ -189,9 +189,25 @@ function zrHostOptions(){
     ${voice?`<button type="button" onclick="zrSound()" aria-label="${Room.playbackMuted?'Unmute caller':'Mute caller'}">${hi(Room.playbackMuted?'micoff':'mic',17)}<span>${Room.playbackMuted?'Unmute caller':'Mute caller'}</span><em class="${Room.playbackMuted?'is-off':'is-on'}">${Room.playbackMuted?'Muted':'On'}</em></button>`:''}
   </section></div>`;
 }
+function zrAnswerCall(p,host,voice){
+  const answer=S.answering,topup=!host&&S.memberRing?.topupRequired;
+  return `<section class="zh-room zr-room zr-call ${host?'zr-call-reference':'zr-sender-call'} ${voice?'zr-voice-call':''}" aria-label="Private ${voice?'voice':'video'} call">
+    ${host?zrHostStage(p,voice):zrBackdrop(p,false,voice)}
+    <div class="zr-top"><header class="zr-call-toolbar">${backButton('cancelIncomingAnswer()',{label:'Cancel call',slot:'zr-call-back'})}<span class="zr-call-private">${hi('shield',12)} Private</span></header></div>
+    ${voice?zrVoiceStage(p):host?'':`<div class="zr-pip ${camOn()?'':'camera-off'}"><video data-zimi-local autoplay muted playsinline></video>${!camOn()?hi('camoff',21):''}<span>You ${!S.mic?hi('micoff',12):''}</span></div>`}
+    <div class="zr-bottom">
+      <div class="zr-answer-status" role="${answer.error?'alert':'status'}"><p>${esc(answer.error||'Connecting…')}</p>${answer.error?`<button type="button" class="zr-pink" onclick="${topup?'incomingAnswerAddCoins()':'retryIncomingAnswer()'}">${topup?'Add coins':'Retry connection'}</button>`:''}</div>
+      <div class="zr-call-dock"><div class="zr-call-person">${zrAvatar(p,36)}<div><strong>${esc(p.n)}</strong><span>${voice?'Voice':'Video'} call</span></div></div>
+        ${zrRound(S.mic?'mic':'micoff',S.mic?'Mute microphone':'Unmute microphone','zrMic()')}
+        ${voice?'':zrRound(camOn()?'vid':'camoff',camOn()?'Turn camera off':'Turn camera on','zrCamera()')}
+        <button type="button" class="zr-hangup" onclick="cancelIncomingAnswer()" aria-label="End call">${hi('ph',23)}</button>
+      </div>
+    </div></section>`;
+}
 function zrCall(host){
   zrEnsure();const p=zrPerson(),voice=S.v==='voice'||!!p?.voice;
   if(!p)return '<div class="zh-empty">This call has ended.<button onclick="go(\'home\')">Back to Home</button></div>';
+  if(S.answering&&S.answering.callId===S.callId)return zrAnswerCall(p,host,voice);
   if(host)return zrHostReferenceCall(p,voice);
   return `<section class="zh-room zr-room zr-call zr-sender-call ${voice?'zr-voice-call':''}" aria-label="Private ${voice?'voice':'video'} call">${zrBackdrop(p,false,voice)}
     <div class="zr-top"><header class="zr-call-toolbar">${backButton('callMinimize()',{label:'Minimize call',slot:'zr-call-back'})}<span class="zr-pill zr-timer"><i aria-hidden="true"></i><span id="ck">${clock(S.sec)}</span></span><span class="zr-call-private">${hi('shield',12)} Private</span>${zrRound('callmore','Call options',"zrOpen('call-controls')")}</header>${window.zrfCallCard?.()||''}${typeof ctSenderTargets==='function'?ctSenderTargets():''}${zrGiftBanner()}</div>
@@ -246,7 +262,7 @@ function zrSaveGoal(){const title=document.getElementById('zr-goal-title').value
 function zrExit(){if(S.v==='hcall'&&hcFeePending()){Room.sheet='';return hostEnd('end')}Room.sheet='exit';r()}
 function zrExitNow(){Room.sheet='';Room.transition=null;zrIsCall()?endCall():homeLeaveStream()}
 function zrMic(){S.mic=S.mic?0:1;window.ZimiMedia?.attach();r()}
-function zrCamera(){if(S.v==='live')S.cam=S.cam?0:1;else if(isHost())S.cam=S.cam?0:1;else S.scam=S.scam?0:1;window.ZimiMedia?.attach();r()}
+function zrCamera(){if(S.v==='live'||hostCallCamera())S.cam=S.cam?0:1;else S.scam=S.scam?0:1;window.ZimiMedia?.attach();r()}
 async function zrFlip(){if(DEMO){Room.demoFacing=Room.demoFacing==='environment'?'user':'environment';appNotice('Camera flipped in preview');return}try{await window.ZimiMedia.flipCamera();r()}catch(error){appNotice(error.message)}}
 function zrSound(){Room.playbackMuted=!Room.playbackMuted;window.ZimiMedia?.setPlaybackMuted(Room.playbackMuted);r()}
 function zrDraftChanged(){document.querySelector('.zr-send')?.classList.toggle('has-draft',!!Room.draft.trim())}

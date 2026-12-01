@@ -75,14 +75,18 @@ function jar(group, artifact, version) {
   assert.match(activity, /override fun onNewIntent\(intent: android\.content\.Intent\) \{\n    super\.onNewIntent\(intent\)\n    BinzoIncomingCalls\.showOverLockScreen/);
   assert.throws(() => plugin.configureMainActivity('class MainActivity : ReactActivity() {}'), /onCreate/, 'An unexpected template fails the build instead of silently skipping');
   const kotlinCalls = fs.readFileSync(path.join(root, 'plugins/android/BinzoIncomingCalls.kt'), 'utf8');
-  assert.match(kotlinCalls, /if \(action != "decline"\) launch\.putExtra\(BinzoIncomingCalls\.OVER_LOCK, callId\)/, 'Only Answer/Open launches over the lock screen');
+  assert.match(kotlinCalls, /if \(action != "decline"\) launch\.putExtra\(BinzoIncomingCalls\.OVER_LOCK, callId\)/, 'Only Answer/Open carries the unlock-verified handoff');
   assert.match(kotlinCalls, /it\.optString\("callId"\) == id &&\s*it\.optString\("actionId"\)\.isNotEmpty\(\) && valid\(activity, it, it\.optString\("action"\)\)/, 'Only the live owner-bound action queued by the ringing screen can show over the lock screen');
   assert.match(kotlinCalls, /if \(launchingAction == value\.optString\("actionId"\)\) return@synchronized null/, 'A concurrent JS pending query cannot acknowledge an action before native launch completes');
   assert.match(kotlinCalls, /queue\(this, callId, recipient, action, dispatch = action == "decline"\)/, 'Answer/Open defer JS delivery until the app launch hook; Decline keeps its existing delivery');
-  const launchHook = kotlinCalls.slice(kotlinCalls.indexOf('fun showOverLockScreen('), kotlinCalls.indexOf('/** Ends the lock-screen exception'));
-  assert.ok(launchHook.indexOf('showWhenLocked(activity, true)') < launchHook.indexOf('launchingAction = null'), 'Lock-screen flags are applied before queries/events can consume the answer');
+  const launchHook = kotlinCalls.slice(kotlinCalls.indexOf('fun showOverLockScreen('), kotlinCalls.indexOf('/** Retained for older JS bridges'));
+  assert.ok(launchHook.indexOf('isLocked(activity)') < launchHook.indexOf('launchingAction = null'), 'A relock routes back to native authentication before queries/events can consume the answer');
+  assert.doesNotMatch(launchHook, /setShowWhenLocked|showWhenLocked/, 'MainActivity never exposes private app screens over a secure lock');
   assert.match(launchHook, /main\.post \{ if \(pending\(activity\)\?\.get\("actionId"\) == action\.optString\("actionId"\)\) emit\(map\(action\)\) \}/, 'Only the still-current launch action is emitted after lock-screen setup');
-  assert.match(kotlinCalls, /onActivityStopped\(stopped: Activity\) \{ if \(stopped === lockedCall\?\.get\(\)\) releaseNow\(\) \}/, 'Leaving the app returns the lock screen');
+  assert.match(kotlinCalls, /value\.optString\("action"\) != "decline" && isLocked\(context\)/, 'Pending Answer/Open cannot leak across process recreation while locked');
+  assert.match(kotlinCalls, /override fun onDismissCancelled\(\) \{ completed\(false\) \}/, 'System unlock cancellation does not accept');
+  assert.match(kotlinCalls, /revision != unlockRevision/, 'Late unlock callbacks cannot operate on a newer or terminal call');
+  assert.match(kotlinCalls, /if \(!resumed \|\| unlockStarted/, 'System unlock waits until the native activity is eligible and only requests once');
   // The direct native foreground path relies on Expo not also presenting these
   // envelopes. An Expo upgrade changing that contract needs deliberate review.
   const expoHandler = fs.readFileSync(path.join(root, 'node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/notifications/handling/NotificationsHandler.kt'), 'utf8');

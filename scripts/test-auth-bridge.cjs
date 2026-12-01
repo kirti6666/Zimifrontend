@@ -29,10 +29,11 @@ const profileDirectoryPage = (profiles = [directoryMember, directoryHost], page 
 function harness(initialAppState = 'active', initialLink = null, liveStreaming = false, initialIncoming = null, platform) {
   const disk = new Map(), calls = [], posts = [], live = [], saved = [], haptics = [], capture = [], effects = [], opened = [], signals = [], activities = [], keyboards = [], links = [], shares = [], backs = [], alerts = [], exits = [];
   const overrides = {};
-  const incomingActions={current:initialIncoming,listeners:new Set(),cleared:[],verified:new Map(),cacheReads:[],emit(action){this.current=action;for(const listener of [...this.listeners])listener(action)}};
+  const incomingActions={current:initialIncoming,listeners:new Set(),cleared:[],resolved:[],verified:new Map(),cacheReads:[],emit(action){this.current=action;for(const listener of [...this.listeners])listener(action)}};
   const incomingModule={
     onIncomingCallAction:listener=>{incomingActions.listeners.add(listener);listener(incomingActions.current);return ()=>incomingActions.listeners.delete(listener)},
     clearIncomingCallAction:actionId=>{incomingActions.cleared.push(actionId);if(incomingActions.current?.actionId===actionId)incomingActions.emit(null)},
+    resolveIncomingCall:(callId,recipientId)=>{incomingActions.resolved.push({callId,recipientId});if(incomingActions.current?.callId===callId&&incomingActions.current?.recipientId===recipientId){incomingActions.cleared.push(incomingActions.current.actionId);incomingActions.emit(null)}},
     getVerifiedIncomingCall:(actionId,sessionVersion)=>{incomingActions.cacheReads.push({actionId,sessionVersion});return incomingActions.verified.get(`${actionId}:${sessionVersion}`)??null},
   };
   const incomingScreenModule={
@@ -3343,6 +3344,43 @@ test('approved native host actions revalidate server approval before execution',
   h.bridge.close();
 });
 
+test('replayed incoming calls and duplicate answers cannot reopen an accepting or connected call', async () => {
+  for (const role of ['host', 'user']) {
+    const h = harness(), accepted = deferred(), callId = `replayed-${role}-call`;
+    await h.session.setSessionTokens(tokenPair());
+    h.overrides.me = () => role === 'host' ? approvedAccount() : { ...account(), requiresOnboarding: false };
+    h.bridge.handle({ type: 'session.resume', data: {} }); await settle();
+    const incoming = { type: 'call.incoming', data: { callId, from: { id: 'peer-id', name: 'Caller' }, voice: true, fromHost: role === 'user' } };
+    h.live[0].onEvent(incoming); await settle();
+    assert.equal(h.find('call.incoming').length, 1);
+    h.overrides.acceptCall = () => accepted.promise;
+    h.bridge.handle({ type: 'call.accept', data: { callId } });
+    h.bridge.handle({ type: 'call.accept', data: { callId } }); await settle();
+    assert.equal(h.count('acceptCall'), 1, `${role}: duplicate answers share the in-flight accept`);
+    h.live[0].onEvent(incoming); await settle();
+    assert.equal(h.find('call.incoming').length, 1, `${role}: accepting cannot become ringing again`);
+    h.live[0].onEvent({ type: 'call.connected', data: { callId, initiator: false, peerId: 'peer-id', voice: true } }); await settle();
+    assert.deepEqual(h.incomingActions.resolved.at(-1), { callId, recipientId: 'alice' }, 'An authenticated accepted call retires its native incoming surface');
+    h.live[0].onEvent(incoming);
+    h.bridge.handle({ type: 'call.accept', data: { callId } }); await settle();
+    assert.equal(h.find('call.incoming').length, 1, `${role}: connected cannot become ringing again`);
+    assert.equal(h.count('acceptCall'), 1, `${role}: a connected call is not accepted twice`);
+    if (role === 'host') {
+      h.live[0].onEvent({ ...incoming, data: { ...incoming.data, callId: 'real-waiting-call' } }); await settle();
+      assert.equal(h.find('call.incoming').at(-1).data.callId, 'real-waiting-call', 'A different caller still reaches the host waiting-call choice');
+    }
+    accepted.resolve({ peerId: 'peer-id', voice: true }); await settle();
+    assert.equal(h.find('call.failed').length, 0);
+    assert.equal(h.count('endCall'), 0);
+    h.live[0].onEvent({ type: 'call.ended', data: { callId } }); await settle();
+    assert.deepEqual(h.incomingActions.resolved.at(-1), { callId, recipientId: 'alice' }, 'An authenticated ended call also retires late native actions');
+    const delivered = h.find('call.incoming').length;
+    h.live[0].onEvent(incoming); await settle();
+    assert.equal(h.find('call.incoming').length, delivered, `${role}: a delayed ring cannot resurrect an ended call`);
+    h.bridge.close();
+  }
+});
+
 test('approved host accept failures stay on the retryable ring and expose the real error', async () => {
   const h = harness();
   await h.session.setSessionTokens(tokenPair()); h.overrides.me = () => approvedAccount();
@@ -3359,6 +3397,40 @@ test('approved host accept failures stay on the retryable ring and expose the re
   assert.equal(h.count('acceptCall'), 2);
   assert.deepEqual(plain(h.find('call.connected').at(-1).data), { callId: 'retryable-host-call', initiator: false, peerId: 'member-id', voice: false });
   h.bridge.close();
+});
+
+test('host answering survives a reconnect approval refresh without requiring another answer', async () => {
+  const h = harness(), beforeReconnect = deferred();
+  await h.session.setSessionTokens(tokenPair()); h.overrides.me = () => approvedAccount();
+  h.bridge.handle({ type: 'session.resume', data: {} }); await settle();
+  h.live[0].onEvent({ type: 'call.incoming', data: { callId: 'reconnect-answer', from: { id: 'member-id', name: 'Member' }, voice: true } });
+  h.overrides.me = () => beforeReconnect.promise;
+  h.overrides.acceptCall = () => ({ peerId: 'member-id', voice: true });
+  h.bridge.handle({ type: 'call.accept', data: { callId: 'reconnect-answer' } }); await settle();
+  h.overrides.me = () => approvedAccount();
+  h.live[0].onEvent({ type: 'realtime.status', data: { connected: true } }); await settle();
+  beforeReconnect.resolve(approvedAccount()); await settle();
+  assert.equal(h.count('acceptCall'), 1, 'The one explicit answer continues after fresh approval');
+  assert.equal(h.find('call.failed').length, 0);
+  assert.equal(h.find('call.connected').at(-1).data.callId, 'reconnect-answer');
+  h.bridge.close();
+});
+
+test('host accept receipt survives reconnect checking but never crosses real revocation', async () => {
+  for (const revoked of [false, true]) {
+    const h = harness(), receipt = deferred(), refresh = deferred(), callId = 'host-accept-during-refresh';
+    await h.session.setSessionTokens(tokenPair()); h.overrides.me = () => approvedAccount();
+    h.bridge.handle({ type: 'session.resume', data: {} }); await settle();
+    h.overrides.acceptCall = () => receipt.promise;
+    h.bridge.handle({ type: 'call.accept', data: { callId } }); await settle();
+    h.overrides.me = () => refresh.promise;
+    h.live[0].onEvent(revoked ? { type: 'verification.status', data: { status: 'rejected', hostStatus: 'suspended' } } : { type: 'realtime.status', data: { connected: true } });
+    receipt.resolve({ peerId: 'member-id', voice: true }); await settle();
+    assert.equal(h.find('call.connected').length, revoked ? 0 : 1);
+    assert.equal(h.count('endCall') > 0, revoked, 'Only real revocation can cancel the accepted call');
+    refresh.resolve(revoked ? { ...approvedAccount(), user: { ...approvedAccount().user, hostStatus: 'suspended' }, verification: 'rejected' } : approvedAccount()); await settle();
+    h.bridge.close();
+  }
 });
 
 test('authoritative connected event wins when the host accept HTTP response fails', async () => {
@@ -3390,6 +3462,42 @@ test('late connected event is not suppressed after a host accept HTTP failure', 
   assert.equal(h.find('call.ended').length, 0, 'The failed HTTP receipt never blacklists the call ID');
   assert.equal(h.count('endCall'), 0);
   h.bridge.close();
+});
+
+test('member acceptance survives a lost HTTP receipt before or after the accepted socket event', async () => {
+  for (const socketFirst of [true, false]) {
+    const h = harness(), receipt = deferred(), callId = 'member-accepted-call';
+    await h.session.setSessionTokens(tokenPair()); h.overrides.me = () => ({ ...account(), requiresOnboarding: false });
+    h.bridge.handle({ type: 'session.resume', data: {} }); await settle();
+    h.live[0].onEvent({ type: 'call.incoming', data: { callId, from: { id: 'host-id', name: 'Host' }, voice: true, fromHost: true } });
+    h.overrides.acceptCall = () => receipt.promise;
+    h.bridge.handle({ type: 'call.accept', data: { callId } }); await settle();
+    const connected = { type: 'call.connected', data: { callId, initiator: false, peerId: 'host-id', voice: true } };
+    if (socketFirst) h.live[0].onEvent(connected);
+    receipt.reject(new h.ApiError('Answer receipt interrupted.', 503)); await settle();
+    if (!socketFirst) h.live[0].onEvent(connected);
+    await settle();
+    assert.equal(h.find('call.connected').length, 1, 'Server acceptance still connects the member');
+    assert.equal(h.find('call.failed').length, socketFirst ? 0 : 1, 'A late HTTP failure cannot tear down already accepted media');
+    assert.equal(h.find('call.ended').length, 0); assert.equal(h.count('endCall'), 0);
+    h.bridge.close();
+  }
+});
+
+test('a member uncertain accept cannot authorize a late connection after cancellation or a new call', async () => {
+  for (const retire of ['cancel', 'new-call', 'refused']) {
+    const h = harness(), callId = 'member-retired-answer';
+    await h.session.setSessionTokens(tokenPair()); h.overrides.me = () => ({ ...account(), requiresOnboarding: false });
+    h.bridge.handle({ type: 'session.resume', data: {} }); await settle();
+    h.overrides.acceptCall = () => { throw new h.ApiError('Answer failed.', retire === 'refused' ? 409 : 503); };
+    h.bridge.handle({ type: 'call.accept', data: { callId } }); await settle();
+    if (retire === 'cancel') h.bridge.handle({ type: 'call.decline', data: { callId } });
+    if (retire === 'new-call') { h.overrides.startCall = () => ({ callId: 'replacement-call' }); h.bridge.handle({ type: 'call.start', data: { to: 'another-host', voice: true } }); }
+    await settle();
+    h.live[0].onEvent({ type: 'call.connected', data: { callId, initiator: false, peerId: 'host-id', voice: true } }); await settle();
+    assert.equal(h.find('call.connected').length, 0, retire + ': retired answer cannot connect');
+    h.bridge.close();
+  }
 });
 
 test('admin revocation retires hosted activity and cannot be undone by a pending approval response', async () => {
@@ -4592,6 +4700,25 @@ async function nativeIncomingHarness() {
   const h=harness();h.overrides.me=()=>approvedAccount(nativeRecipient);h.overrides.notificationCall=()=>nativeSnapshot();
   await h.session.setSessionTokens(tokenPair(nativeRecipient));h.bridge.handle({type:'ready',data:{demo:false}});await settle();return h;
 }
+
+test('native Answer waits through reconnect approval checking instead of consuming the gesture', async () => {
+  for (const waiting of [false, true]) {
+    const h=await nativeIncomingHarness(),snapshot=deferred(),approval=deferred(),action=nativeHint({action:'answer'});
+    try {
+      if(waiting)h.live[0].onEvent({type:'call.connected',data:{callId:'existing-host-call',initiator:false,peerId:nativePeer,voice:true}});
+      h.overrides.notificationCall=()=>snapshot.promise;
+      h.incomingActions.emit(action);await settle();
+      h.overrides.me=()=>approval.promise;
+      h.live[0].onEvent({type:'realtime.status',data:{connected:true}});await settle();
+      snapshot.resolve(nativeSnapshot());await settle();
+      assert.equal(h.incomingActions.cleared.includes(action.actionId),false,'Checking cannot consume the explicit answer');
+      assert.equal(h.find('call.nativeAction').length,0,'The server approval check still gates host capability');
+      approval.resolve(approvedAccount(nativeRecipient));await settle();
+      assert.deepEqual(h.find('call.nativeAction').map(event=>event.data.action),['answer']);
+      assert.equal(h.count('acceptCall'),0,'Media preparation and the original waiting choice remain web-owned');
+    } finally {snapshot.resolve(nativeSnapshot());approval.resolve(approvedAccount(nativeRecipient));h.bridge.close()}
+  }
+});
 
 test('native incoming bridge queues before readiness, reuses verified startup data and waits for the web acceptance path', async()=>{
   const action=nativeHint(),restore=deferred(),h=harness('active',null,false,action);

@@ -49,7 +49,7 @@ html:root .zu-avatar-dialog>header{position:relative;z-index:2;display:grid;grid
 .zu-avatar-dialog>header h2{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#fff;font-size:16px;font-weight:600;line-height:24px;letter-spacing:0}
 .zu-avatar-dialog>header .zu-icon-button{display:grid;place-items:center;width:44px;height:44px;border:0;background:#ffffff14;color:#fff}
 .zu-avatar-preview-stage{display:grid;min-height:0;place-items:center;overflow:hidden;padding:12px max(16px,var(--safe-right)) calc(20px + var(--safe-bottom)) max(16px,var(--safe-left));background:var(--media-canvas,#0b0c0f)}
-.zu-avatar-preview-media{display:grid;width:min(82vw,420px,calc(100dvh - var(--safe-top) - var(--safe-bottom) - 108px));height:auto;min-height:0;aspect-ratio:1;place-items:center;overflow:hidden;border-radius:999px!important;background:color-mix(in srgb,#fff 8%,var(--media-canvas,#0b0c0f))}
+.zu-avatar-preview-media{display:grid;width:min(82vw,420px,calc(100vh - var(--safe-top) - var(--safe-bottom) - 108px));width:min(82vw,420px,calc(100dvh - var(--safe-top) - var(--safe-bottom) - 108px));height:auto;min-height:0;aspect-ratio:1;place-items:center;overflow:hidden;border-radius:999px!important;background:color-mix(in srgb,#fff 8%,var(--media-canvas,#0b0c0f))}
 html:root .zu-avatar-preview-media>img,.zu-avatar-preview-media>.zu-avatar-fallback{display:block;width:100%;max-width:none;height:100%;max-height:none;padding:0;border:0;border-radius:999px!important;object-fit:cover;-webkit-user-select:none;user-select:none;-webkit-user-drag:none}
 .zu-avatar-preview-media>.zu-avatar-fallback{display:grid;background:#202024}
 .zu-avatar-preview-media>.zu-avatar-fallback[hidden]{display:none}

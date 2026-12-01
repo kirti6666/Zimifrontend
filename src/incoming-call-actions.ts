@@ -53,6 +53,15 @@ let expoSubscription: { remove(): void } | undefined;
 let expiryTimer: ReturnType<typeof setTimeout> | undefined;
 const listeners = new Set<(action: NativeCallAction | null) => void>();
 const retired = new Set<string>();
+// Native and Expo can deliver the same call with different action IDs. Once an
+// explicit choice is handed off, a late launch must not recreate its Answer UI.
+const resolvedCalls = new Map<string, number>();
+const callKey = (callId: string, recipientId: string) => `${recipientId.toLowerCase()}:${callId.toLowerCase()}`;
+function resolveCall(callId: string, recipientId: string) {
+  for (const [key, expiry] of resolvedCalls) if (expiry <= Date.now()) resolvedCalls.delete(key);
+  resolvedCalls.set(callKey(callId, recipientId), Date.now() + 180000);
+  if (resolvedCalls.size > 128) resolvedCalls.delete(resolvedCalls.keys().next().value!);
+}
 function retire(value: string) { retired.add(value); if (retired.size > 128) retired.delete(retired.values().next().value!); }
 function notify() {
   for (const listener of listeners) { try { listener(current ? { ...current } : null); } catch { /* Isolate screen/bridge observers. */ } }
@@ -67,17 +76,24 @@ function scheduleExpiry() {
 function receive(value: unknown, queryRevision?: number) {
   if(value && typeof value==='object' && !Array.isArray(value)) {
     const terminal=value as Record<string,unknown>;
-    if(terminal.action==='ended' && current && terminal.callId===current.callId && terminal.recipientId===current.recipientId) {
-      clearIncomingCallAction(current.actionId);return;
+    if(terminal.action==='ended' && id(terminal.callId) && id(terminal.recipientId)) {
+      resolveCall(terminal.callId, terminal.recipientId);
+      if(current && terminal.callId===current.callId && terminal.recipientId===current.recipientId) clearIncomingCallAction(current.actionId);
+      return;
     }
   }
   const incoming = parse(value);
   if (!incoming || retired.has(incoming.actionId)) return;
+  const resolvedUntil = resolvedCalls.get(callKey(incoming.callId, incoming.recipientId));
+  if (resolvedUntil !== undefined && resolvedUntil > Date.now()) { clearIncomingCallAction(incoming.actionId); return; }
   if (queryRevision !== undefined && queryRevision !== revision && incoming.actionId !== current?.actionId) return;
   const sameCall = current?.callId === incoming.callId && current.recipientId === incoming.recipientId;
   // An incidental launch/query must never undo an explicit native/user choice.
   if (sameCall && current?.action !== "open" && incoming.action === "open") return;
   if (current?.actionId === incoming.actionId && current.action === incoming.action) return;
+  if (sameCall && current?.action !== "open" && current?.action === incoming.action) {
+    clearIncomingCallAction(incoming.actionId); return;
+  }
   if (current && current.actionId !== incoming.actionId) retire(current.actionId);
   if (!current || current.actionId !== incoming.actionId || current.callId !== incoming.callId || current.recipientId !== incoming.recipientId) verified = undefined;
   current = incoming; revision++; scheduleExpiry(); notify();
@@ -127,8 +143,18 @@ export function startIncomingCallActions(): () => void {
 export function clearIncomingCallAction(value: string): void {
   if (!actionId(value)) return;
   retire(value);
-  if (current?.actionId === value) { current = null; verified = undefined; revision++; scheduleExpiry(); notify(); }
+  if (current?.actionId === value) {
+    if (current.action !== "open") resolveCall(current.callId, current.recipientId);
+    current = null; verified = undefined; revision++; scheduleExpiry(); notify();
+  }
   if (native) void native.clearPendingCallAction(value).catch(() => {});
+}
+/** Authenticated bridge lifecycle also covers calls answered inside the WebView,
+ * after an Open-only native handoff has already been acknowledged. */
+export function resolveIncomingCall(callId: string, recipientId: string): void {
+  if (!id(callId) || !id(recipientId)) return;
+  resolveCall(callId, recipientId);
+  if (current?.callId === callId && current.recipientId === recipientId) clearIncomingCallAction(current.actionId);
 }
 export function requestIncomingCallAction(value: string, action: "answer" | "decline"): void {
   if ((action !== "answer" && action !== "decline") || getIncomingCallAction()?.actionId !== value || !current || current.action === action) return;

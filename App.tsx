@@ -82,7 +82,7 @@ export default function App() {
   useEffect(() => {
     // A trusted incoming-call surface owns the first frame. Do not put the
     // launch artwork back over it if the call arrives while policy is checked.
-    if (priorityIncoming) setStartupVisible(false);
+    if (priorityIncoming) { setStartupReady(true); setStartupVisible(false); }
     else if (!startupReady && (updates.state.status === "checking" || updates.state.status === "allowed")) setStartupVisible(true);
   }, [priorityIncoming, startupReady, updates.state.status]);
   useEffect(() => {
@@ -124,6 +124,11 @@ export function AppContent({priorityIncoming=false,startupCovered=false,onStartu
   const [webMounted, setWebMounted] = useState(true);
   const [launched, setLaunched] = useState(priorityIncoming);
   const [launchVisible, setLaunchVisible] = useState(!priorityIncoming && !startupCovered);
+  useEffect(() => {
+    // A call can arrive after this content mounted but before launch finished.
+    // Its handoff must never uncover or replay the launch artwork.
+    if (priorityIncoming) { setLaunched(true); setLaunchVisible(false); }
+  }, [priorityIncoming]);
   const webRef = useRef<WebView>(null);
   const webReady = useRef(false);
   const rendererFailures = useRef<number[]>([]);
