@@ -167,6 +167,15 @@ const receive = (page, type, data) => page.evaluate(({ type, data }) => { if(typ
     const healthyCallEnds=messages.filter(message=>message.type==='call.end').length;
     await receive(pages.host,'operation.error',{action:'rtc.signal',message:'Temporary signaling outage'});
     assert.equal(messages.filter(message=>message.type==='call.end').length,healthyCallEnds,'A signaling acknowledgment failure does not terminate healthy call media');
+    const waitingFailure = await pages.host.evaluate(async () => {
+      const peer=peerConnections.at(-1),stream=document.querySelector('[data-zimi-local]').srcObject,trackIds=stream.getTracks().map(track=>track.id),captures=captureCount;
+      ZimiMedia.handoff('call-one');await ZimiMedia.prepare(false);
+      Native.receive('call.failed',{callId:'waiting-call',reason:'Caller is no longer available'});
+      ZimiMedia.handoff(null);
+      await new Promise(resolve=>setTimeout(resolve,50));
+      return {connected:peer.connectionState==='connected',sameStream:document.querySelector('[data-zimi-local]').srcObject===stream,live:stream.getTracks().every(track=>track.readyState==='live'),sameTracks:JSON.stringify(stream.getTracks().map(track=>track.id))===JSON.stringify(trackIds),sameCapture:captureCount===captures};
+    });
+    assert.deepEqual(waitingFailure,{connected:true,sameStream:true,live:true,sameTracks:true,sameCapture:true},'A failed waiting voice call preserves the original video peer, camera and microphone');
     await pages.host.waitForFunction(() => peerConnections.at(-1).getSenders().find(sender=>sender.track?.kind==='video').getParameters().encodings[0].maxBitrate===1800000);
     assert.equal(await pages.host.evaluate(()=>peerConnections.at(-1).getSenders().find(sender=>sender.track?.kind==='video').getParameters().degradationPreference),'maintain-framerate','The actual browser sender prioritizes continuous camera motion');
     await pages.host.evaluate(() => {
@@ -183,7 +192,8 @@ const receive = (page, type, data) => page.evaluate(({ type, data }) => { if(typ
       ];
       pc.getStats=async()=>new Map(statsFixture.map(stat=>[stat.id,{...stat}]));
     });
-    const sample = async (count=1) => {for(let i=0;i<count;i++)await pages.host.evaluate(async()=>{Native.receive('app.foreground',{});await new Promise(resolve=>setTimeout(resolve,70))})};
+    let advanceReceiver = true;
+    const sample = async (count=1) => {for(let i=0;i<count;i++)await pages.host.evaluate(async advance=>{if(advance){const remote=statsFixture.find(stat=>stat.id==='remote');if(remote)remote.reportsReceived=(remote.reportsReceived||0)+1}Native.receive('app.foreground',{});await new Promise(resolve=>setTimeout(resolve,70))},advanceReceiver)};
     const encoding = () => pages.host.evaluate(()=>{const {maxBitrate,maxFramerate,scaleResolutionDownBy}=peerConnections.at(-1).getSenders().find(sender=>sender.track?.kind==='video').getParameters().encodings[0];return {maxBitrate,maxFramerate,scaleResolutionDownBy}});
     const high={maxBitrate:1800000,maxFramerate:24,scaleResolutionDownBy:1};
     const sourceEdge=await pages.host.evaluate(()=>{const s=peerConnections.at(-1).getSenders().find(sender=>sender.track?.kind==='video').track.getSettings();return Math.max(s.width,s.height)});
@@ -199,7 +209,7 @@ const receive = (page, type, data) => page.evaluate(({ type, data }) => { if(typ
     await sample();
     assert.equal(await pages.host.evaluate(()=>ZimiMedia.getState().connectionQuality),'good','One network spike does not flash the poor-connection warning');
     assert.deepEqual(await encoding(),high,'One spike does not blur the outgoing video');
-    await pages.host.evaluate(()=>{statsFixture.find(s=>s.id==='path').currentRoundTripTime=.03;statsFixture.find(s=>s.id==='inbound').jitter=.12});
+    await pages.host.evaluate(()=>{statsFixture.find(s=>s.id==='path').currentRoundTripTime=.03;statsFixture.find(s=>s.id==='inbound').jitter=.25});
     await sample(2);
     assert.equal(await pages.host.locator('[data-zimi-network]').isVisible(),true,'Sustained bad incoming media displays the warning');
     assert.deepEqual(await encoding(),high,'Bad incoming media does not reduce our outgoing video');
@@ -250,6 +260,7 @@ const receive = (page, type, data) => page.evaluate(({ type, data }) => { if(typ
     await pages.host.evaluate(()=>{const s=statsFixture.find(s=>s.id==='outbound');s.timestamp+=2000;s.framesEncoded=1;s.totalEncodeTime=0;s.packetsSent=1;s.totalPacketSendDelay=0});
     await sample(6);
     assert.deepEqual(await encoding(),high,'Counter resets and duplicate timestamps cannot manufacture encode/pacer overload');
+    advanceReceiver = false;
     await pages.host.evaluate(()=>{window.realPerformanceNow=performance.now.bind(performance);window.mediaClock=0;performance.now=()=>mediaClock;statsFixture.forEach(stat=>{stat.timestamp=20000});Object.assign(statsFixture.find(stat=>stat.id==='remote'),{fractionLost:.3,roundTripTimeMeasurements:1})});
     await sample();await sample(3);
     assert.deepEqual(await encoding(),high,'Repeated wholly stale reports do not manufacture sustained congestion');
@@ -261,18 +272,30 @@ const receive = (page, type, data) => page.evaluate(({ type, data }) => { if(typ
     await freshLocal(2);assert.deepEqual(await encoding(),balanced,'Fresh healthy receiver feedback clears the held loss and allows immediate recovery hysteresis');
     await freshLocal(3);assert.deepEqual(await encoding(),high);
     await pages.host.evaluate(()=>{const remote=statsFixture.find(stat=>stat.id==='remote');remote.timestamp+=2000;remote.fractionLost=.3});await sample();await freshLocal(1);
-    assert.deepEqual(await encoding(),low,'Recent severe receiver feedback remains effective across mixed-freshness reports');
+    assert.deepEqual(await encoding(),high,'One receiver loss report cannot become sustained congestion through fresh unrelated local stats');
+    assert.equal(await pages.host.evaluate(()=>ZimiMedia.getState().connectionQuality),'good','A held single RTCP loss report does not flash a poor-connection warning');
+    await pages.host.evaluate(()=>{const remote=statsFixture.find(stat=>stat.id==='remote');remote.timestamp+=2000;remote.roundTripTimeMeasurements++});await sample();
+    assert.deepEqual(await encoding(),low,'A second real receiver loss interval still reduces a congested sender');
     await pages.host.evaluate(()=>{mediaClock+=9000});await freshLocal(3);
     assert.deepEqual(await encoding(),balanced,'Loss retention expires after eight seconds so genuinely recovered local media is not held indefinitely');
     await freshLocal(3);assert.deepEqual(await encoding(),high);
     await pages.host.evaluate(()=>{const remote=statsFixture.find(stat=>stat.id==='remote');remote.timestamp+=2000});await sample();await freshLocal(2);
     assert.deepEqual(await encoding(),high,'A new collection timestamp without new receiver feedback cannot revive expired loss or blur recovered video');
     assert.equal(await pages.host.evaluate(()=>ZimiMedia.getState().connectionQuality),'good','Stale RTCP loss cannot keep the poor-connection label active');
-    await pages.host.evaluate(()=>{const remote=statsFixture.find(stat=>stat.id==='remote');remote.timestamp+=2000;remote.roundTripTimeMeasurements++});await sample();await freshLocal(1);assert.deepEqual(await encoding(),low);
+    await pages.host.evaluate(()=>{const remote=statsFixture.find(stat=>stat.id==='remote');remote.timestamp+=2000;remote.roundTripTimeMeasurements++});await sample();await freshLocal(1);assert.deepEqual(await encoding(),high);
+    await pages.host.evaluate(()=>{const remote=statsFixture.find(stat=>stat.id==='remote');remote.timestamp+=2000;remote.roundTripTimeMeasurements++});await sample();assert.deepEqual(await encoding(),low);
     await pages.host.evaluate(()=>{window.removedRemote=statsFixture.splice(statsFixture.findIndex(stat=>stat.id==='remote'),1)[0]});await freshLocal(3);
     assert.deepEqual(await encoding(),balanced,'A disappeared receiver SSRC immediately discards its held impairment instead of leaking into the next stream');
     await freshLocal(3);assert.deepEqual(await encoding(),high);
     await pages.host.evaluate(()=>{removedRemote.fractionLost=0;statsFixture.push(removedRemote);for(const stat of statsFixture)if(stat.type!=='outbound-rtp')delete stat.timestamp;performance.now=realPerformanceNow});
+    advanceReceiver = true;
+    await pages.host.evaluate(()=>{statsFixture.find(stat=>stat.id==='remote').jitter=.12;Object.assign(statsFixture.find(stat=>stat.id==='inbound'),{jitter:.003,freezeCount:1})});
+    await sample(2);
+    assert.equal(await pages.host.evaluate(()=>ZimiMedia.getState().connectionQuality),'good','Ordinary mobile jitter does not display a poor-connection warning');
+    assert.deepEqual(await encoding(),balanced,'Ordinary outgoing jitter still reduces the sender ceiling');
+    await pages.host.evaluate(()=>{statsFixture.find(stat=>stat.id==='remote').jitter=0});await sample(3);
+    for(let index=0;index<2;index++){await pages.host.evaluate(()=>{statsFixture.find(stat=>stat.id==='inbound').freezeCount++});await sample()}
+    assert.equal(await pages.host.evaluate(()=>ZimiMedia.getState().connectionQuality),'good','CPU-only incoming freezes do not become network warnings');
     await pages.host.evaluate(()=>{
       const sender=peerConnections.at(-1).getSenders().find(sender=>sender.track?.kind==='video');window.realParameters=sender.setParameters.bind(sender);window.preferenceRejections=0;
       sender.setParameters=params=>{if(params.degradationPreference){preferenceRejections++;return Promise.reject(new DOMException('Unsupported preference','NotSupportedError'))}return realParameters(params)};
@@ -288,6 +311,8 @@ const receive = (page, type, data) => page.evaluate(({ type, data }) => { if(typ
       statsFixture.push({id:'source',type:'media-source',kind:'video',framesPerSecond:24});
     });
     await sample(2);
+    assert.deepEqual(await encoding(),high,'A stale encoder limitation gauge cannot reduce quality through fresh unrelated receiver polls');
+    for(let index=0;index<2;index++){await pages.host.evaluate(()=>{statsFixture.find(stat=>stat.id==='outbound').timestamp+=2000});await sample()}
     assert.deepEqual(await encoding(),low,'An encoder losing most camera frames under bandwidth pressure reduces resolution even before loss/RTT alarms');
     await pages.host.evaluate(()=>{S.cam=0;ZimiMedia.attach()});
     await sample(6);
@@ -310,9 +335,22 @@ const receive = (page, type, data) => page.evaluate(({ type, data }) => { if(typ
     await pages.host.waitForFunction(() => peerConnections.at(-1).connectionState==='connected'&&peerConnections.at(-1).signalingState==='stable');
     assert.equal(messages.filter(message=>message.type==='call.end').length,healthyCallEnds,'ICE recovery keeps the same call alive');
     assert.equal(await pages.host.evaluate(()=>ZimiMedia.getState().connectionQuality),'good','ICE recovery clears the reconnecting banner even without a new aggregate state event');
+    await Promise.all(Object.values(pages).map(page=>page.evaluate(async()=>{
+      const senders=peerConnections.at(-1).getSenders();
+      window.voiceHandoff={microphone:senders.find(sender=>sender.track?.kind==='audio').track,camera:senders.find(sender=>sender.track?.kind==='video').track,captures:captureCount};
+      ZimiMedia.handoff('call-one');await ZimiMedia.prepare(false);
+      if(voiceHandoff.camera.readyState!=='live')throw new Error('Preparing a waiting voice call ended the original video');
+    })));
+    await Promise.all(Object.values(pages).map(page=>receive(page,'call.ended',{callId:'call-one'})));
+    await receive(pages.viewer,'call.connected',{callId:'voice-handoff',initiator:false,peerId:'host',voice:true});
+    await receive(pages.host,'call.connected',{callId:'voice-handoff',initiator:true,peerId:'viewer',voice:true});
+    for(const page of Object.values(pages)){
+      await page.waitForFunction(()=>peerConnections.at(-1).connectionState==='connected');
+      assert.deepEqual(await page.evaluate(()=>({cameraEnded:voiceHandoff.camera.readyState==='ended',hasVideo:ZimiMedia.hasVideo(),sameMicrophone:peerConnections.at(-1).getSenders().find(sender=>sender.track?.kind==='audio').track===voiceHandoff.microphone,microphoneLive:voiceHandoff.microphone.readyState==='live',sameCapture:captureCount===voiceHandoff.captures,senders:peerConnections.at(-1).getSenders().map(sender=>sender.track?.kind)})),{cameraEnded:true,hasVideo:false,sameMicrophone:true,microphoneLive:true,sameCapture:true,senders:['audio']},'Confirmed video to voice handoff retires video and keeps the same microphone without reacquisition');
+    }
     await pages.host.evaluate(() => { S.mic=0; S.cam=0; ZimiMedia.attach(); });
     assert.equal(await pages.host.evaluate(() => document.querySelector('[data-zimi-local]').srcObject.getTracks().every(track => !track.enabled)), true, 'Mute and camera controls affect transmitted tracks');
-    await Promise.all(Object.values(pages).map(page => receive(page, 'call.ended', {callId:'call-one'})));
+    await Promise.all(Object.values(pages).map(page => receive(page, 'call.ended', {callId:'voice-handoff'})));
     assert.equal(await pages.host.evaluate(() => tracks.every(track => track.readyState === 'ended')), true);
     assert.equal(await pages.viewer.evaluate(() => tracks.every(track => track.readyState === 'ended')), true);
 
@@ -357,7 +395,9 @@ const receive = (page, type, data) => page.evaluate(({ type, data }) => { if(typ
     await receive(pages.host,'call.connected',{callId:'voice-one',initiator:true,peerId:'viewer',voice:true});
     await Promise.all(Object.values(pages).map(page=>page.waitForFunction(()=>document.querySelector('audio').readyState>=2,{timeout:15000})));
     assert.equal(await pages.host.evaluate(()=>tracks.filter(track=>track.readyState==='live'&&track.kind==='video').length),0,'Voice calls do not capture video');
-    await Promise.all(Object.values(pages).map(page=>receive(page,'call.ended',{callId:'voice-one'})));
+    await receive(pages.host,'call.failed',{callId:'voice-one'});
+    assert.equal(await pages.host.evaluate(()=>tracks.every(track=>track.readyState==='ended')),true,'Failure of the actual active call still releases capture');
+    await receive(pages.viewer,'call.ended',{callId:'voice-one'});
     await pages.host.evaluate(async()=>{S.v='precall';await ZimiMedia.prepare(false);S.v='dial';});
     await receive(pages.host,'call.created',{callId:'unanswered',to:'viewer',voice:true});
     await pages.host.evaluate(()=>{S.v='precall';document.dispatchEvent(new Event('aurora:navigate'));});

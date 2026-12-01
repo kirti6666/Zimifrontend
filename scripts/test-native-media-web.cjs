@@ -38,6 +38,21 @@ async function checkGeometry(page, label, slots = 2) {
   assert.ok(fitting.every(value => value.emitted === value.expected && value.css === value.emitted), label + ': calls fill their stage and PiP while setup Beauty retains the complete frame: ' + JSON.stringify(fitting));
 }
 
+async function checkCameraFacingLayout(page, label, slots = 2) {
+  await checkGeometry(page, label, slots);
+  const before = await page.evaluate(() => __sent.filter(message => message.type === 'native.media.layout').at(-1).data);
+  for (const facing of ['environment', 'user']) {
+    await receive(page, 'native.media.state', { facing });
+    await page.waitForFunction(facing => ZimiMedia.getState().facingMode === facing &&
+      [...document.querySelectorAll('video[data-zimi-local], video[data-zimi-remote]')].every(video => video.dataset.zimiFacing === facing), facing);
+    await checkGeometry(page, `${label}, ${facing} camera`, slots);
+    const after = await page.evaluate(() => __sent.filter(message => message.type === 'native.media.layout').at(-1).data);
+    assert.deepEqual(after, before, label + ': changing the local camera preserves both native surface layouts');
+    assert.ok(after.slots.every(slot => !['mirror', 'rotation', 'transform'].some(key => Object.hasOwn(slot, key))),
+      label + ': placeholder CSS never adds a second camera transform to native local or remote video');
+  }
+}
+
 (async () => {
   const browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } : {}) });
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
@@ -55,7 +70,7 @@ async function checkGeometry(page, label, slots = 2) {
       if (event.type !== 'native.media') return;
       queueMicrotask(() => {
         const { action, requestId, data } = event.data;
-        const result = action === 'prepare' ? { hasVideo: data.video } : action === 'flipCamera' ? { facing: 'environment' } : {};
+        const result = action === 'prepare' ? { hasVideo: !!data.video || !!window.__preserveHandoffVideo } : action === 'flipCamera' ? { facing: 'environment' } : {};
         window.zimiReceive?.({ type: 'native.media.result', data: { requestId, result } });
       });
     } };
@@ -73,6 +88,9 @@ async function checkGeometry(page, label, slots = 2) {
     }, creator);
     await receive(page, 'native.media.state', { hasVideo: true, remoteVideo: true, camera: true, microphone: true, facing: 'user', quality: 'good', beautyStatus: 'idle', status: 'Connected' });
     await page.waitForFunction(() => __sent.some(message => message.type === 'native.media.layout' && message.data.slots.length === 2));
+    await page.evaluate(async()=>{window.__preserveHandoffVideo=true;await ZimiMedia.prepare(false);window.__preserveHandoffVideo=false;await new Promise(requestAnimationFrame)});
+    assert.equal(await page.evaluate(()=>ZimiMedia.hasVideo()),true,'A pending voice handoff retains actual native camera state');
+    assert.equal(await page.locator('video[data-zimi-local]').getAttribute('data-zimi-native-video'),'', 'Preparing a waiting voice call does not hide the current native camera');
     assert.deepEqual(await page.evaluate(() => __browserMedia), { captures: 0, peers: 0 }, 'Native UI never opens browser media');
     const holes = await page.locator('video[data-zimi-native-video]').evaluateAll(videos => videos.map(video => {
       const opaque = []; let parent = video;
@@ -106,6 +124,7 @@ async function checkGeometry(page, label, slots = 2) {
       const matrix = new DOMMatrixReadOnly(getComputedStyle(video).transform);
       return Math.abs(matrix.m12) < .001 && Math.abs(matrix.m21) < .001 && matrix.m22 > 0;
     }), true, 'The WebView never rotates or vertically inverts the upright native camera texture');
+    await checkCameraFacingLayout(page, 'Call camera orientation');
     await page.evaluate(() => zrOpen('beauty'));
     await page.locator('[data-zimi-beauty-panel]').waitFor();
     await checkGeometry(page, 'Beauty enlarged local preview');
@@ -118,6 +137,7 @@ async function checkGeometry(page, label, slots = 2) {
       const local = slots.find(slot => slot.kind === 'local'), remote = slots.find(slot => slot.kind === 'remote');
       return local.width * local.height > remote.width * remote.height;
     }), true, 'Beauty enlarges one native local preview while retaining remote video');
+    await checkCameraFacingLayout(page, 'Beauty preview camera orientation');
     await page.evaluate(() => zrClose());
     await checkGeometry(page, 'Closed beauty preview');
     await receive(page, 'native.media.dimensions', { kind: 'local', width: 1920, height: 1080 });
@@ -140,8 +160,10 @@ async function checkGeometry(page, label, slots = 2) {
     assert.equal(await page.evaluate(() => __sent.filter(message => message.type === 'native.media.layout').at(-1).data.slots[0].kind), 'remote', 'Minimizing keeps the native remote thumbnail');
     assert.equal(await page.evaluate(() => __sent.filter(message => message.type === 'native.media.layout').at(-1).data.fullScreen), false, 'Minimizing returns safe-area ownership to the native navigation shell');
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--safe-top').trim()), '0px');
+    await checkCameraFacingLayout(page, 'Minimized camera orientation', 1);
     await page.evaluate(() => callRestore());
     await page.waitForFunction(() => __sent.filter(message => message.type === 'native.media.layout').at(-1).data.slots.length === 2);
+    await checkCameraFacingLayout(page, 'Restored camera orientation');
     await page.evaluate(() => ZimiMedia.stop());
     await page.waitForFunction(() => __sent.filter(message => message.type === 'native.media.layout').at(-1).data.slots.length === 0);
     assert.equal(await page.locator('[data-zimi-native-underlay]').count(), 0, 'Stopping restores normal opaque page backgrounds');

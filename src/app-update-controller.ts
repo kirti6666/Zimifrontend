@@ -38,6 +38,9 @@ export class AppUpdateController {
   private graceUntil = 0;
   private graceTimer?: ReturnType<typeof setTimeout>;
   private receipt?: VerifiedApkReceipt;
+  private startupPolicyLoaded = false;
+  private incomingRequested = false;
+  private incomingRecovery?: Promise<boolean>;
   constructor(private deps: UpdateDependencies, private changed: (state: UpdateState) => void) {}
   private set(patch: Partial<UpdateState>) {
     if (this.closed) return;
@@ -64,12 +67,26 @@ export class AppUpdateController {
     this.set({ status, deferred: false });
     if (status === "checking" && !this.checking) void this.check(true);
   }
-  private async recover(identity: UpdateIdentity, release: AppRelease): Promise<boolean> {
-    if (!this.deps.grace || (this.admitted && !this.recovering)) return false;
+  /** Called only after the incoming screen verifies the signed-in recipient.
+   * A public update lookup must not sit in front of an explicit call answer. */
+  resumeIncomingCall(): void {
+    this.incomingRequested = true;
+    if (this.closed || !this.busy || !this.startupPolicyLoaded || !this.state.installed || this.state.status === "allowed") return;
+    if (this.state.release) {
+      if (this.incomingRecovery) return;
+      const attempt = this.recover(this.state.installed, this.state.release, true);
+      this.incomingRecovery = attempt;
+      void attempt.catch(() => false).finally(() => { if (this.incomingRecovery === attempt) this.incomingRecovery = undefined; });
+    } else this.set({ status: "allowed", error: undefined });
+  }
+  private async recover(identity: UpdateIdentity, release: AppRelease, incoming = false): Promise<boolean> {
+    if (!this.deps.grace || (this.admitted && !this.recovering && !incoming)) return false;
     const grace = await this.deps.grace(identity, release);
     const until = typeof grace?.deferUntil === "string" ? Date.parse(grace.deferUntil) : NaN;
-    if (this.closed || !Number.isFinite(until) || until <= Date.now() || until > Date.now() + 24 * 60 * 60 * 1000 ||
-      !Array.isArray(grace.activities) || !grace.activities.length || grace.activities.some(kind => kind !== "call" && kind !== "purchase")) return false;
+    if (this.closed || incoming && !this.busy || this.state.release && this.state.release.versionCode > release.versionCode ||
+      !Number.isFinite(until) || until <= Date.now() || until > Date.now() + 24 * 60 * 60 * 1000 ||
+      !Array.isArray(grace.activities) || !grace.activities.length || grace.activities.some(kind => kind !== "call" && kind !== "purchase") ||
+      incoming && !grace.activities.includes("call")) return false;
     // A verified native ring may own its real lease before this read completes.
     // Hand over immediately so ending it does not wait for the bootstrap deadline.
     this.admitted = true; this.recovering = !this.busy; this.graceUntil = this.busy ? 0 : until; this.pendingLock = "required";
@@ -101,6 +118,8 @@ export class AppUpdateController {
           this.set({ status: "allowed", deferred: false, error: undefined });
         }
       } catch { /* A missing or unreadable cache does not block a fresh check. */ }
+      this.startupPolicyLoaded = true;
+      if (this.incomingRequested) this.resumeIncomingCall();
       await this.check();
     } catch (error) { this.set({ status: "error", checking: false, error: this.message(error) }); }
   }

@@ -62,6 +62,10 @@ internal object BinzoIncomingCalls {
   private val main = Handler(Looper.getMainLooper())
   private var screen: WeakReference<BinzoIncomingCallActivity>? = null
   private var react: WeakReference<ReactApplicationContext>? = null
+  // During the native-to-app transition, neither an event nor a concurrent JS
+  // pending query may acknowledge the action before the lock-screen hook runs.
+  // Process-local only: a process restart still recovers the persisted action.
+  private var launchingAction: String? = null
   private fun prefs(context: Context) = context.getSharedPreferences("binzo-incoming-calls-v1", Context.MODE_PRIVATE)
 
   fun attach(context: ReactApplicationContext) { react = WeakReference(context) }
@@ -112,23 +116,32 @@ internal object BinzoIncomingCalls {
     if (value.optString("actionId").isEmpty() || !valid(context, value, value.optString("action"))) {
       prefs(context).edit().remove("pending").commit(); return@synchronized null
     }
+    if (launchingAction == value.optString("actionId")) return@synchronized null
     map(value)
   }
   fun clear(context: Context, actionId: String) = synchronized(BinzoNotifications) {
     val store = prefs(context)
-    if (json(store.getString("pending", null))?.optString("actionId") == actionId) store.edit().remove("pending").commit()
+    if (json(store.getString("pending", null))?.optString("actionId") == actionId) {
+      store.edit().remove("pending").commit()
+      if (launchingAction == actionId) launchingAction = null
+    }
   }
-  fun queue(context: Context, id: String, recipient: String?, action: String): Boolean = synchronized(BinzoNotifications) {
+  @JvmOverloads
+  fun queue(context: Context, id: String, recipient: String?, action: String, dispatch: Boolean = true): Boolean = synchronized(BinzoNotifications) {
     if (action !in setOf("open", "answer", "decline")) return@synchronized false
     val value = current(context, id, recipient) ?: return@synchronized false
     // A re-created native activity must not replace an explicit answer/decline
     // with an incidental open. Exact action acknowledgments cannot clear newer actions.
     val previous = json(prefs(context).getString("pending", null))
-    if (action == "open" && previous?.optString("callId") == id && valid(context, previous, previous.optString("action"))) return@synchronized true
-    value.put("actionId", UUID.randomUUID().toString()).put("action", action)
+    val preserve = action == "open" && previous?.optString("callId") == id && valid(context, previous, previous.optString("action"))
+    if (preserve && dispatch) return@synchronized true
+    // An explicit Open gets a fresh acknowledgment identity too, so an older
+    // in-flight Open result cannot consume this launch. It never undoes Answer.
+    value.put("actionId", UUID.randomUUID().toString()).put("action", if (preserve) previous!!.optString("action") else action)
     if (!prefs(context).edit().putString("pending", value.toString()).commit()) return@synchronized false
+    launchingAction = if (dispatch) null else value.optString("actionId")
     val event = map(value)
-    main.post {
+    if (dispatch) main.post {
       if (pending(context)?.get("actionId") != event["actionId"]) return@post
       emit(event)
     }
@@ -142,6 +155,7 @@ internal object BinzoIncomingCalls {
       edit.remove("ring:$id")
       if (pending?.optString("callId") == id) edit.remove("pending")
     }
+    if (id == null || pending?.optString("callId") == id) launchingAction = null
     edit.commit()
     main.post {
       screen?.get()?.closeIfMatches(id)
@@ -262,14 +276,17 @@ internal object BinzoIncomingCalls {
   fun showOverLockScreen(activity: Activity, intent: Intent?) {
     val id = intent?.getStringExtra(OVER_LOCK) ?: return
     intent.removeExtra(OVER_LOCK)
-    if (!BinzoNotificationPolicy.validId(id) || pending(activity)?.get("callId") != id) return
-    val keyguard = activity.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return
-    if (!keyguard.isKeyguardLocked) return
-    releaseNow()
-    showWhenLocked(activity, true)
-    if (Build.VERSION.SDK_INT >= 26 && !keyguard.isKeyguardSecure) keyguard.requestDismissKeyguard(activity, null)
-    lockedCall = WeakReference(activity); lockedCallId = id
-    lockedWatch = object : Application.ActivityLifecycleCallbacks {
+    val action = synchronized(BinzoNotifications) {
+      json(prefs(activity).getString("pending", null))?.takeIf { BinzoNotificationPolicy.validId(id) && it.optString("callId") == id &&
+        it.optString("actionId").isNotEmpty() && valid(activity, it, it.optString("action")) }
+    } ?: return
+    val keyguard = activity.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+    if (action.optString("action") != "decline" && keyguard?.isKeyguardLocked == true) {
+      releaseNow()
+      showWhenLocked(activity, true)
+      if (Build.VERSION.SDK_INT >= 26 && !keyguard.isKeyguardSecure) keyguard.requestDismissKeyguard(activity, null)
+      lockedCall = WeakReference(activity); lockedCallId = id
+      lockedWatch = object : Application.ActivityLifecycleCallbacks {
       override fun onActivityStopped(stopped: Activity) { if (stopped === lockedCall?.get()) releaseNow() }
       override fun onActivityDestroyed(destroyed: Activity) { if (destroyed === lockedCall?.get()) releaseNow() }
       override fun onActivityCreated(created: Activity, state: Bundle?) {}
@@ -277,7 +294,14 @@ internal object BinzoIncomingCalls {
       override fun onActivityResumed(resumed: Activity) {}
       override fun onActivityPaused(paused: Activity) {}
       override fun onActivitySaveInstanceState(saved: Activity, state: Bundle) {}
-    }.also { activity.application.registerActivityLifecycleCallbacks(it) }
+      }.also { activity.application.registerActivityLifecycleCallbacks(it) }
+    }
+    // Publish only after lock-screen presentation is established, including
+    // unlocked launches. Exact acknowledgments and terminal cleanup still win.
+    synchronized(BinzoNotifications) {
+      if (launchingAction == action.optString("actionId")) launchingAction = null
+    }
+    main.post { if (pending(activity)?.get("actionId") == action.optString("actionId")) emit(map(action)) }
   }
   /** Ends the lock-screen exception for [callId], or for any call when null. */
   fun releaseLockScreen(callId: String?) { main.post { if (callId == null || callId == lockedCallId) releaseNow() } }
@@ -345,11 +369,30 @@ class BinzoIncomingCallActivity : Activity() {
     }
   }
   private fun stopMotion() { motion.forEach { it.cancel() }; motion.clear() }
-  private fun pressable(view: View) {
+  private fun pressable(view: View, swipeToAnswer: Boolean = false) {
+    val swipe = BinzoNotificationPolicy.AnswerGesture(dp(40).toFloat())
+    var multiplePointers = false
     view.setOnTouchListener { target, event ->
       when (event.actionMasked) {
-        MotionEvent.ACTION_DOWN -> target.animate().scaleX(.92f).scaleY(.92f).setDuration(90).start()
-        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> target.animate().scaleX(1f).scaleY(1f).setDuration(160).start()
+        MotionEvent.ACTION_DOWN -> {
+          multiplePointers = false
+          if (swipeToAnswer) swipe.begin(event.getPointerId(0), event.rawX, event.rawY)
+          target.animate().scaleX(.92f).scaleY(.92f).setDuration(90).start()
+        }
+        MotionEvent.ACTION_POINTER_DOWN -> { multiplePointers = true; swipe.cancel() }
+        MotionEvent.ACTION_CANCEL -> { swipe.cancel(); target.animate().scaleX(1f).scaleY(1f).setDuration(160).start() }
+        MotionEvent.ACTION_UP -> {
+          target.animate().scaleX(1f).scaleY(1f).setDuration(160).start()
+          if (swipeToAnswer && multiplePointers) { target.isPressed = false; return@setOnTouchListener true }
+          if (swipeToAnswer && swipe.end(event.getPointerId(0), event.rawX, event.rawY)) {
+            // Android cancels a normal click when the finger leaves the button.
+            // Complete that deliberate upward swipe through the same one-shot
+            // click handler, including its haptic and authenticated handoff.
+            target.isPressed = false
+            target.performClick()
+            return@setOnTouchListener true
+          }
+        }
       }
       false
     }
@@ -437,7 +480,7 @@ class BinzoIncomingCallActivity : Activity() {
     button.addView(mark, FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER))
     if (invite) loop(mark, 400, 1600, PropertyValuesHolder.ofKeyframe(View.ROTATION, Keyframe.ofFloat(0f, 0f), Keyframe.ofFloat(.08f, -14f),
       Keyframe.ofFloat(.16f, 14f), Keyframe.ofFloat(.24f, -10f), Keyframe.ofFloat(.32f, 10f), Keyframe.ofFloat(.4f, 0f), Keyframe.ofFloat(1f, 0f)))
-    pressable(button)
+    pressable(button, swipeToAnswer = actionName == "answer")
     holder.addView(button, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
     column.addView(holder, LinearLayout.LayoutParams(dp(112), dp(112)))
     column.addView(label(title, 14f).apply { setTypeface(typeface, Typeface.BOLD); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO })
@@ -465,11 +508,12 @@ class BinzoIncomingCallActivity : Activity() {
     }
   }
   private fun select(action: String) {
-    if (decided || !BinzoIncomingCalls.queue(this, callId, recipient, action)) { if (!decided) finish(); return }
+    if (decided || !BinzoIncomingCalls.queue(this, callId, recipient, action, dispatch = action == "decline")) { if (!decided) finish(); return }
     decided = true
     // Launch from this visible user-selected activity; tokens remain in the RN
     // session and accept/decline still require the authenticated server check.
     val launch = packageManager.getLaunchIntentForPackage(packageName) ?: run { finish(); return }
+    if (action != "open") BinzoCallRinging.stop(this, callId)
     BinzoNotifications.closeRing(this, callId)
     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     // Answer/Open on a locked phone must show the call itself, not a lock

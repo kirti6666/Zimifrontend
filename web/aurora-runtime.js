@@ -1192,10 +1192,10 @@ function vMemberRing(){const m=S.memberRing,h=m&&g(m.id);if(!h)return "";
  return ringStage({person:h,voice:m.voice,about:'Verified creator',error:m.error,accept:'acceptMemberRing',decline:'declineMemberRing',
   terms:`<span class="ringearn">${m.rate>0?`${gem}${n(m.rate)} coins/min · charged once you answer`:'Free call &middot; gifts are optional'}</span>
   ${short?`<span class="ringfee">You need ${n(m.rate)} coins to answer. Add coins while the caller waits, then return and choose Answer.</span><button type="button" class="ring-add-coins" onclick="memberRingAddCoins()">Add coins</button>`:''}`})}
-async function acceptMemberRing(){const m=S.memberRing;if(!m||S.acceptingCall)return;
+async function acceptMemberRing(nativeAnswer=false){const m=S.memberRing;if(!m||S.acceptingCall)return;
  if(m.topupRequired)return coinRequireRecharge(memberRingAddCoins);
- if(m.rate>0&&!coinWalletReady())return;
- if(m.rate>0&&S.bal<m.rate)return coinRequireRecharge(memberRingAddCoins);
+ if(m.rate>0&&!nativeAnswer&&!coinWalletReady())return;
+ if(m.rate>0&&coinWalletReady()&&S.bal<m.rate)return coinRequireRecharge(memberRingAddCoins);
  S.acceptingCall=true;m.error="";r();
  try{
   if(window.ZimiMedia?.prepare)await window.ZimiMedia.prepare(!m.voice);
@@ -1771,6 +1771,9 @@ Native.on("call.connected",d=>{
  /* The answer and the realtime event both report the call; the answer adds today's early endings. */
  else if(S.v==="hcall")hcCallTerms(d)});
 Native.on("call.failed",d=>{
+ /* A failed waiting-call switch must leave the original peer and choice flow intact. */
+ if(S.v==="hcall"&&S.connecting&&d.callId===S.connecting.to.callId)return hcSwitchFailed(d.message||"The call couldn't be answered. Try again.");
+ if((S.v==="hcall"||S.bgCall?.view==="hcall")&&d.callId&&d.callId!==(S.bgCall?.callId||S.callId))return;
  /* A minimized call fails where it would on screen: a ringing one returns with the reason. */
  if(S.bgCall)callRestore(!["dial","dialback"].includes(S.bgCall.view));
  S.callId=null;S.acceptingCall=false;if(window.ZimiMedia)window.ZimiMedia.stop();

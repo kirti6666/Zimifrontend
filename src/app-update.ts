@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppState, Platform } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import { API_CONFIGURATION_ERROR, API_URL } from "./config";
@@ -50,5 +50,6 @@ export function useAppUpdates() {
     void controller.start();
     return () => { clearInterval(timer); stopProgress(); stopUpdates(); stopActivity(); activity.remove(); controller.close(); };
   }, [controller]);
-  return { state, check: () => { void controller?.check(true); }, update: () => { void controller?.update(); } };
+  const resumeIncomingCall = useCallback(() => controller?.resumeIncomingCall(), [controller]);
+  return { state, resumeIncomingCall, check: () => { void controller?.check(true); }, update: () => { void controller?.update(); } };
 }

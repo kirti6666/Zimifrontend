@@ -7,13 +7,27 @@ Android builds containing `BinzoMedia` use native WebRTC and the Facebetter Andr
 - Android native capture requests 1920 x 1440 at 30 fps with full camera framing. Device capability determines the actual capture mode. The tested phone's 4:3 mode retains the full sensor image and avoids the hardware encoder's 1080-to-1072 alignment reduction. Camera flips retain the native camera track and microphone.
 - Native Facebetter processing uses an explicit GLES3 context sharing camera textures on an owned GL thread. The OES camera frame becomes an upright 2D texture, retains its 1920-pixel long edge, and is copied into a bounded retained-output pool. WebRTC source adaptation runs before the processor; already-smaller inputs stay small. Pixels never pass through the WebView or JavaScript bridge.
 - Native output conversion and recycling stay on their owning GL thread. Cleanup keeps the context alive while encoder/preview consumers retain frames, and stale session callbacks cannot update a newer call. Unsupported/failed beauty sends the original camera and retains call audio.
-- Camera rotation is baked into processed pixels once; SDK output is copied without an extra vertical flip. The active call uses `cover` to fill the display without padding or stretching, including with the filter dock open; this crops source edges when aspect ratios differ. Setup and PiP use `contain` for the whole image. The pinned WebRTC patch reports displayed dimensions after metadata rotation, keeping raw and processed camera shape consistent.
+- Camera rotation is baked into processed pixels once; SDK output is copied without an extra vertical flip. Front-camera textures are reflected once after beauty processing or directly on the raw fallback, so self-preview and transmitted video have the same orientation. The reflection axis follows sensor rotation, using a texture matrix without a CPU frame copy. Native rendering applies no second mirror; rear-camera output stays natural. The active call uses `cover` to fill the display without padding or stretching, including with the filter dock open; this crops source edges when aspect ratios differ. Setup and PiP use `contain` for the whole image. The pinned WebRTC patch reports displayed dimensions after metadata rotation, keeping raw and processed camera shape consistent.
 - Android native encoding starts at a 2.5 Mbps / 30 fps / 1920-pixel long-edge ceiling and prioritizes frame rate at every profile. WebRTC may reduce adapted resolution under device or connection pressure; fresh interval loss, pacing delay and encoder evidence also select lower 480/720/1280-pixel ceilings. Recovery requires sustained healthy samples and headroom, with a bounded probe to avoid remaining stuck at a low sender cap. Capture remains 1920 x 1440; encoder limits are ceilings, not promises of throughput.
 - Android authorization uses `/facebetter/auth/android` and its separate `FACEBETTER_ANDROID_LICENSE_FILE` setting or online Android license. Web-origin credentials are not used as Android fallbacks.
 - Native diagnostics distinguish unscaled camera textures, adapted incoming dimensions/timestamp FPS, output dimensions, total average/maximum frame cost and SDK cost. Camera pauses restart the measurement window instead of appearing as low processing FPS.
 
 ## Call setup and recovery
 
+- Incoming native Answer accepts taps and upward swipes through the same guarded
+  handoff. A verified answer proceeds without a second Answer tap; server balance,
+  role and call-status checks still apply. Connected hosts keep the existing
+  waiting-call banner and Switch/Decline controls, including after minimizing.
+  A refused switch preserves the original peer, media tracks and call ownership.
+- Signaling disconnect cleanup waits 45 seconds, beyond the media controller's
+  30-second recovery window. Per-user Redis generations prevent an older
+  disconnect timer from terminating a newer recovery attempt.
+- Encoder adaptation includes slow but advancing intervals with fewer than eight
+  frames. Stale RTCP feedback does not accumulate fresh poor-connection samples;
+  CPU-only receive freezes and ordinary jitter do not become network warnings.
+  These changes have automated native-controller and real two-peer Chromium
+  coverage. Physical background/lock-screen and two-phone carrier tests were
+  not run for this revision because no Android device was connected.
 - Ringing (`call.created`, `call.incoming`, `verify.incoming`) loads `/calls/ice-servers` and both media paths reuse it for 30 minutes (the TURN credentials last an hour). Accepting no longer waits for that request; on Android it also loads while the camera opens. A sign-in change discards it.
 - Until media connects, every 3 seconds the caller replays an unanswered offer (the callee answers that duplicate without reapplying it) and both sides replay their ICE candidates. Nothing else is resent.
 - Only the caller restarts ICE, only when the transport reports `failed` or `disconnected`, at most 3 times per outage and at least 6 seconds apart. A slow first connection over the distant relay stays `checking`; restarting it threw away its relays and checks. A call that cannot connect or recover ends after 30 seconds.
@@ -29,6 +43,14 @@ Measured on 28 November 2026 with the real Android controller in two Chromium pe
 - Start private-call encoding at a 900 kbps / 24 fps / 720-pixel ceiling, then adapt through 480/720/1280-pixel profiles using sustained network and encoder evidence. Encoder limits are ceilings, not promises of throughput.
 - Scale from actual outgoing-track dimensions. Serialize encoding changes with camera flips and effect-track replacement. End-of-call cleanup invalidates pending work.
 - Repeated network reports are neutral. Recent receiver-observed packet loss survives intervening healthy local polls, clears on fresh healthy receiver feedback, and expires after eight seconds without an update. Removed RTP sources do not retain impairment state.
+
+## Native orientation GPU regression on 1 December 2026
+
+After building and installing the current debug app on an x86 Android emulator, run `node scripts/test-native-video-orientation.cjs emulator-5554` from `mobile-app`. The serial is required; physical devices are refused. The standalone fixture needs Android SDK 36, Java 17, and the app build's cached WebRTC AAR (`WEBRTC_AAR` can override its location). It remains separate from `test:native-media`, does not reinstall the app, and removes its own instrumentation package and temporary build files afterward.
+
+All 64 GPU cases passed on `emulator-5554` through the installed WebRTC effect chain: front/rear camera policy, beauty disabled/unavailable, frame rotations 0/90/180/270, and identity, vertical-flip, crop, and rotated source-texture transforms. An asymmetric RGB texture is actually rendered and read back. The front output matches a horizontal reflection of the displayed source; rear output is unchanged. The test also checks unchanged source pixels/matrix, frame dimensions, timestamp and rotation, reuse of the original GPU texture, retained output after input release, and exactly-once final texture release. Rotation-zero RGB cases exercise the same orientation operation used on upright beauty output.
+
+This fixture opens no camera or call and needs no account or license. It tests real GPU orientation and frame ownership, not licensed Facebetter inference, hardware encoding or two-phone remote viewing. The successful instrumentation output is saved in `artifacts/orientation-gpu-tests.log`.
 
 ## Native phone verification on 3 November 2026
 

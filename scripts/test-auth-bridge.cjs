@@ -4637,10 +4637,11 @@ test('native incoming bridge rejects wrong owners, expired hints, completed call
   }
 });
 
-test('native incoming bridge ignores notification actions while another call is active, creating or verifying', async()=>{
+test('native incoming bridge ignores notification actions while a member call is active, creating or verifying', async()=>{
   for(const activity of ['active','creating','verifying']) {
     const h=await nativeIncomingHarness(),created=deferred();
     try {
+      if(activity==='active'){h.overrides.me=()=>({...account(nativeRecipient),requiresOnboarding:false});h.bridge.handle({type:'session.resume',data:{}});await settle();}
       if(activity==='active')h.live[0].onEvent({type:'call.connected',data:{callId:'507f1f77bcf86cd799439105',initiator:true,peerId:nativePeer}});
       if(activity==='creating'){h.overrides.startCall=()=>created.promise;h.bridge.handle({type:'call.start',data:{to:nativePeer}});await settle();}
       if(activity==='verifying')h.live[0].onEvent({type:'verify.updated',data:{callId:'507f1f77bcf86cd799439106',status:'ringing'}});
@@ -4658,7 +4659,7 @@ test('native incoming bridge coalesces pending lookups and discards late termina
       h.overrides.notificationCall=()=>lookup.promise;const action=nativeHint({action:'answer'});
       h.incomingActions.emit(action);h.incomingActions.emit({...action});await settle();assert.equal(h.count('notificationCall'),1,'Repeated native events share the same pending lookup');
       if(change==='terminal')h.live[0].onEvent({type:'call.ended',data:{callId:nativeCallId}});
-      if(change==='busy')h.live[0].onEvent({type:'call.connected',data:{callId:'507f1f77bcf86cd799439105',initiator:true,peerId:nativePeer}});
+      if(change==='busy')h.live[0].onEvent({type:'verify.updated',data:{callId:'507f1f77bcf86cd799439106',status:'ringing'}});
       if(change==='document')h.bridge.documentLoading();
       if(change==='account'){h.bridge.handle({type:'auth.logout',data:{}});await settle();}
       lookup.resolve(nativeSnapshot());await settle();
@@ -4666,6 +4667,23 @@ test('native incoming bridge coalesces pending lookups and discards late termina
       if(change==='terminal'||change==='busy')assert.ok(h.incomingActions.cleared.includes(action.actionId),'The stale native surface is removed when its in-flight lookup becomes terminal or busy');
     } finally {lookup.resolve(null);h.bridge.close();}
   }
+});
+
+test('native host call waiting retains the connected call and hands the new caller to the existing choice UI', async()=>{
+  const h=await nativeIncomingHarness(),currentCall='507f1f77bcf86cd799439105';
+  try {
+    h.live[0].onEvent({type:'call.connected',data:{callId:currentCall,initiator:false,peerId:nativePeer}});
+    h.incomingActions.emit(nativeHint({action:'answer'}));await settle();
+    assert.equal(h.find('call.incoming').at(-1).data.callId,nativeCallId);
+    assert.equal(h.find('call.nativeAction').at(-1).data.action,'answer');
+    assert.equal(h.count('acceptCall'),0,'A notification cannot decide which host call to keep');
+    assert.equal(h.count('endCall'),0,'The original call keeps its media and server session');
+    h.overrides.acceptCall=()=>{throw new h.ApiError('Caller left',409)};
+    h.bridge.handle({type:'call.accept',data:{callId:nativeCallId}});await settle();
+    assert.equal(h.find('call.failed').at(-1).data.callId,nativeCallId);
+    h.bridge.handle({type:'call.end',data:{}});await settle();
+    assert.equal(h.calls.filter(call=>call.name==='endCall').at(-1).args[0],currentCall,'A refused switch preserves ownership of the original call');
+  } finally {h.bridge.close();}
 });
 
 const pushSettings = (serverPush = true) => { const settings = profileSettings(); settings.capabilities.pushNotifications = serverPush; return settings; };

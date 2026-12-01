@@ -49,7 +49,8 @@ function fixture(options = {}) {
     close() { this.signalingState = this.connectionState = this.iceConnectionState = 'closed'; }
   }
   const beauty = {
-    BEAUTY_PROCESSOR: 'facebetter', beautySupported: () => options.supported !== false,
+    BEAUTY_PROCESSOR: 'facebetter', SELFIE_PROCESSOR: 'facebetter-selfie', nativeCameraMirroringAvailable: options.mirroring !== false,
+    beautySupported: () => options.supported !== false,
     applyBeauty: commands => calls.push(['beauty', plain(commands)]),
     setBeautyEnabled: enabled => calls.push(['beautyEnabled', enabled]),
     configureBeauty: token => calls.push(['configure', token]),
@@ -178,7 +179,7 @@ test('native capture uses reference framing; preview and sender share one GPU-pr
   assert.equal(response.result.hasVideo, true);
   assert.deepEqual(h.captures, [{ audio: true, video: { width: 1920, height: 1440, frameRate: 30, facingMode: 'user' } }]);
   const local = h.state().local, video = local.getVideoTracks()[0], microphone = local.getAudioTracks()[0];
-  assert.deepEqual(video.effects, ['facebetter']);
+  assert.deepEqual(video.effects, ['facebetter-selfie']);
   assert.equal(h.calls.filter(call => call[0] === 'configure').length, 1);
   await h.rpc('prepare', { video: true }); await flush();
   assert.equal(h.captures.length, 1, 'Reusing preview does not open another camera');
@@ -200,11 +201,71 @@ test('native capture uses reference framing; preview and sender share one GPU-pr
   assert.equal(video.enabled, false); assert.equal(microphone.enabled, false);
   const flip = await h.rpc('flipCamera');
   assert.equal(flip.result.facing, 'environment');
+  assert.deepEqual(video.effects, ['facebetter']);
   assert.equal(local.getVideoTracks()[0], video, 'Camera flip keeps the preview and RTP track stable');
   h.controller.close(); await flush();
   assert.equal(video.readyState, 'ended'); assert.equal(microphone.readyState, 'ended');
   assert.equal(h.timers.size, 0);
   assert.equal(h.calls.filter(call => call[0] === 'stopCallAudio').length, 1);
+});
+
+test('outgoing selfie orientation survives beauty off, unsupported devices and authorization failure on one shared track', async () => {
+  for (const mode of ['off', 'unsupported', 'authFailure', 'ready']) {
+    const h = fixture({ supported: mode !== 'unsupported', authFailure: mode === 'authFailure' });
+    if (mode !== 'off') await h.rpc('beauty', { enabled: true });
+    await h.rpc('prepare', { video: true }); await flush();
+    const local = h.state().local, camera = local.getVideoTracks()[0], microphone = local.getAudioTracks()[0];
+    assert.deepEqual(camera.effects, ['facebetter-selfie'], `${mode}: front frame orientation is independent of beauty availability`);
+    assert.equal(h.calls.filter(call => call[0] === 'effects').length, 1);
+    if (mode === 'off' || mode === 'unsupported') assert.equal(h.calls.some(call => call[0] === 'androidAuth'), false);
+    if (mode === 'authFailure') assert.equal(h.state().beautyStatus, 'authFailed');
+    const pc = await h.connect();
+    assert.equal(pc.getSenders().find(sender => sender.track.kind === 'video').track, camera);
+    await h.rpc('flipCamera');
+    assert.equal(h.state().facing, 'environment');
+    assert.deepEqual(camera.effects, ['facebetter'], `${mode}: the rear camera keeps natural orientation`);
+    await h.rpc('beauty', { enabled: false });
+    assert.deepEqual(camera.effects, ['facebetter']);
+    await h.rpc('flipCamera');
+    assert.equal(h.state().facing, 'user');
+    assert.deepEqual(camera.effects, ['facebetter-selfie']);
+    await h.rpc('controls', { camera: false, microphone: true });
+    await h.rpc('controls', { camera: true, microphone: true });
+    assert.deepEqual(camera.effects, ['facebetter-selfie']);
+    assert.equal(h.captures.length, 1, 'Orientation, beauty and mute changes never open another capture');
+    assert.equal(h.state().local, local); assert.equal(local.getAudioTracks()[0], microphone);
+    assert.equal(pc.getSenders().find(sender => sender.track.kind === 'video').track, camera);
+    assert.ok(local.getTracks().every(track => track.readyState === 'live'));
+    h.controller.close(); await flush();
+  }
+});
+
+test('a rejected camera flip does not change outgoing orientation or published facing', async () => {
+  const flip = deferred(), h = fixture({ flip });
+  await h.rpc('prepare', { video: true });
+  const camera = h.state().local.getVideoTracks()[0];
+  const changing = h.rpc('flipCamera'); await flush();
+  assert.equal(h.state().facing, 'user'); assert.deepEqual(camera.effects, ['facebetter-selfie']);
+  flip.reject(new Error('Camera unavailable'));
+  const response = await changing;
+  assert.equal(typeof response.error, 'string');
+  assert.equal(h.state().facing, 'user'); assert.deepEqual(camera.effects, ['facebetter-selfie']);
+  assert.equal(h.calls.filter(call => call[0] === 'effects').length, 1);
+  h.controller.close(); await flush();
+});
+
+test('older native binaries keep the supported beauty processor and never request an unregistered selfie effect', async () => {
+  const h = fixture({ mirroring: false });
+  await h.rpc('prepare', { video: true });
+  const camera = h.state().local.getVideoTracks()[0];
+  assert.deepEqual(camera.effects, []);
+  await h.rpc('beauty', { enabled: true }); await flush();
+  assert.deepEqual(camera.effects, ['facebetter']);
+  await h.rpc('flipCamera'); await h.rpc('flipCamera');
+  assert.deepEqual(camera.effects, ['facebetter']);
+  assert.equal(h.calls.filter(call => call[0] === 'effects').length, 1);
+  assert.equal(h.captures.length, 1);
+  h.controller.close(); await flush();
 });
 
 test('hangup during camera acquisition stops a late stream and rejects the pending RPC', async () => {
@@ -404,6 +465,45 @@ test('handoff preserves camera and microphone; mismatched terminal events cannot
   h.controller.event({ type: 'call.ended', data: { callId: 'call-one' } }); await flush();
   assert.notEqual(next.connectionState, 'closed'); assert.equal(h.state().local, local);
   h.controller.close(); await flush();
+});
+
+test('a failed waiting call keeps the native current call and its capture alive', async () => {
+  const h = fixture(), pc = await h.connect(); markConnected(pc);
+  const local = h.state().local, tracks = local.getTracks();
+  h.controller.event({ type: 'call.failed', data: { callId: 'waiting-call' } }); await flush();
+  assert.equal(pc.connectionState, 'connected'); assert.equal(h.state().local, local);
+  assert.ok(tracks.every(track => track.readyState === 'live'));
+  assert.equal(h.captures.length, 1);
+  h.controller.event({ type: 'call.failed', data: { callId: 'call-one' } }); await flush();
+  assert.equal(pc.connectionState, 'closed'); assert.equal(h.state().local, null);
+  assert.ok(tracks.every(track => track.readyState === 'ended'));
+  h.controller.close(); await flush();
+});
+
+test('video to voice handoff preserves the original video until acceptance and retires only video after connecting', async () => {
+  for (const accepted of [false, true]) {
+    const h = fixture(), pc = await h.connect(); markConnected(pc);
+    const local = h.state().local, camera = local.getVideoTracks()[0], microphone = local.getAudioTracks()[0];
+    await h.rpc('handoff', { callId: 'call-one' });
+    await h.rpc('prepare', { video: false });
+    assert.equal(pc.connectionState, 'connected'); assert.equal(camera.readyState, 'live');
+    assert.equal(camera.enabled, true); assert.equal(microphone.readyState, 'live');
+    assert.equal(h.state().local, local); assert.equal(h.captures.length, 1);
+    if (accepted) {
+      h.controller.event({ type: 'call.ended', data: { callId: 'call-one' } }); await flush();
+      const next = await h.connect({ callId: 'waiting-voice', voice: true });
+      assert.equal(camera.readyState, 'ended'); assert.equal(local.getVideoTracks().length, 0);
+      assert.equal(local.getAudioTracks()[0], microphone); assert.equal(microphone.readyState, 'live');
+      assert.deepEqual(next.getSenders().map(sender => sender.track.kind), ['audio']);
+      assert.equal(h.captures.length, 1);
+    } else {
+      h.controller.event({ type: 'call.failed', data: { callId: 'waiting-voice' } });
+      await h.rpc('handoff', { callId: null });
+      assert.equal(pc.connectionState, 'connected'); assert.equal(camera.readyState, 'live');
+      assert.equal(local.getVideoTracks()[0], camera); assert.equal(local.getAudioTracks()[0], microphone);
+    }
+    h.controller.close(); await flush();
+  }
 });
 
 test('only the initiator restarts ICE, recovery is bounded, and cleanup cancels timers', async () => {
@@ -683,4 +783,20 @@ test('startup or CPU-only receiver freezes do not become a poor-network warning 
   assert.equal(h.state().quality, 'poor', 'Repeated fresh receive freezes with high actual jitter remain visible');
   assert.equal(videoSender(pc).params.encodings[0].scaleResolutionDownBy, 1);
   h.controller.close(); await flush();
+});
+
+test('severely stalled but advancing encoders adapt below eight frames per interval without reopening capture', async () => {
+  for (const bottleneck of ['cpu', 'encode', 'bandwidth']) {
+    const h = fixture(), pc = await h.connect(); markConnected(pc);
+    for (let sample = 1; sample <= 3; sample++) {
+      pc.stats = qualityStats({ sample, frames: sample * 2,
+        reason: bottleneck === 'encode' ? 'none' : bottleneck,
+        encode: sample * (bottleneck === 'encode' ? .5 : .002) });
+      await h.tick(2000);
+    }
+    assert.ok(videoSender(pc).params.encodings[0].scaleResolutionDownBy > 1, `${bottleneck}: fresh 1fps output must reduce encoder load`);
+    assert.equal(h.state().quality, bottleneck === 'bandwidth' ? 'poor' : 'good');
+    assert.equal(h.captures.length, 1);
+    h.controller.close(); await flush();
+  }
 });

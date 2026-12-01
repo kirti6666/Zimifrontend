@@ -77,23 +77,53 @@ const ring = (callId, options = {}) => ({ callId, from: options.fromHost ? { id:
     assert.equal((await state(h)).live, 2, 'A video answer prepares microphone and camera');
     await receive(h, 'call.connected', { callId: hostCall, peerId: memberId, initiator: false, voice: false, rate: 0 });
     assert.equal((await state(h)).view, 'hcall');
+    await h.evaluate(() => callMinimize());
+    assert.equal(await h.evaluate(() => S.bgCall?.view), 'hcall');
+    await receive(h, 'call.incoming', ring('waiting-native-call'));
+    await action(h, 'waiting-native-call', 'waiting-answer');
+    await handedOff(h, 'waiting-native-call', 'waiting-answer', 'answer');
+    assert.equal((await state(h)).view, 'hcall', 'A waiting call restores the minimized host call');
+    assert.equal(await h.evaluate(() => S.caller.callId), hostCall);
+    assert.deepEqual(await sent(h, 'call.accept'), [{ callId: hostCall }], 'Answering the notification leaves the original waiting-call choice with the host');
+    assert.deepEqual(await sent(h, 'call.end'), []);
+    await h.getByRole('button', { name: 'Decline Incoming Member', exact: true }).click();
+    assert.deepEqual(await sent(h, 'call.decline'), [{ callId: 'waiting-native-call' }]);
+    assert.equal(await h.evaluate(() => S.caller.callId), hostCall, 'Declining keeps the original call');
+    await receive(h, 'call.incoming', ring('refused-switch-call', { voice: true }));
+    await h.getByRole('button', { name: 'Switch to Incoming Member', exact: true }).click();
+    await h.waitForFunction(() => __sent.some(message => message.type === 'call.accept' && message.data.callId === 'refused-switch-call'));
+    await receive(h, 'call.failed', { callId: 'refused-switch-call', message: 'Caller left.' });
+    assert.equal(await h.evaluate(() => S.callId), hostCall);
+    assert.equal(await h.evaluate(() => S.connecting), null);
+    assert.equal((await state(h)).live, 2, 'A refused switch leaves the original camera and microphone running');
     await receive(h, 'call.ended', { callId: hostCall });
     assert.equal((await state(h)).live, 0);
     await action(h, hostCall, 'ended-host-answer');
     await handedOff(h, hostCall, 'ended-host-answer', 'answer');
     assert.equal((await state(h)).captures, 1, 'An ended call cannot capture again');
-    assert.deepEqual(await sent(h, 'call.accept'), [{ callId: hostCall }]);
+    assert.deepEqual(await sent(h, 'call.accept'), [{ callId: hostCall }, { callId: 'refused-switch-call' }]);
     await h.close();
 
     const paid = await open(member), paidCall = 'native-paid-member';
     await receive(paid, 'call.incoming', ring(paidCall, { fromHost: true, voice: true, rate: 60 }));
     await action(paid, paidCall, 'paid-answer');
-    await handedOff(paid, paidCall, 'paid-answer', 'answer');
-    assert.equal((await state(paid)).view, 'incoming');
+    await awaitAccept(paid, paidCall);
     assert.match(await paid.locator('.ringscr').innerText(), /60 coins\/min/);
-    assert.equal((await state(paid)).captures, 0, 'A paid call requires review before media preparation');
-    assert.deepEqual(await sent(paid, 'call.accept'), [], 'Native answer never bypasses the paid-call confirmation');
+    assert.equal((await state(paid)).captures, 1, 'An explicit native Answer does not require a second Answer tap');
+    await receive(paid, 'call.connected', { callId: paidCall, peerId: hostId, initiator: false, voice: true, rate: 60 });
+    assert.equal((await state(paid)).view, 'voice');
+    await receive(paid, 'call.ended', { callId: paidCall });
     await paid.close();
+
+    const loadingWallet = await open(member), loadingCall = 'native-pending-wallet';
+    await receive(loadingWallet, 'data.loading', { resource: 'wallet', loading: true });
+    await receive(loadingWallet, 'call.incoming', ring(loadingCall, { fromHost: true, voice: true, rate: 60 }));
+    await action(loadingWallet, loadingCall, 'pending-wallet-answer');
+    await awaitAccept(loadingWallet, loadingCall);
+    await receive(loadingWallet, 'call.failed', { callId: loadingCall, code: 'INSUFFICIENT_COINS', message: 'Add coins to answer this call.' });
+    assert.equal((await state(loadingWallet)).view, 'incoming');
+    assert.equal((await state(loadingWallet)).live, 0, 'The server still refuses insufficient funds and releases provisional media');
+    await loadingWallet.close();
 
     const free = await open(member), freeCall = 'native-free-member';
     await receive(free, 'call.incoming', ring(freeCall, { fromHost: true, voice: true, rate: 0 }));
@@ -140,6 +170,6 @@ const ring = (callId, options = {}) => ({ callId, from: options.fromHost ? { id:
     assert.deepEqual(await sent(cancelled, 'call.accept'), [], 'Peer cancellation during permission cannot be answered afterward');
     await cancelled.close();
     assert.deepEqual(errors, [], 'No production browser exceptions');
-    console.log('PASS native incoming web handoff: open without capture, explicit host/free answer, duplicate coalescing, paid-call review, stale IDs, denied-media retry and cancellation cleanup.');
+    console.log('PASS native incoming web handoff: direct host/member answer, waiting-call choice, pending wallet/server refusal, duplicate coalescing, stale IDs, denied-media retry and cancellation cleanup.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

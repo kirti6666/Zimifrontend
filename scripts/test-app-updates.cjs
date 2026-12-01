@@ -211,6 +211,72 @@ test('a verified current build opens only after a fresh server check and persist
   h.controller.close();
 });
 
+test('a verified incoming call starts while the public version lookup is still pending', async () => {
+  const gate=deferred(),h=controllerHarness({check:()=>gate.promise});
+  try {
+    const start=h.controller.start();await settle();
+    h.controller.resumeIncomingCall();assert.equal(h.controller.state.status,'checking','An unverified hint has no activity lease');
+    h.controller.setBusy(true);h.controller.resumeIncomingCall();
+    assert.equal(h.controller.state.status,'allowed');assert.equal(h.controller.state.checking,true);
+    gate.resolve(policy());await start;
+    assert.equal(h.controller.state.status,'allowed');assert.equal(h.controller.state.deferred,true);
+    h.controller.setBusy(false);assert.equal(h.controller.state.status,'required');
+  } finally {gate.resolve(policy());h.controller.close();}
+});
+
+test('an incoming call reopens an idle mandatory screen only with fresh authenticated call grace', async () => {
+  const time=clock(),proof=deferred();
+  const h=controllerHarness({policy:policy(release(6)),grace:()=>proof.promise},time.globals);
+  try {
+    await h.controller.start();h.controls.policy=policy();await h.controller.check();
+    assert.equal(h.controller.state.status,'required');
+    h.controller.setBusy(true);h.controller.resumeIncomingCall();await settle();
+    assert.equal(h.controller.state.status,'required');
+    proof.resolve({deferUntil:new Date(time.now()+60000).toISOString(),activities:['call']});await settle();
+    assert.equal(h.controller.state.status,'allowed');assert.equal(h.controller.state.deferred,true);
+    assert.equal(h.calls.downloads.length,0);assert.equal(h.calls.installs.length,0);
+    h.controller.setBusy(false);assert.equal(h.controller.state.status,'required');
+  } finally {h.controller.close();}
+});
+
+test('late incoming-call grace cannot reopen the update screen after that call ended', async () => {
+  const time=clock(),proof=deferred(),gate=deferred();
+  const h=controllerHarness({load:async()=>policy(),check:()=>gate.promise,grace:()=>proof.promise},time.globals);
+  try {
+    const start=h.controller.start();await settle();
+    h.controller.setBusy(true);h.controller.resumeIncomingCall();await settle();
+    h.controller.setBusy(false);
+    proof.resolve({deferUntil:new Date(time.now()+60000).toISOString(),activities:['call']});await settle();
+    assert.equal(h.controller.state.status,'required');
+    gate.reject(new Error('Offline'));await start;
+    assert.equal(h.controller.state.status,'required');
+  } finally {h.controller.close();}
+});
+
+test('incoming recovery cannot use unrelated purchase grace', async () => {
+  const time=clock(),h=controllerHarness({policy:policy(release(6)),grace:async()=>({deferUntil:new Date(time.now()+60000).toISOString(),activities:['purchase']})},time.globals);
+  try {
+    await h.controller.start();h.controls.policy=policy();await h.controller.check();
+    h.controller.setBusy(true);h.controller.resumeIncomingCall();await settle();
+    assert.equal(h.controller.state.status,'required');
+  } finally {h.controller.close();}
+});
+
+test('verified incoming refresh retries transient grace failures and coalesces concurrent attempts', async () => {
+  const time=clock(),first=deferred(),h=controllerHarness({policy:policy(release(6)),grace:()=>first.promise},time.globals);
+  try {
+    await h.controller.start();h.controls.policy=policy();await h.controller.check();h.controller.setBusy(true);
+    h.controller.resumeIncomingCall();h.controller.resumeIncomingCall();await settle();
+    assert.equal(h.calls.graces.length,1);
+    first.reject(new Error('Temporary connection failure'));await settle();
+    assert.equal(h.controller.state.status,'required');
+    h.controls.grace=async()=>({deferUntil:new Date(time.now()+60000).toISOString(),activities:['call']});
+    h.controller.resumeIncomingCall();await settle();
+    assert.equal(h.calls.graces.length,2);assert.equal(h.controller.state.status,'allowed');
+    h.controller.setBusy(false);assert.equal(h.controller.state.status,'required');
+  } finally {h.controller.close();}
+});
+
 test('cached allowed policy mounts immediately while a fresh check is pending or fails', async () => {
   for (const cached of [noRelease(), policy(release(6))]) {
     const gate = deferred(), h = controllerHarness({ load: async () => cached, check: () => gate.promise });
@@ -614,7 +680,7 @@ test('foreground and realtime events check policy while background polling stays
   const effects = [], frames = [], activities = [], intervals = [];
   let checks = 0, progressStopped = false, activityStopped = false;
   const h = modules({
-    react: { useState: initial => [initial, state => frames.push(plain(state))], useMemo: work => work(), useEffect: work => effects.push(work) },
+    react: { useState: initial => [initial, state => frames.push(plain(state))], useMemo: work => work(), useCallback: callback => callback, useEffect: work => effects.push(work) },
     'react-native': { Platform: { OS: 'android' }, AppState: { currentState: 'active', addEventListener: (_name, callback) => { activities.push(callback); return { remove() { activityStopped = true; } }; } } },
     'expo-secure-store': { WHEN_UNLOCKED_THIS_DEVICE_ONLY: 7, getItemAsync: async () => null, setItemAsync: async () => {} },
     './config': { API_URL: 'https://api.binzolive.com/api/v1' },
@@ -636,7 +702,7 @@ test('cold payment recovery requests fresh authenticated grace while the public 
   for (const token of [null, 'restored-native-account-token']) {
     const time = clock(), proof = deferred(), effects = [], frames = [], publicChecks = [], authenticatedChecks = [], saved = [];
     const h = modules({
-      react: { useState: initial => [initial, state => frames.push(plain(state))], useMemo: work => work(), useEffect: work => effects.push(work) },
+      react: { useState: initial => [initial, state => frames.push(plain(state))], useMemo: work => work(), useCallback: callback => callback, useEffect: work => effects.push(work) },
       'react-native': { Platform: { OS: 'android' }, AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } },
       'expo-secure-store': { WHEN_UNLOCKED_THIS_DEVICE_ONLY: 7, getItemAsync: async () => null, setItemAsync: async (_key, value) => saved.push(JSON.parse(value)) },
       './config': { API_URL: 'https://api.binzolive.com/api/v1' },

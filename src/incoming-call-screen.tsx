@@ -16,8 +16,8 @@ import { clearIncomingCallAction, getIncomingCallAction, getVerifiedIncomingCall
 type Incoming = NonNullable<Awaited<ReturnType<typeof api.notificationCall>>>;
 type NativeResult = { callId: string; actionId: string; action: "open" | "answer"; outcome: "handedOff" | "error" };
 
-/** The ring surface exists above the app/update gate. Only the normal gated
- * bridge can accept a verified call; a notification never admits the app. */
+/** The ring surface verifies its recipient above the update gate. The normal
+ * bridge accepts the call after authenticated update recovery admits it. */
 export function useIncomingCall(state: UpdateState) {
   const [action, setAction] = useState<NativeCallAction | null>(getIncomingCallAction());
   const [verified, setVerified] = useState<Incoming | null>(null);

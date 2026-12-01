@@ -72,6 +72,9 @@ export default function App() {
   const updates = useAppUpdates();
   const incoming = useIncomingCall(updates.state);
   const priorityIncoming = !!incoming.action;
+  useEffect(() => {
+    if (incoming.verified && incoming.action?.action !== "decline") updates.resumeIncomingCall?.();
+  }, [incoming.verified, incoming.action?.action, updates.resumeIncomingCall]);
   const [startupReady, setStartupReady] = useState(priorityIncoming);
   const [startupVisible, setStartupVisible] = useState(!priorityIncoming);
   const contentReady = useCallback(() => setStartupReady(true), []);

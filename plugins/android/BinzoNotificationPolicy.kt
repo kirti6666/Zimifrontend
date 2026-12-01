@@ -13,6 +13,21 @@ internal object BinzoNotificationPolicy {
   fun preservesAccountPreferences(currentOwner: String?, nextOwner: String?): Boolean = validId(nextOwner) && currentOwner == nextOwner
   fun callNotificationTag(recipient: String?, callId: String?): String? =
     if (validId(recipient) && validId(callId)) "binzo.call:$recipient:$callId" else null
+  /** A single upward answer gesture. Taps still use Android's normal click and
+   * accessibility path; cancelled or multi-touch gestures never answer. */
+  class AnswerGesture(private val minimumDistance: Float) {
+    private var pointer = -1
+    private var startX = 0f
+    private var startY = 0f
+    fun begin(id: Int, x: Float, y: Float) { pointer = id; startX = x; startY = y }
+    fun cancel() { pointer = -1 }
+    fun end(id: Int, x: Float, y: Float): Boolean {
+      val matches = pointer >= 0 && pointer == id
+      cancel()
+      val rise = startY - y
+      return matches && rise >= minimumDistance && rise > kotlin.math.abs(x - startX)
+    }
+  }
   fun callerAvatarUrl(value: String?): String? {
     if (value == null || value.length > 2048 || value.any { it.isWhitespace() || it.isISOControl() }) return null
     return runCatching { java.net.URI(value).takeIf {

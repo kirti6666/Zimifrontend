@@ -1053,17 +1053,21 @@ export function createBridge(post: (msg: AppMessage) => void) {
     if (!action || action.action === "decline" || !webReady || !sessionAvailable || restoring || liveOnboarding || hostAccount?.requiresOnboarding) return;
     const key = `${action.actionId}:${action.action}:${documentRevision}`;
     if (handledIncomingActions.has(key) || nativeIncomingFlight === key) return;
-    if (action.recipientId !== accountId || cancelledCalls.has(action.callId) || Date.parse(action.expiresAt) <= Date.now() || activeCall || pendingOutgoing || verifyCall) {
+    // Connected hosts keep their current media while the existing web banner
+    // offers the waiting call. Pending/outgoing/member calls remain exclusive.
+    const busy = () => !!pendingOutgoing || !!verifyCall || !!activeCall &&
+      !(hasHostAccess() && liveCalls.has(activeCall) && activeCall !== action.callId);
+    if (action.recipientId !== accountId || cancelledCalls.has(action.callId) || Date.parse(action.expiresAt) <= Date.now() || busy()) {
       clearIncomingCallAction(action.actionId); return;
     }
     const version = epoch, session = getSessionVersion(), document = documentRevision;
     nativeIncomingFlight = key;
-    const applicable = () => current(version) && session === getSessionVersion() && document === documentRevision && nativeIncoming?.actionId === action.actionId && nativeIncoming.action === action.action && action.recipientId === accountId && !cancelledCalls.has(action.callId) && !activeCall && !pendingOutgoing && !verifyCall && Date.parse(action.expiresAt)>Date.now();
+    const applicable = () => current(version) && session === getSessionVersion() && document === documentRevision && nativeIncoming?.actionId === action.actionId && nativeIncoming.action === action.action && action.recipientId === accountId && !cancelledCalls.has(action.callId) && !busy() && Date.parse(action.expiresAt)>Date.now();
     try {
       const incoming = getVerifiedIncomingCall(action.actionId, session) ?? await api.notificationCall(action.callId);
       if (!applicable()) {
         if (current(version) && session === getSessionVersion() && document === documentRevision && nativeIncoming?.actionId === action.actionId && nativeIncoming.action === action.action &&
-          (activeCall || pendingOutgoing || verifyCall || cancelledCalls.has(action.callId) || Date.parse(action.expiresAt)<=Date.now())) clearIncomingCallAction(action.actionId);
+          (busy() || cancelledCalls.has(action.callId) || Date.parse(action.expiresAt)<=Date.now())) clearIncomingCallAction(action.actionId);
         return;
       }
       if (!incoming || incoming.recipientId !== accountId || !(hasHostAccess() || accountRole === "user" && incoming.fromHost)) { clearIncomingCallAction(action.actionId); return; }
@@ -2464,6 +2468,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
         if (cancelledCalls.has(msg.data.callId)) return;
         if (accountRole === "user") return acceptHostCall(msg.data.callId, version);
         const wasRinging = callActivities.has(msg.data.callId);
+        const previousCall = activeCall && liveCalls.has(activeCall) ? { id: activeCall, host: activeHostCall } : undefined;
         holdCallActivity(msg.data.callId);
         const generation = ++callGeneration, sessionVersion = getSessionVersion();
         const intent = { callId: msg.data.callId, generation, connected: false };
@@ -2480,7 +2485,10 @@ export function createBridge(post: (msg: AppMessage) => void) {
           emit({ type: "call.connected", data: { callId: msg.data.callId, initiator: false, ...details } });
         } catch (error) {
           if (current(version) && generation === callGeneration && !intent.connected) {
-            activeCall = undefined; activeHostCall = false;
+            // A refused switch leaves the original call alive on the server.
+            // Keep recovery and local ownership attached to that same call.
+            const retained = previousCall && liveCalls.has(previousCall.id) && !cancelledCalls.has(previousCall.id) ? previousCall : undefined;
+            activeCall = retained?.id; activeHostCall = retained?.host ?? false;
             if (!wasRinging) finishCallActivity(msg.data.callId);
             emit({ type: "call.failed", data: { callId: msg.data.callId, message: userFacingError(error, "call.accept"), ...(error instanceof ApiError && error.code ? { code: error.code } : {}) } });
           }

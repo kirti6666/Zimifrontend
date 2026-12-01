@@ -40,13 +40,18 @@ The activity registry in `src/app-update-activity.ts` tracks native-owned call
 and purchase leases before asynchronous work starts. Publication, HTTP 426,
 foreground checks, and transient check errors cannot replace the WebView while
 such a lease is active. Overlapping call and purchase leases must both finish.
-Once an update is required, the server rejects new calls and new checkout
-attempts; deferral preserves existing work rather than starting another cycle.
+Once an update is required, the server rejects new outgoing calls and new
+checkout attempts. Real incoming calls remain answerable, including calls
+placed after publication; the signed-in recipient and live call are checked
+by the server. The native incoming surface requests this recovery as soon as
+verification finishes, without waiting for a public version lookup. It never
+downloads or installs an update before answering. The update gate resumes
+after the call and any other protected activity finish.
 
 For process death during an external payment, the coordinator can request
 authenticated `GET /api/v1/app/update-session`. Its `{deferUntil,activities}`
-response is proved from the account's pre-publication call/payment rows and
-bounded expiry. A fresh valid recovery lease allows the bridge to restore and
+response is proved from the account's pre-publication call/payment rows or
+live incoming calls and bounded expiry. A fresh valid recovery lease allows the bridge to restore and
 verify that existing operation. It is never cached as permission to bypass a
 cold-start update check. Public version checks still carry no account tokens.
 

@@ -76,7 +76,12 @@ function jar(group, artifact, version) {
   assert.throws(() => plugin.configureMainActivity('class MainActivity : ReactActivity() {}'), /onCreate/, 'An unexpected template fails the build instead of silently skipping');
   const kotlinCalls = fs.readFileSync(path.join(root, 'plugins/android/BinzoIncomingCalls.kt'), 'utf8');
   assert.match(kotlinCalls, /if \(action != "decline"\) launch\.putExtra\(BinzoIncomingCalls\.OVER_LOCK, callId\)/, 'Only Answer/Open launches over the lock screen');
-  assert.match(kotlinCalls, /pending\(activity\)\?\.get\("callId"\) != id\) return/, 'Only the live call queued by the ringing screen can show over the lock screen');
+  assert.match(kotlinCalls, /it\.optString\("callId"\) == id &&\s*it\.optString\("actionId"\)\.isNotEmpty\(\) && valid\(activity, it, it\.optString\("action"\)\)/, 'Only the live owner-bound action queued by the ringing screen can show over the lock screen');
+  assert.match(kotlinCalls, /if \(launchingAction == value\.optString\("actionId"\)\) return@synchronized null/, 'A concurrent JS pending query cannot acknowledge an action before native launch completes');
+  assert.match(kotlinCalls, /queue\(this, callId, recipient, action, dispatch = action == "decline"\)/, 'Answer/Open defer JS delivery until the app launch hook; Decline keeps its existing delivery');
+  const launchHook = kotlinCalls.slice(kotlinCalls.indexOf('fun showOverLockScreen('), kotlinCalls.indexOf('/** Ends the lock-screen exception'));
+  assert.ok(launchHook.indexOf('showWhenLocked(activity, true)') < launchHook.indexOf('launchingAction = null'), 'Lock-screen flags are applied before queries/events can consume the answer');
+  assert.match(launchHook, /main\.post \{ if \(pending\(activity\)\?\.get\("actionId"\) == action\.optString\("actionId"\)\) emit\(map\(action\)\) \}/, 'Only the still-current launch action is emitted after lock-screen setup');
   assert.match(kotlinCalls, /onActivityStopped\(stopped: Activity\) \{ if \(stopped === lockedCall\?\.get\(\)\) releaseNow\(\) \}/, 'Leaving the app returns the lock screen');
   // The direct native foreground path relies on Expo not also presenting these
   // envelopes. An Expo upgrade changing that contract needs deliberate review.
@@ -92,6 +97,16 @@ fun main() {
  val now = 1_800_000_000_000L
  val owner = "${owner}"
  val call = "${call}"
+ val swipe = BinzoNotificationPolicy.AnswerGesture(40f)
+ swipe.begin(0, 100f, 200f);check(swipe.end(0, 105f, 140f))
+ check(!swipe.end(0, 105f, 100f)) // A gesture only answers once.
+ swipe.begin(0, 100f, 200f);check(!swipe.end(0, 100f, 200f)) // Tap stays on Android's click path.
+ swipe.begin(0, 100f, 200f);check(!swipe.end(0, 100f, 170f)) // Small movement is not a swipe.
+ swipe.begin(0, 100f, 200f);check(!swipe.end(0, 100f, 260f)) // Downward drag never answers.
+ swipe.begin(0, 100f, 200f);check(!swipe.end(0, 200f, 150f)) // Horizontal drag never answers.
+ swipe.begin(0, 100f, 200f);swipe.cancel();check(!swipe.end(0, 100f, 100f))
+ swipe.begin(0, 100f, 200f);check(!swipe.end(1, 100f, 100f)) // Another finger cannot finish it.
+ swipe.begin(3, 100f, 200f);check(swipe.end(3, 100f, 160f)) // Density-scaled threshold is inclusive.
  check(BinzoNotificationPolicy.preservesAccountPreferences(owner, owner))
  check(!BinzoNotificationPolicy.preservesAccountPreferences(owner, call))
  check(!BinzoNotificationPolicy.preservesAccountPreferences(null, owner))
