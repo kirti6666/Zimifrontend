@@ -156,8 +156,10 @@ async function assertComposer(page, before) {
       const style = element => { const s = getComputedStyle(element); return { background: s.backgroundImage, color: s.backgroundColor, border: s.borderTopWidth, shadow: s.boxShadow, filter: s.filter, pointer: s.pointerEvents, animation: s.animationName }; };
       return { stage: style(node), image: style(node.querySelector('img')), children: node.querySelectorAll('*').length };
     });
+    assert.equal(effects.stage.color, 'rgba(0, 0, 0, 0.22)', 'Only the screen behind the gift is dimmed');
+    assert.equal(effects.image.color, 'rgba(0, 0, 0, 0)', 'Gift artwork keeps its transparent background');
     for (const effect of [effects.stage, effects.image]) {
-      assert.equal(effect.background, 'none'); assert.ok(['transparent', 'rgba(0, 0, 0, 0)'].includes(effect.color));
+      assert.equal(effect.background, 'none');
       assert.equal(effect.border, '0px'); assert.equal(effect.shadow, 'none'); assert.equal(effect.filter, 'none'); assert.equal(effect.pointer, 'none');
     }
     assert.equal(await page.evaluate(() => { const r = ti.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === ti; }), true, 'Large gift artwork cannot intercept composer touches');

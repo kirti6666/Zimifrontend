@@ -1,4 +1,4 @@
-/* Gift files contain their own artwork and animation. Keep every surface clear:
+/* Gift files contain their own artwork and animation. Keep the artwork clear:
    no added glows, masks, framing, decorative layers or motion on the image. */
 html:root :is(.zc-gift-icon,.zc-quick-gift-art,.zg-reference .zg-art,.gi .gl,.gbub,.zr-gift-emoji,.zr-gift-stage-art,.hs-gift-art,.hs-target-art,.fxg){background:transparent!important;background-image:none!important;border:0!important;border-radius:0!important;box-shadow:none!important;filter:none!important}
 html:root :is(.zc-gift-icon,.zc-quick-gift-art,.zg-art,.gi .gl,.gbub,.zr-gift-emoji,.zr-gift-stage-art,.hs-gift-art,.hs-target-art,.fxg)>img{background:transparent!important;border:0!important;border-radius:0!important;box-shadow:none!important;filter:none!important;object-fit:contain}
@@ -25,9 +25,10 @@ html:root :is(.zc-gift-icon,.zc-quick-gift-art,.zg-art,.hs-gift-art,.hs-target-a
 /* Receipt artwork keeps its natural shape instead of letterboxing in a short slot. */
 html:root .zc-gift-icon>img{width:auto;height:auto;max-height:144px;margin:0}
 html:root .zc-quick-gift-art>img{height:52px}
-/* One original gift animation across the visible app. The portal is
-   transparent, outside message layout and below sheets; typing stays usable. */
+/* One original gift animation across the visible app, outside message layout
+   and below sheets. Dim only the screen behind playing artwork; keep controls usable. */
 html:root :is(#zc-gift-playback,#zr-gift-playback){position:fixed;inset:auto;z-index:40;display:flex;align-items:center;justify-content:center;overflow:visible;pointer-events:none!important;background:transparent!important;border:0!important;border-radius:0!important;box-shadow:none!important;filter:none!important;animation:none!important}
+html:root :is(#zc-gift-playback,#zr-gift-playback)[data-state="playing"]{background-color:rgba(0,0,0,.22)!important}
 html:root :is(#zc-gift-playback,#zr-gift-playback)[hidden]{display:none}
 html:root :is(#zc-gift-playback,#zr-gift-playback)::before,html:root :is(#zc-gift-playback,#zr-gift-playback)::after{content:none!important;display:none!important}
 html:root #zc-gift-playback{padding:0}

@@ -129,9 +129,9 @@ function createFixture() {
       const pixel = (x, y) => [...ctx.getImageData(x, y, 1, 1).data];
       return { background: pixel(36, 150), green: pixel(240, 240), partial: pixel(180, 360) };
     }, [...screenshot]);
-    near(composite.background, [24, 38, 58, 255], 1, 'Transparent background exposes the real UI');
+    near(composite.background, [19, 30, 45, 255], 1, 'Transparent gift background exposes the real UI beneath the 22 percent screen dimming');
     near(composite.green, [20, 220, 30, 255], 5, 'Native video paints the opaque gift over UI');
-    near(composite.partial, [140, 147, 157, 255], 6, 'Fractional alpha blends seamlessly over UI');
+    near(composite.partial, [137, 143, 150, 255], 6, 'Fractional alpha blends seamlessly over the dimmed UI');
     await page.evaluate(() => __player.confirm('alpha-request', 'alpha-confirmed'));
     assert.equal(await video.getAttribute('data-transfer-id'), 'alpha-confirmed');
     assert.equal(await page.evaluate(() => __player.active.video === __video && __video.src === __source), true, 'Confirmation preserves the same decoder and source');
