@@ -48,7 +48,7 @@ async function makePage(browser, errors, messages, clock = false) {
 async function bubbleStyles(page, messageId) {
   return page.locator(`#zc-m-${messageId}`).evaluate(node => {
     const bubble = node.querySelector('.zc-text-bubble'), style = getComputedStyle(bubble);
-    return { classes: node.className, text: bubble.textContent,
+    return { classes: node.className, text: bubble.querySelector('.zc-text-content').textContent,
       corners: [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomRightRadius, style.borderBottomLeftRadius],
       background: style.backgroundColor, border: [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth],
       shadow: style.boxShadow, fontSize: style.fontSize };
@@ -78,6 +78,9 @@ async function bubbleStyles(page, messageId) {
         const actual = await bubbleStyles(grouped, id(n));
         assert.ok(actual.classes.split(' ').includes(`zc-group-${part}`), `${mine ? 'Outgoing' : 'Incoming'} message ${n} has its actual ${part} grouping`);
         assert.deepEqual(actual.corners, corners.map(value => `${value}px`), `${dark ? 'Dark' : 'Light'} ${width}px ${mine ? 'outgoing' : 'incoming'} ${part} corners`);
+        const timestamp = grouped.locator(`#zc-m-${id(n)} .zc-text-bubble time.zc-message-time`);
+        assert.equal(await timestamp.count(), 1, 'Each text bubble shows its own timestamp');
+        assert.equal(await timestamp.getAttribute('datetime'), at(-3_600_000 + n * 1000), 'Inline time retains the original server timestamp');
       }
       await grouped.locator('#tf').evaluate(node => { node.scrollTop = 0; });
       await grouped.screenshot({ path: path.join(artifacts, `groups-${dark ? 'dark' : 'light'}-${width}.png`) });
@@ -119,7 +122,7 @@ async function bubbleStyles(page, messageId) {
       history.scrollTop = 0;
       input.value = 'Keep this draft and caret'; input.focus({ preventScroll: true }); input.setSelectionRange(5, 12);
       window.__keptSeen = document.querySelector('.zc-seen'); window.__keptComposer = input;
-      window.__keptMessage = document.getElementById(`zc-m-${firstId}`); window.__keptText = window.__keptMessage.querySelector('.zc-text-bubble').firstChild;
+      window.__keptMessage = document.getElementById(`zc-m-${firstId}`); window.__keptText = window.__keptMessage.querySelector('.zc-text-content').firstChild;
       return history.scrollTop;
     }, id(800));
     await seen.clock.fastForward(60_000);
@@ -129,7 +132,7 @@ async function bubbleStyles(page, messageId) {
     assert.deepEqual(await seen.evaluate(firstId => {
       const input = document.getElementById('ti'), message = document.getElementById(`zc-m-${firstId}`);
       return { sameSeen: window.__keptSeen === document.querySelector('.zc-seen'), sameComposer: window.__keptComposer === input,
-        sameMessage: window.__keptMessage === message, sameText: window.__keptText === message.querySelector('.zc-text-bubble').firstChild,
+        sameMessage: window.__keptMessage === message, sameText: window.__keptText === message.querySelector('.zc-text-content').firstChild,
         focused: input === document.activeElement, text: input.value, start: input.selectionStart, end: input.selectionEnd, scroll: document.getElementById('tf').scrollTop };
     }, id(800)), { sameSeen: true, sameComposer: true, sameMessage: true, sameText: true, focused: true, text: 'Keep this draft and caret', start: 5, end: 12, scroll: before });
     for (const dark of [false, true]) for (const width of [390, 320]) {

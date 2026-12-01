@@ -17,6 +17,9 @@
 /* User-requested private chat exception: rounded text bubbles join on the
    sender's side. All other controls, media and gift receipts keep their rules. */
 html:root .zc-msg .zc-text-bubble {border-radius:var(--zc-message-corners,18px)!important}
+/* The reference conversation has a capsule composer and compact call cards. */
+html:root .zc-thread-reference .zc-composer-field {border-radius:24px!important}
+html:root .zc-thread-reference .zc-call-bubble {border-radius:18px!important}
 html,body,.app,#top,#scroll-root,#screen {
   background-color:var(--canvas)!important;
   background-image:none!important;
@@ -333,7 +336,7 @@ html:root :is(
   .zb-back,button[aria-label^="Back"],button[aria-label^="Close"],.zu-toolbar-more,.zu-icon-button,.zu-add-photo,.zr-round,.zb-lens-swatch,
   .zh-creator-call,.voiceend,.ringact .accept,.ring-spinner,.zr-hangup,.zr-decline,.zr-call-topup,.hc-accept,.hc-decline,
   .zh-user-actions>button,.zh-user-avatar,.zh-user-avatar>i,
-  .hc-preview-tools>button,.zv-actions button,.zv-controls button,.zh-call-controls button,.incban button,.zc-thread-actions>button,.zc-voice-play,
+  .hc-preview-tools>button,.zv-actions button,.zv-controls button,.zh-call-controls button,.incban button,.zc-thread-actions>button,.zc-voice-play,.zc-thread-reference .zc-composer-send,.zc-thread-reference .zc-call-icon,.zc-thread-reference .zc-gift-value,
   .av,.ringorb,.zc-avatar,.zu-avatar,.zu-avatar-preview-media,.zu-avatar-preview-media>img,.zp-avatar,.zp-summary-avatar,.zh-creator-face,.zpc-avatar,.zpc-orbit,.zpc-avatar-badge,
   .hc-identity-avatar,.hc-host-avatar,.zc-photo-avatar,.zh-precall-avatar,.zh-skeleton-avatar,.zt-mini-avatars>i,
   .zh-story-ring,.zh-live-ring,.pcav,.editavatar,.editavatar .pic,.editavatar .mediaedit,.zu-owner-camera,.zh-verified,.zu-verified,

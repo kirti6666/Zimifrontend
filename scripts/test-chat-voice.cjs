@@ -373,7 +373,10 @@ async function deterministicSuite() {
         for (let step = 1; step <= 8; step++) await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: point.x + dx * step / 8, y: point.y }] });
         await touchEnd();
       };
-      await swipe(-direction * 84);
+      // The reference layout has no incoming avatar gutter. Keep the rejected
+      // direction on-screen while still moving past the gesture-intent threshold.
+      const oppositeRoom = direction > 0 ? point.x - 8 : page.viewportSize().width - 8 - point.x;
+      await swipe(-direction * Math.min(84, oppositeRoom));
       assert.equal(await page.evaluate(() => Chats.reply?.id ?? null), null, 'The opposite swipe direction cannot select a voice reply');
       assert.equal(await options.count(), 0, 'The opposite swipe direction cannot open message options');
       assert.equal((await audit()).playing, 0, 'The opposite swipe direction cannot trigger audio playback');

@@ -75,16 +75,17 @@ async function geometry(page, width, dark) {
     const row = document.querySelector('.zc-gift-strip'), input = document.getElementById('ti'), button = document.querySelector('.zc-gift-button');
     const buttons = [...row.querySelectorAll('button')];
     return { overflow: document.documentElement.scrollWidth > innerWidth + 1, row: box(row), input: box(input), button: box(button), viewport: innerHeight,
-      art: buttons.map(node => box(node.querySelector('.zc-quick-gift-art'))), borders: buttons.map(node => { const style = getComputedStyle(node); return { width: parseFloat(style.borderTopWidth), style: style.borderTopStyle, color: style.borderTopColor }; }), artContent: buttons.map(node => ({ image: node.querySelector('img') ? box(node.querySelector('img')) : null, art: box(node.querySelector('.zc-quick-gift-art')), name: box(node.querySelector('.zc-quick-gift-name')) })), buttonText: button.textContent.trim(), reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches };
+      art: buttons.map(node => box(node.querySelector('.zc-quick-gift-art'))), borders: buttons.map(node => { const style = getComputedStyle(node); return { width: parseFloat(style.borderTopWidth), style: style.borderTopStyle, color: style.borderTopColor }; }), artContent: buttons.map(node => ({ image: node.querySelector('img') ? box(node.querySelector('img')) : null, art: box(node.querySelector('.zc-quick-gift-art')), price: box(node.querySelector(':scope > b')) })), buttonLabel: button.getAttribute('aria-label'), buttonIconVisible: button.querySelector('svg').getBoundingClientRect().width > 0, reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches };
   });
   assert.equal(metrics.overflow, false, `${width}px ${dark ? 'dark' : 'light'} has no horizontal page overflow`);
   assert.ok(metrics.row.bottom <= metrics.input.top + 1, 'Quick gifts sit above the message input');
   assert.ok(metrics.button.bottom <= metrics.viewport + 1, 'Gift action stays inside the viewport');
   assert.ok(metrics.button.left >= metrics.input.right, 'Visible Gift action is separate from the message field');
-  assert.match(metrics.buttonText, /Gift/, 'Gift action includes its visible text');
+  assert.equal(metrics.buttonLabel, 'Gift', 'The icon-only Gift action retains its accessible name');
+  assert.equal(metrics.buttonIconVisible, true, 'The full gift picker has a visible gift icon');
   assert.ok(metrics.art.every(art => art.width > 0 && art.width <= 80 && art.height <= 80), 'Gift artwork stays compact');
-  assert.ok(metrics.borders.every(border => border.width >= 1 && border.style === 'solid' && !['transparent', 'rgba(0, 0, 0, 0)'].includes(border.color)), 'Quick gift tiles have visible borders in both themes');
-  assert.ok(metrics.artContent.every(item => !item.image || item.image.bottom <= item.name.top + 1 && item.image.bottom <= item.art.bottom + 1), 'Portrait animation stays inside its artwork slot and never overlaps gift name or price');
+  assert.ok(metrics.borders.every(border => border.width === 0), 'Quick gifts remain open artwork and prices without tile borders');
+  assert.ok(metrics.artContent.every(item => !item.image || item.image.bottom <= item.price.top + 1 && item.image.bottom <= item.art.bottom + 1), 'Portrait animation stays inside its artwork slot and never overlaps its visible price');
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), dark ? 'dark' : 'light');
   await page.locator('#ti').fill('Keep this draft while choosing gifts');
   const before = (await sent(page, 'gift.send')).length;
@@ -183,21 +184,22 @@ async function receiptPreviewLayouts(browser, errors) {
         const label = `${mine ? 'sent' : 'received'} ${shape.name} ${width}px ${dark ? 'dark' : 'light'}`;
         assert.deepEqual([layout.padding[3], layout.padding[1]], ['0px', '0px'], `${label}: no card side padding`);
         assert.deepEqual(layout.margin, ['0px', '0px'], `${label}: no card side margin`);
-        assert.equal(layout.border.width, '1px', `${label}: gift message has a thin border`);
-        assert.equal(layout.border.style, 'solid');
-        assert.notEqual(layout.border.color, 'rgba(0, 0, 0, 0)', `${label}: border is visible in the active theme`);
+        assert.equal(layout.border.width, '0px', `${label}: gift receipt remains unboxed`);
         assert.equal(layout.overflow || layout.cardOverflow, false, `${label}: preview and metadata stay within the screen`);
         assert.equal(await card.getAttribute('aria-label'), `Gift ${mine ? 'sent' : 'received'}: ${shape.name} gift, 37 coins`, `${label}: gift details remain accessible`);
-        assert.match(await card.innerText(), new RegExp(`Gift ${mine ? 'sent' : 'received'}[\\s\\S]*${shape.name} gift[\\s\\S]*37`, 'i'), `${label}: receipt shows its label, name and coins`);
+        assert.equal(await card.locator('h3').innerText(), `${shape.name} gift`);
+        assert.match(await card.locator('.zc-gift-value').innerText(), /37/, `${label}: receipt shows its saved price`);
+        assert.match(await card.locator('.zc-gift-receipt').innerText(), new RegExp(mine ? 'Sent' : 'Received'), `${label}: receipt shows its delivery direction below the artwork`);
+        assert.equal(await card.locator('.zc-gift-receipt time').getAttribute('datetime'), item.createdAt, `${label}: receipt retains its server time`);
         assert.equal(await card.locator('button').count(), 0, `${label}: artwork has no added action buttons`);
         assert.deepEqual(layout.natural, { width: shape.width, height: shape.height });
         assert.ok(Math.abs(layout.image.width / layout.image.height - shape.width / shape.height) < .01, `${label}: original aspect ratio has no letterboxed image slot`);
         for (const edge of ['left', 'right']) {
           assert.ok(layout.image[edge] >= layout.art.left - 1 && layout.image[edge] <= layout.art.right + 1, `${label}: artwork stays inside its compact preview`);
-          assert.ok(Math.abs(Math.abs(layout.art[edge] - layout.card[edge]) - 1) < 1, `${label}: artwork has no extra side gutter beyond the border`);
+          assert.ok(Math.abs(layout.art[edge] - layout.card[edge]) < 1, `${label}: artwork has no extra side gutter`);
         }
         assert.ok(Math.abs((layout.image.left + layout.image.right) / 2 - (layout.art.left + layout.art.right) / 2) < 1, `${label}: portrait artwork is centered`);
-        assert.ok(layout.card.width <= 180 && layout.image.width > 60 && layout.image.width <= 178 && layout.image.height <= 144, `${label}: gift preview stays compact`);
+        assert.ok(layout.card.width <= 180 && layout.image.width > 40 && layout.image.width <= 178 && layout.image.height <= 144, `${label}: gift preview stays compact and visible`);
         assert.ok(layout.image.bottom <= layout.title.top + 1, `${label}: name and coins stay beneath the artwork`);
         assert.ok(Math.abs(layout.card[mine ? 'right' : 'left'] - layout.stack[mine ? 'right' : 'left']) < 1, `${label}: message keeps its sender/recipient alignment`);
         if (mine) assert.ok(Math.abs(layout.card.right - layout.row.right) < 1, `${label}: sent gift stays on the right`);
@@ -278,13 +280,13 @@ async function receiptPreviewLayouts(browser, errors) {
     const card = page.locator(`#zc-m-${canonical.id} .zc-gift-card`);
     await card.waitFor();
     assert.equal(await card.getAttribute('aria-label'), 'Gift sent: Orbit Rose, 37 coins');
-    assert.match(await card.innerText(), /Gift sent/i); assert.match(await card.innerText(), /Orbit Rose/); assert.match(await card.innerText(), /37/);
+    assert.match(await card.locator('.zc-gift-receipt').innerText(), /Sent/); assert.match(await card.innerText(), /Orbit Rose/); assert.match(await card.innerText(), /37/);
     assert.equal(await card.locator('button').count(), 0, 'Sent gifts have no added action buttons');
     assert.equal(await card.locator('img').getAttribute('src'), gifts[0].mediaUrl);
     assert.equal(await card.locator('.zc-gift-icon>i').count(), 0, 'Receipt artwork has no crown overlay');
     assert.equal(await card.evaluate(node => node.querySelector('img').getBoundingClientRect().bottom <= node.querySelector('h3').getBoundingClientRect().top + 1), true, 'Portrait receipt artwork stays above its name and price');
     const cardDecoration = await card.evaluate(node => { const style = getComputedStyle(node); return { background: style.backgroundImage, color: style.backgroundColor, border: style.borderTopWidth, shadow: style.boxShadow, filter: style.filter }; });
-    assert.equal(cardDecoration.background, 'none'); assert.equal(cardDecoration.border, '1px'); assert.equal(cardDecoration.shadow, 'none'); assert.equal(cardDecoration.filter, 'none'); assert.ok(['rgba(0, 0, 0, 0)', 'transparent'].includes(cardDecoration.color), 'Gift receipt has no added artwork backdrop');
+    assert.equal(cardDecoration.background, 'none'); assert.equal(cardDecoration.border, '0px'); assert.equal(cardDecoration.shadow, 'none'); assert.equal(cardDecoration.filter, 'none'); assert.ok(['rgba(0, 0, 0, 0)', 'transparent'].includes(cardDecoration.color), 'Gift receipt has no added artwork backdrop');
     await receive(page, 'data.catalog', { ...catalog, gifts: gifts.map(gift => ({ ...gift, coins: gift.coins + 500, name: gift.name + ' new catalog' })) });
     await receive(page, 'data.thread', { with: host.id, canSend: true, messages: [...baseHistory, canonical] });
     assert.match(await card.innerText(), /Orbit Rose/); assert.doesNotMatch(await card.innerText(), /new catalog/, 'Historical receipts keep their saved catalog snapshot');
@@ -300,7 +302,8 @@ async function receiptPreviewLayouts(browser, errors) {
     assert.equal((await sent(restored, 'gift.send')).length, 0);
     await restored.locator(`#zc-m-${canonical.id} .zc-gift-card img`).evaluate(image => image.decode());
     await restored.screenshot({ path: path.join(out, 'sent-canonical-receipt-390.png') });
-    assert.match(await restored.locator('.zc-gift-card').innerText(), /Gift sent[\s\S]*Orbit Rose/i, 'Restored receipts keep their label and gift name');
+    assert.equal(await restored.locator('.zc-gift-card h3').innerText(), 'Orbit Rose', 'Restored receipts keep their saved gift name');
+    assert.match(await restored.locator('.zc-gift-receipt').innerText(), /Sent/, 'Restored receipts keep their delivery direction');
     assert.equal(await restored.locator('.zc-gift-card button').count(), 0);
     await receive(restored, 'data.catalog', { ...catalog, gifts: [] });
     assert.equal(await strip(restored).locator('button').count(), 0, 'An empty server catalog never invents quick gifts');
@@ -309,11 +312,14 @@ async function receiptPreviewLayouts(browser, errors) {
 
     // Host reception follows the existing policy: receive gifts, no member gifting controls.
     const incoming = receipt(711, 710, gifts[2], false, 2);
+    incoming.gift.quantity = 2;
     const hostPage = await makePage(browser, errors, hostAccount, fan, [incoming]);
     const incomingCard = hostPage.locator(`#zc-m-${incoming.id} .zc-gift-card`);
     await incomingCard.waitFor();
-    assert.equal(await incomingCard.getAttribute('aria-label'), 'Gift received: Comet Party, 149 coins');
-    assert.match(await incomingCard.innerText(), /Gift received/i); assert.match(await incomingCard.innerText(), /Comet Party/);
+    assert.equal(await incomingCard.getAttribute('aria-label'), 'Gift received: Comet Party, quantity 2, 149 coins');
+    assert.match(await incomingCard.locator('.zc-gift-quantity').innerText(), /2/, 'A multi-gift receipt keeps its recorded quantity visible');
+    assert.match(await incomingCard.locator('.zc-gift-value').innerText(), /149/, 'The receipt displays the saved total without multiplying it again');
+    assert.match(await incomingCard.locator('.zc-gift-receipt').innerText(), /Received/); assert.match(await incomingCard.innerText(), /Comet Party/);
     assert.equal(await hostPage.locator('.zc-gift-strip').count(), 0, 'Host does not get member-only quick send controls');
     assert.equal(await hostPage.locator('.zc-gift-button').count(), 0, 'Host reception does not grant new gift-sending permission');
     assert.equal(await incomingCard.locator('button').count(), 0, 'Received gifts add no host gifting actions');
@@ -329,7 +335,7 @@ async function receiptPreviewLayouts(browser, errors) {
     await hostPage.screenshot({ path: path.join(out, 'host-received-receipts.png') });
     const receiptLayouts = await receiptPreviewLayouts(browser, errors);
     assert.deepEqual(errors, []);
-    fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify({ actualArtwork: realArt ? { path: realArtPath, bytes: realArt.length, width: 360, height: 640 } : null, layouts, receiptLayouts, checks: ['production bundle', 'native-edge fixtures only', '320/390/1280 light/dark', 'server artwork and prices', 'bordered quick tiles and selected modal gift', 'direct quick send and explicit modal Send', 'wallet failure and retry identity', 'pending/blocked/host direct-send guards', 'persisted accessible receipt snapshots', 'transfer deduplication', 'host reception', 'artwork-only borderless sent/received natural-aspect previews without padding'], pageErrors: errors }, null, 2));
-    console.log('PASS chat gifts: bordered quick gifts with direct sending, selected modal borders and explicit Send, pending/wallet/blocked/host guards, retry/deduplication, and bordered sent/received receipts with name, coins and person at 320/390px in both themes.');
+    fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify({ actualArtwork: realArt ? { path: realArtPath, bytes: realArt.length, width: 360, height: 640 } : null, layouts, receiptLayouts, checks: ['production bundle', 'native-edge fixtures only', '320/390/1280 light/dark', 'server artwork and prices', 'unboxed quick gifts and selected modal gift', 'direct quick send and explicit modal Send', 'wallet failure and retry identity', 'pending/blocked/host direct-send guards', 'persisted accessible receipt snapshots', 'transfer deduplication', 'host reception', 'unboxed sent/received natural-aspect previews and inline server time'], pageErrors: errors }, null, 2));
+    console.log('PASS chat gifts: unboxed quick gifts with direct sending, selected modal borders and explicit Send, pending/wallet/blocked/host guards, retry/deduplication, and sent/received receipts with saved name, coins and time at 320/390px in both themes.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

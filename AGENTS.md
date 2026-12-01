@@ -32,6 +32,10 @@ keeps it identical to the original Next.js version.
   and 4px joining corners on the sender's side of consecutive messages. Standalone
   emoji messages have no bubble background and break text-bubble groups. Seen
   labels use the server's original read timestamp and age in place while visible.
+  The chat-message reference uses `.zc-thread-reference`: a subtle static history
+  pattern, inline message times, day-only separators, neutral call cards, and no
+  per-message avatars. Keep its composer capsule and circular actions as scoped
+  corner exceptions; retain theme colors and light/dark readability.
   The reference coin-package geometry is a scoped exception: `.zw-reference`
   keeps the three-column cards, gold coin artwork and rounded pills. It follows
   the active account theme and Dark Mode using shared color tokens, including
@@ -314,12 +318,13 @@ keeps it identical to the original Next.js version.
   themes and embedded coin checkout unchanged. Reference gift names appear first
   when present, with all remaining real catalog gifts below. Selection reveals
   the explicit Send action; never invent gifts, prices or wallet balances.
-  Chat's bordered quick-gift row is the exception: tapping a displayed gift
+  Chat's unboxed quick-gift row is the exception: tapping a displayed gift
   sends it directly through the shared guarded send flow. Keep its price visible,
   block repeated taps while pending, and retain balance checks and retry identity.
-  Chat gift receipts (`zcGiftCard`) keep their thin-bordered card: "Gift sent" or
-  "Gift received" with the quantity, the still artwork, the gift's name and coins,
-  and "Delivered to"/"From" the other person (the user restored it 2026-11-30).
+  The chat reference supplied on 2026-12-01 replaces bordered gift receipts with
+  standalone still artwork, the gift's name and coins, an optional quantity, and
+  a compact Sent/Received and timestamp footer. Keep the complete receipt in its
+  accessible label. Gift-sending controls remain subject to account permissions.
 - Show the Following/Explore/For You/New Home header only on Home. Chat, Profile and
   Settings use their existing page headings and actions. Keep primary tabs
   the same size across those main screens; All Creators, Notifications and Themes
