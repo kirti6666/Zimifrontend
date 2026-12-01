@@ -18,7 +18,7 @@ export function useAppUpdates() {
     installed: updater.getInstalledApp,
     configure: configureAppUpdates,
     check: installed => {
-      if (API_CONFIGURATION_ERROR) return Promise.reject(new Error(API_CONFIGURATION_ERROR));
+      if (API_CONFIGURATION_ERROR) return Promise.reject(new Error("Server connection unavailable. Please try again later."));
       return fetchUpdatePolicy(API_URL, installed);
     },
     load: async installed => {

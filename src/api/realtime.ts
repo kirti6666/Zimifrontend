@@ -99,7 +99,12 @@ export function connectRealtime(_initialToken: string, onEvent: (event: ServerEv
       const message = record(payload), from = idOf(message.senderId), to = idOf(message.recipientId);
       if (!from || !to || !userId || (from !== userId && to !== userId) || typeof message.text !== "string") return;
       const normalized = messageFrom(message, userId);
-      if (from !== userId) emit("chat.message", { from, name: "", text: message.text.slice(0, 4000), id: idOf(message), createdAt: string(message.createdAt),
+        // A message may arrive before this host exists in the current inbox/home
+        // page. The server supplies display metadata, never presence or access.
+        const senderName = string(message.senderName).trim();
+        const name = senderName.length <= 100 && !/[\u0000-\u001f\u007f]/.test(senderName) ? senderName : "";
+        const avatarUrl = typeof message.senderAvatarUrl === "string" && message.senderAvatarUrl.length <= 2048 ? giftArtworkFrom(message.senderAvatarUrl) : "";
+        if (from !== userId) emit("chat.message", { from, name, ...(avatarUrl ? { avatarUrl } : {}), text: message.text.slice(0, 4000), id: idOf(message), createdAt: string(message.createdAt),
         ...(normalized.sequence !== undefined ? { sequence: normalized.sequence } : {}), ...(normalized.clientId ? { clientId: normalized.clientId } : {}),
         ...(normalized.orderAfterSequence !== undefined ? { orderAfterSequence: normalized.orderAfterSequence } : {}),
         kind: normalized.kind, ...(normalized.imageUrl ? { imageUrl: normalized.imageUrl } : {}),
@@ -163,6 +168,7 @@ export function connectRealtime(_initialToken: string, onEvent: (event: ServerEv
       emit("gift.received", {
         gift: string(gift.giftName) || idOf(gift.giftId) || "Gift", coins: gift.coins, from: idOf(gift.senderId),
         id: idOf(gift), streamId: idOf(gift.streamId), giftId: idOf(gift.giftId), giftName: string(gift.giftName),
+        ...(Number.isSafeInteger(gift.quantity) && Number(gift.quantity) >= 1 && Number(gift.quantity) <= 100 ? { quantity: Number(gift.quantity) } : {}),
         ...(idOf(gift.callId) ? { callId: idOf(gift.callId) } : {}),
         ...(["call", "stream", "chat"].includes(string(gift.scope)) ? { scope: string(gift.scope) } : {}),
         ...(string(gift.createdAt) ? { createdAt: string(gift.createdAt) } : {}), ...(string(gift.emittedAt) ? { emittedAt: string(gift.emittedAt) } : {}),

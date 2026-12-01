@@ -24,8 +24,9 @@ import { approvedHost } from "./host-access";
 import { LIVE_STREAMING_ENABLED } from "./features";
 import { beginUpdateActivity } from "./app-update-activity";
 import { createOfficialBridge, type OfficialWebMessage, type OfficialAppMessage } from "./official-bridge";
-import { clearDeliveredPush, dismissIncomingCallNotification, onPushTokenChange, pushDeliveryProtocol, registerPush, startPush, syncPushAccount, type PushMode, type PushStatus } from "./push";
-import { notificationTargetFrom, type NotificationTarget } from "./notification-target";
+import { clearDeliveredPush, dismissIncomingCallNotification, onPushTokenChange, pushDeliveryProtocol, registerPush, startPush, syncPushAccount, syncPushConversation, type PushMode, type PushStatus } from "./push";
+import { callAlertsSupported, openCallAlertSetting, readCallAlerts, type CallAlertSetting, type CallAlertStatus } from "./call-alerts";
+import { notificationPerson, notificationTargetFrom, type NotificationTarget } from "./notification-target";
 import { notifyAppUpdate } from "./app-update-events";
 import { openDevicePermissionSettings, readDevicePermissions, requestDevicePermissions, type DevicePermissions } from "./device-permissions";
 import { createSupportBridge, type SupportWebMessage, type SupportAppMessage } from "./support-bridge";
@@ -48,6 +49,8 @@ export type WebMessage =
   | { type: "session.resume"; data: Record<string, never> }
   | { type: "data.reload"; data: Record<string, never> }
   | { type: "push.enable"; data: Record<string, never> }
+  | { type: "callAlerts.load"; data: Record<string, never> }
+  | { type: "callAlerts.open"; data: { kind: CallAlertSetting } }
   | { type: "permissions.load" | "permissions.request" | "permissions.settings" | "permissions.cancel"; data: { requestId: number } }
   | { type: "connection.check"; data: Record<string, never> }
   | { type: "home.reload"; data: HomeQuery }
@@ -125,6 +128,7 @@ export type WebMessage =
   | { type: "chat.open"; data: { with: string; background?: boolean; knownIds?: string[] } }
   | { type: "chat.activity"; data: { with: string; active: boolean } }
   | { type: "chat.typing"; data: { to: string; typing: boolean } }
+  | { type: "chat.read"; data: { with: string; messageIds: string[] } }
   | { type: "chats.reload"; data: { page?: number } }
   | { type: "chats.readAll"; data: Record<string, never> }
   | { type: "chat.send"; data: { to: string; text: string; inCall?: boolean; replyTo?: string; clientId?: string } }
@@ -174,6 +178,7 @@ export type AppMessage =
   | { type: "session.error" | "session.expired"; data: { message: string } }
   | { type: "auth.ok"; data: Account & { isNew: boolean; requestId?: number } }
   | { type: "permissions.status"; data: { permissions: DevicePermissions; requestId: number } }
+  | { type: "data.callAlerts"; data: { supported: boolean; status: CallAlertStatus | null; unavailable?: CallAlertSetting } }
   | { type: "permissions.error"; data: { message: string; requestId: number } }
   | { type: "auth.otpSent"; data: { phone: string; resendAfter: number; expiresIn: number; otpLength: number; requestId?: number } }
   | { type: "auth.error"; data: { message: string; code?: string; retryAfterSeconds?: number; action?: string; requestId?: number } }
@@ -194,7 +199,7 @@ export type AppMessage =
   | { type: "account.deactivated"; data: { requestId: number } }
   | { type: "account.deactivate.error"; data: { message: string; requestId: number } }
   | { type: "data.posts"; data: { posts: UserPost[] } }
-  | { type: "data.error" | "operation.error"; data: { message: string; action?: string; code?: string; status?: number; to?: string; id?: string; requestId?: number; clientId?: string; gift?: string; idempotencyKey?: string; packId?: string; merchantOrderId?: string; q?: string; page?: number } }
+  | { type: "data.error" | "operation.error"; data: { message: string; action?: string; code?: string; status?: number; to?: string; id?: string; requestId?: number; clientId?: string; gift?: string; idempotencyKey?: string; packId?: string; merchantOrderId?: string; q?: string; page?: number; messageIds?: string[] } }
   | { type: "data.loaded"; data: Record<string, never> }
   | { type: "data.loading"; data: ReadResourceContext & { resource: DataResource; loading: boolean; error?: string } }
   | { type: "realtime.status"; data: { connected: boolean; message?: string } }
@@ -311,6 +316,7 @@ export type AppMessage =
   | { type: "chat.removed"; data: { id: string } }
   | { type: "chat.typing"; data: { from: string; typing: boolean; expiresAt?: string } }
   | { type: "chat.read"; data: { with: string; conversationIds: string[]; readAt: string; messageIds?: string[] } }
+  | { type: "chat.readSaved"; data: { with: string; messageIds: string[]; readAt: string } }
   | { type: "verification.status"; data: { status: Verification; hostStatus?: string; message?: string } }
   | { type: "agency.loaded" | "agency.verified" | "agency.joined"; data: import("./api/types").HostAgencyStatus & { requestId: number } }
   | { type: "agency.error"; data: { action: "agency.load" | "agency.verify" | "agency.join"; message: string; requestId: number } }
@@ -323,8 +329,8 @@ export type AppMessage =
   | { type: "verify.error"; data: { callId: string; message: string } }
   | { type: "verify.connected"; data: { callId: string; peerId: string; initiator: false; voice: false } }
   | { type: "verify.ended"; data: { callId: string; status: string } }
-  | { type: "gift.received"; data: { gift: string; coins: number; from: string; id?: string; callId?: string; scope?: "call" | "stream" | "chat"; createdAt?: string; emittedAt?: string; diamondUnits?: number; diamondScale?: 1000000; streamId?: string; giftId?: string; giftName?: string; senderName?: string; emoji?: string; mediaUrl?: string; coverUrl?: string; durationMs?: number; senderAvatarUrl?: string; senderGender?: Gender } }
-  | { type: "chat.message"; data: { from: string; name: string; text: string; id?: string; createdAt?: string; sequence?: number; orderAfterSequence?: number; clientId?: string; kind?: "text" | "image" | "voice" | "gift"; gift?: Message["gift"]; giftCallId?: string; imageUrl?: string; audioUrl?: string; durationMs?: number; reply?: Message["reply"]; inCall?: boolean; callId?: string; automated?: boolean } };
+  | { type: "gift.received"; data: { gift: string; coins: number; from: string; id?: string; quantity?: number; callId?: string; scope?: "call" | "stream" | "chat"; createdAt?: string; emittedAt?: string; diamondUnits?: number; diamondScale?: 1000000; streamId?: string; giftId?: string; giftName?: string; senderName?: string; emoji?: string; mediaUrl?: string; coverUrl?: string; durationMs?: number; senderAvatarUrl?: string; senderGender?: Gender } }
+  | { type: "chat.message"; data: { from: string; name: string; avatarUrl?: string; text: string; id?: string; createdAt?: string; sequence?: number; orderAfterSequence?: number; clientId?: string; kind?: "text" | "image" | "voice" | "gift"; gift?: Message["gift"]; giftCallId?: string; imageUrl?: string; audioUrl?: string; durationMs?: number; reply?: Message["reply"]; inCall?: boolean; callId?: string; automated?: boolean } };
 
 /* Sends one message into the page. */
 export function postToWeb(web: RefObject<WebView | null>, msg: AppMessage) {
@@ -364,8 +370,11 @@ export function createBridge(post: (msg: AppMessage) => void) {
   let nativePushOwner: string | null | undefined;
   let nativePushReady: Promise<void> = Promise.resolve();
   const syncNativePush = (owner: string | null, preferences?: ProfileSettings["preferences"]) => {
+    if (nativePushOwner !== owner || !owner) void syncPushConversation(null, null).catch(() => {});
     nativePushOwner = owner;
-    nativePushReady = nativePushReady.catch(() => {}).then(() => syncPushAccount(owner, preferences));
+    nativePushReady = nativePushReady.catch(() => {}).then(() => syncPushAccount(owner, preferences)).then(() => {
+      if (owner === nativePushOwner) syncChatNotificationContext();
+    });
     return nativePushReady;
   };
   const registerPushDevice = (token: string) => {
@@ -495,12 +504,13 @@ export function createBridge(post: (msg: AppMessage) => void) {
   const current = (version: number) => !closed && version === epoch;
   type ChatTypingState = { peer: string; typing: boolean; revision: number; running: boolean; epoch: number; session: number; document: number; owner?: string };
   const chatTypingStates = new Map<string, ChatTypingState>();
+  const typingPeers = new Set<string>();
   const pumpChatTyping = async (state: ChatTypingState) => {
     if (state.running) return;
     state.running = true;
     try {
       while (chatTypingStates.get(state.peer) === state && current(state.epoch) && state.session === getSessionVersion() &&
-        state.document === documentRevision && state.owner === accountId) {
+        (state.document === documentRevision || !state.typing) && state.owner === accountId) {
         const revision = state.revision, typing = state.typing;
         try { await api.setChatTyping(state.peer, typing); } catch { /* Presence expires remotely when the network is unavailable. */ }
         if (state.revision === revision) break;
@@ -512,12 +522,15 @@ export function createBridge(post: (msg: AppMessage) => void) {
   };
   /** Coalesces rapid renewals and preserves start/stop ordering across HTTP requests. */
   const setChatTyping = (peer: string, typing: boolean) => {
+    if (!sessionAvailable || !accountId) return;
+    if (typing && visibleChatPeer() !== peer) return;
+    if (typing) typingPeers.add(peer); else typingPeers.delete(peer);
     let state = chatTypingStates.get(peer);
     const session = getSessionVersion(), owner = accountId;
-    if (!state || state.epoch !== epoch || state.session !== session || state.document !== documentRevision || state.owner !== owner) {
+    if (!state || state.epoch !== epoch || state.session !== session || state.owner !== owner) {
       state = { peer, typing, revision: 1, running: false, epoch, session, document: documentRevision, owner };
       chatTypingStates.set(peer, state);
-    } else { state.typing = typing; state.revision++; }
+    } else { state.typing = typing; state.document = documentRevision; state.revision++; }
     void pumpChatTyping(state);
   };
   const ringing = createCallRinging({ owner: () => accountId, key: () => `${epoch}:${documentRevision}:${getSessionVersion()}`, verify: id => api.notificationCall(id) });
@@ -640,7 +653,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
   const applyHostAccount = (account: Account, publish = true) => {
     const nextRole = account.user.serverRole ?? (account.user.role === "host" ? "host" : "user");
     const roleChanged = accountId === account.user.id && accountRole !== undefined && accountRole !== nextRole;
-    if (accountId !== account.user.id) { support.reset(); official.reset(); if (accountId) resetUpdateActivities(); chatPeers.clear(); threadPermissions.clear(); publicFollows.clear(); homeQuery = { mode: "popular" }; }
+    if (accountId !== account.user.id) { support.reset(); official.reset(); if (accountId) resetUpdateActivities(); typingPeers.clear(); chatTypingStates.clear(); chatReadState = undefined; chatLease = undefined; chatPeers.clear(); threadPermissions.clear(); publicFollows.clear(); homeQuery = { mode: "popular" }; }
     else if (roleChanged) {
       official.reset();
       // A negotiated chat-list response includes a role-filtered Team Chat
@@ -653,6 +666,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
     if (approvedHost(hostAccount) && !approvedHost(account)) hostRevision++;
     accountId = account.user.id; hostStatus = account.user.hostStatus; hostAccount = account;
     if (nativePushOwner !== accountId) void syncNativePush(accountId).catch(() => {});
+    syncChatNotificationContext();
     hostChecking = false;
     if (publish) publishHostAccess();
     if (roleChanged && webReady && sessionAvailable && !liveOnboarding)
@@ -765,6 +779,40 @@ export function createBridge(post: (msg: AppMessage) => void) {
   // newer open. A network failure is best-effort and the server lease expires.
   type ChatLease = { epoch: number; session: number; wanted?: string; applied?: string; revision: number; delivered: number; work?: Promise<void> };
   let chatLease: ChatLease | undefined;
+  let chatNotificationRevision = 0;
+  type ChatReadState = { peer: string; epoch: number; session: number; document: number; pending: Set<string>; sending: Set<string>; work?: Promise<void> };
+  let chatReadState: ChatReadState | undefined;
+  const visibleChatPeer = () => appActive && webReady && sessionAvailable && !!accountId && chatLease?.epoch === epoch && chatLease.session === getSessionVersion() ? chatLease.wanted : undefined;
+  function syncChatNotificationContext() {
+    const revision = ++chatNotificationRevision, peer = visibleChatPeer(), owner = accountId;
+    if (!peer) { void syncPushConversation(null, null).catch(() => {}); return; }
+    void nativePushReady.catch(() => {}).then(() => {
+      if (revision === chatNotificationRevision && owner === accountId && peer === visibleChatPeer()) return syncPushConversation(owner ?? null, peer);
+    }).catch(() => {});
+  }
+  const stopChatTyping = (except?: string) => {
+    for (const peer of [...typingPeers]) if (peer !== except) setChatTyping(peer, false);
+  };
+  const readVisibleChat = (peer: string, messageIds: string[]) => {
+    if (visibleChatPeer() !== peer) return;
+    let state = chatReadState;
+    if (!state || state.peer !== peer || state.epoch !== epoch || state.session !== getSessionVersion() || state.document !== documentRevision)
+      state = chatReadState = { peer, epoch, session: getSessionVersion(), document: documentRevision, pending: new Set(), sending: new Set() };
+    for (const id of messageIds) if (!state.sending.has(id)) state.pending.add(id);
+    if (state.work) return;
+    const owned = state, applicable = () => chatReadState === owned && current(owned.epoch) && owned.session === getSessionVersion() && owned.document === documentRevision && visibleChatPeer() === peer;
+    owned.work = (async () => {
+      while (applicable() && owned.pending.size) {
+        const ids = [...owned.pending].slice(0, 100); ids.forEach(id => owned.pending.delete(id)); owned.sending = new Set(ids);
+        try {
+          const result = await api.readChatMessages(peer, ids);
+          if (applicable()) emit({ type: "chat.readSaved", data: { with: peer, messageIds: result.messageIds, readAt: result.readAt } });
+        } catch (error) {
+          if (applicable()) emit({ type: "operation.error", data: { action: "chat.read", to: peer, messageIds: ids, message: errorMessage(error) } });
+        } finally { owned.sending.clear(); }
+      }
+    })().finally(() => { owned.work = undefined; if (applicable() && owned.pending.size) readVisibleChat(peer, []); });
+  };
   const flushChatActivity = () => {
     const state = chatLease;
     if (!state || state.work) return;
@@ -786,10 +834,16 @@ export function createBridge(post: (msg: AppMessage) => void) {
     })().finally(() => { state.work = undefined; if (applicable() && state.delivered !== state.revision) flushChatActivity(); });
   };
   const setChatActivity = (peer?: string, active = false) => {
-    if (!chatLease || chatLease.epoch !== epoch || chatLease.session !== getSessionVersion()) chatLease = { epoch, session: getSessionVersion(), revision: 0, delivered: 0 };
+    if (active && (!sessionAvailable || !webReady || !accountId)) return;
+    if (!chatLease || chatLease.epoch !== epoch || chatLease.session !== getSessionVersion()) {
+      typingPeers.clear(); chatTypingStates.clear(); chatReadState = undefined;
+      chatLease = { epoch, session: getSessionVersion(), revision: 0, delivered: 0 };
+    }
+    const previous = chatLease.wanted;
     if (active && peer) chatLease.wanted = peer;
     else if (!peer || chatLease.wanted === peer) chatLease.wanted = undefined;
-    chatLease.revision++; flushChatActivity();
+    if (previous !== chatLease.wanted) { chatReadState = undefined; stopChatTyping(chatLease.wanted); }
+    chatLease.revision++; syncChatNotificationContext(); flushChatActivity();
   };
   // A call that ends, is declined or goes unanswered belongs in Chats' Calls and Missed calls
   // tabs. A background read keeps the shown list until the new one arrives.
@@ -895,6 +949,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
   // the device decides whether it can receive it.
   let pushStatus: PushStatus = "unavailable";
   let pushSession: number | undefined;
+  let callAlertsWatched = false;
   let permissionAction: { requestId: number; document: number; sessionVersion: number; epoch: number; retired: boolean } | undefined;
   let pushOpenPending: NotificationTarget | undefined;
   let pushOpenRevision = 0;
@@ -933,7 +988,18 @@ export function createBridge(post: (msg: AppMessage) => void) {
     pushOpenPending = undefined;
     if (target.recipientId && target.recipientId !== accountId) return;
     const applicable = () => current(version) && sessionVersion === getSessionVersion() && revision === pushOpenRevision && sessionAvailable;
-    if (target.expiresAt && Date.parse(target.expiresAt) <= Date.now() && activeCall !== target.targetId) {
+    // Every tap about another person opens that person's profile. Only a call
+    // that is still ringing shows its Answer/Decline stage instead.
+    const person = notificationPerson(target, accountId);
+    const openPerson = async (id: string) => {
+      let profile: PublicProfile | undefined;
+      try { profile = await api.publicProfile(id); } catch { /* The profile screen loads it again and keeps Retry. */ }
+      if (applicable()) emit({ type: "push.opened", data: { targetType: "creator", targetId: id, ...(target.notificationId ? { notificationId: target.notificationId } : {}),
+        ...(target.category ? { category: target.category } : {}), ...(profile?.id === id ? { profile } : {}) } });
+    };
+    const expired = !!target.expiresAt && Date.parse(target.expiresAt) <= Date.now();
+    if (expired && activeCall !== target.targetId) {
+      if (person) return openPerson(person);
       emit({ type: "push.opened", data: { targetType: "inbox", notificationId: target.notificationId } });return;
     }
     try {
@@ -943,14 +1009,9 @@ export function createBridge(post: (msg: AppMessage) => void) {
         if (applicable()) emit({ type: "official.open", data: {} });return;
       } else if (target.targetType === "appUpdate") {
         notifyAppUpdate(false);
-      } else if (target.targetType === "thread" && target.targetId) {
-        const profile = await api.publicProfile(target.targetId);
-        if (applicable()) emit({ type: "push.opened", data: { ...target, profile } });
-        return;
-      } else if (target.targetType === "post" && target.targetId) {
-        const post = await api.notificationPost(target.targetId);
-        if (applicable()) emit({ type: "push.opened", data: { ...target, ...post } });
-        return;
+      } else if (target.targetType === "call" && target.targetId && activeCall === target.targetId) {
+        // The web restores this connected call from its minimized bar.
+        if (applicable()) emit({ type: "push.opened", data: target });return;
       } else if (target.targetType === "call" && target.targetId && !activeCall && !pendingOutgoing && !verifyCall) {
         const incoming = await api.notificationCall(target.targetId);
         if (!applicable()) return;
@@ -958,15 +1019,22 @@ export function createBridge(post: (msg: AppMessage) => void) {
           holdCallActivity(incoming.callId);
           emit({ type: "call.incoming", data: incoming });return;
         }
-        if (target.actorId) {
-          const profile = await api.publicProfile(target.actorId);
-          if (applicable()) emit({ type: "push.opened", data: { ...target, targetType: "creator", targetId: target.actorId, profile } });
-          return;
-        }
+      }
+      if (person) return await openPerson(person);
+      if (target.targetType === "thread" && target.targetId) {
+        const profile = await api.publicProfile(target.targetId);
+        if (applicable()) emit({ type: "push.opened", data: { ...target, profile } });
+        return;
+      } else if (target.targetType === "post" && target.targetId) {
+        const post = await api.notificationPost(target.targetId);
+        if (applicable()) emit({ type: "push.opened", data: { ...target, ...post } });
+        return;
       }
       if (applicable()) emit({ type: "push.opened", data: target });
     } catch {
-      if (applicable()) emit({ type: "push.opened", data: { targetType: "inbox", notificationId: target.notificationId } });
+      if (!applicable()) return;
+      if (person) return openPerson(person);
+      emit({ type: "push.opened", data: { targetType: "inbox", notificationId: target.notificationId } });
     }
   };
   const flushNativeIncoming = async () => {
@@ -1135,6 +1203,8 @@ export function createBridge(post: (msg: AppMessage) => void) {
   const activity = AppState?.addEventListener("change", state => {
     if (closed) return;
     appActive = state === "active";
+    if (!appActive) { chatReadState = undefined; stopChatTyping(); }
+    syncChatNotificationContext();
     ringing.foreground(appActive);
     official.foreground();
     stopLive.setActive?.(appActive && !liveOnboarding);
@@ -1167,6 +1237,11 @@ export function createBridge(post: (msg: AppMessage) => void) {
     }
     if (accountId && getCachedToken() && !hostAccount?.requiresOnboarding) quietly(loadThemes(), "themes.load");
     if (pushSession === getSessionVersion() && sessionAvailable && pushStatus !== "registered") void syncPush("silent");
+    // Back from a phone settings screen opened by the calls-when-closed sheet.
+    if (callAlertsWatched && webReady) {
+      const version = epoch;
+      void readCallAlerts().then(status => { if (current(version) && webReady) emit({ type: "data.callAlerts", data: { supported: callAlertsSupported(), status } }); });
+    }
   });
   const loadLists = async () => {
     const version = epoch;
@@ -1415,6 +1490,20 @@ export function createBridge(post: (msg: AppMessage) => void) {
       case "session.resume": return restoreSession();
       case "data.reload": if (await getToken()) await loadLists(); return;
       case "push.enable": if (sessionAvailable && pushSession === getSessionVersion()) await syncPush("settings"); return;
+      // Calls-when-closed checklist. Reading is side-effect free; opening a
+      // screen re-reads the phone when the person returns to the app.
+      case "callAlerts.load": {
+        callAlertsWatched = true;
+        const status = await readCallAlerts();
+        if (current(version)) emit({ type: "data.callAlerts", data: { supported: callAlertsSupported(), status } });
+        return;
+      }
+      case "callAlerts.open": {
+        callAlertsWatched = true;
+        if (await openCallAlertSetting(msg.data.kind) || !current(version)) return;
+        emit({ type: "data.callAlerts", data: { supported: callAlertsSupported(), status: await readCallAlerts(), unavailable: msg.data.kind } });
+        return;
+      }
       case "permissions.cancel": {
         if (permissionAction?.requestId === msg.data.requestId && permissionAction.document === documentRevision &&
           permissionAction.sessionVersion === getSessionVersion() && permissionAction.epoch === version) permissionAction.retired = true;
@@ -2191,7 +2280,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
       }
       case "chat.open": {
         const withId = msg.data.with;
-        setChatActivity(withId, true);
+        if (!msg.data.background) setChatActivity(withId, true);
         threadPermissions.delete(withId);
         const read = readResource("thread", async () => {
           await requireChatPair(withId);
@@ -2202,14 +2291,14 @@ export function createBridge(post: (msg: AppMessage) => void) {
         }, data => {
           rememberThreadPermission(withId, data);
           emit({ type: "data.thread", data: { with: withId, ...data } });
-          // Only the messages returned by this page are marked read by the server.
-          // Reload its counts instead of incorrectly clearing the entire conversation.
-          quietly(loadChats(), "chats.reload");
+          // Visibility acknowledgments own read state; loading or reconciling a
+          // thread must not mark messages below the viewport as seen.
         }, msg.data.background ? { background: true } : {});
         return msg.data.background ? read.catch(() => {}) : read;
       }
       case "chat.activity": setChatActivity(msg.data.with, msg.data.active); return;
       case "chat.typing": setChatTyping(msg.data.to, msg.data.typing); return;
+      case "chat.read": readVisibleChat(msg.data.with, msg.data.messageIds); return;
       case "chat.send": {
         const callId = msg.data.inCall ? activeCall : undefined;
         if (msg.data.inCall && !callId) throw new ApiError("Your call has ended. Open the conversation to send a message.", 409);
@@ -2617,7 +2706,8 @@ export function createBridge(post: (msg: AppMessage) => void) {
     if (!target) return;
     if (target.targetType === "call" && nativeIncoming?.callId === target.targetId) return;
     pushOpenPending = target;pushOpenRevision++;void flushPushOpen();
-  }, recipientId => sessionAvailable && !!accountId && (!recipientId || recipientId === accountId));
+  }, recipientId => sessionAvailable && !!accountId && (!recipientId || recipientId === accountId),
+    target => target.targetType === "thread" && !!target.recipientId && target.recipientId === accountId && target.targetId === visibleChatPeer());
   const stopIncomingActions = onIncomingCallAction(action => { nativeIncoming = action; void flushNativeIncoming(); });
   const stopPushToken = onPushTokenChange(token => {
     if (pushSession === getSessionVersion() && sessionAvailable) {
@@ -2662,6 +2752,6 @@ export function createBridge(post: (msg: AppMessage) => void) {
       if (verification) void api.endVerificationCall(verification.callId).catch(() => {});
       if (stream) void (stream.hosting ? api.endStream(stream.id) : api.leaveStream(stream.id)).catch(() => {});
     },
-    close: () => { ringing.reset(); support.reset(); official.reset(); callRecovery?.close(); closed = true; resetUpdateActivities(); epoch++; callGeneration++; resetHomeReads(); unsubscribe(); stopConnection(); activity?.remove(); linkSubscription.remove(); stopPush(); stopIncomingActions(); stopPushToken(); stopLive(); },
+    close: () => { setChatActivity(); void syncPushConversation(null, null).catch(() => {}); ringing.reset(); support.reset(); official.reset(); callRecovery?.close(); closed = true; resetUpdateActivities(); epoch++; callGeneration++; resetHomeReads(); unsubscribe(); stopConnection(); activity?.remove(); linkSubscription.remove(); stopPush(); stopIncomingActions(); stopPushToken(); stopLive(); },
   };
 }

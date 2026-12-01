@@ -181,12 +181,13 @@ test('public update checks omit account credentials, reject bad envelopes and bo
   assert.equal(calls.at(-1)[1].signal.aborted, true);
 });
 
-test('offline startup fails closed even with a cached allowed policy; a cached mandatory policy stays locked', async () => {
+test('offline startup allows the installed app unless a cached mandatory release is known', async () => {
   for (const cached of [null, noRelease(), policy()]) {
     const h = controllerHarness({ load: async () => cached, check: async () => { throw new Error('Offline'); } });
     await h.controller.start();
-    assert.equal(h.controller.state.status, cached?.updateRequired ? 'required' : 'error');
-    assert.ok(!h.frames.some(frame => frame.status === 'allowed'));
+    assert.equal(h.controller.state.status, cached?.updateRequired ? 'required' : 'allowed');
+    assert.equal(h.frames.some(frame => frame.status === 'allowed'), !cached?.updateRequired);
+    assert.equal(h.controller.state.error, 'Offline');
     assert.equal(h.controller.state.checking, false);
     if (cached?.updateRequired) assert.equal(h.controller.state.release._id, release()._id);
     h.controller.close();
@@ -194,7 +195,8 @@ test('offline startup fails closed even with a cached allowed policy; a cached m
 });
 
 test('unsupported native builds fail closed without configuring spoofed version headers', async () => {
-  for (const identity of [{ ...installed(), supported: false }, installed(0), installed(1.5), installed(NaN)]) {
+  for (const identity of [{ ...installed(), supported: false }, installed(0), installed(1.5), installed(NaN), installed(2147483648),
+    { ...installed(), packageName: '' }, { ...installed(), packageName: 'invalid package' }, { ...installed(), versionName: '' }]) {
     const h = controllerHarness({ installed: async () => identity }); await h.controller.start();
     assert.equal(h.controller.state.status, 'error'); assert.equal(h.calls.configured.length, 0); assert.equal(h.calls.checks.length, 0);
   }
@@ -209,11 +211,62 @@ test('a verified current build opens only after a fresh server check and persist
   h.controller.close();
 });
 
-test('forced release invalidation locks an already-allowed build until another check succeeds', async () => {
+test('cached allowed policy mounts immediately while a fresh check is pending or fails', async () => {
+  for (const cached of [noRelease(), policy(release(6))]) {
+    const gate = deferred(), h = controllerHarness({ load: async () => cached, check: () => gate.promise });
+    const start = h.controller.start(); await settle();
+    assert.equal(h.controller.state.status, 'allowed'); assert.equal(h.controller.state.checking, true);
+    const admitted = h.frames.findIndex(frame => frame.status === 'allowed');
+    gate.reject(new Error('Update server unavailable')); await start;
+    assert.ok(h.frames.slice(admitted).every(frame => frame.status === 'allowed'));
+    assert.equal(h.controller.state.error, 'Update server unavailable'); assert.equal(h.controller.state.checking, false);
+    h.controller.close();
+  }
+});
+
+test('late cached policies cannot unlock or downgrade a newer verified mandatory release', async () => {
+  for (const cached of [noRelease(), policy(release(6)), policy(release(7))]) {
+    const stored = deferred(), h = controllerHarness({ load: () => stored.promise, policy: policy(release(8)) });
+    const start = h.controller.start(); await settle();
+    await h.controller.check(true);
+    const locked = h.frames.length;
+    assert.equal(h.controller.state.release.versionCode, 8);
+    stored.resolve(cached); await start;
+    assert.ok(h.frames.slice(locked).every(frame => frame.status === 'required' && frame.release.versionCode === 8));
+    h.controller.close();
+  }
+});
+
+test('every unknown-release check failure preserves the open app and a successful retry clears its notice', async () => {
+  const h = controllerHarness({ policy: noRelease() }); await h.controller.start();
+  for (const message of ['Offline', 'Request timed out', 'Invalid update metadata', 'API URL is not configured']) {
+    const gate = deferred(), before = h.frames.length; h.controls.check = () => gate.promise;
+    const checking = h.controller.check(true);
+    assert.equal(h.controller.state.status, 'allowed'); assert.equal(h.controller.state.checking, true);
+    gate.reject(new Error(message)); await checking;
+    assert.equal(h.controller.state.status, 'allowed'); assert.equal(h.controller.state.error, message);
+    assert.equal(h.controller.state.checking, false); assert.equal(h.controller.state.deferred, false);
+    assert.ok(h.frames.slice(before).every(frame => frame.status === 'allowed'), message);
+  }
+  h.controls.check = async () => noRelease(); await h.controller.check(true);
+  assert.equal(h.controller.state.status, 'allowed'); assert.equal(h.controller.state.error, undefined);
+  h.controller.close();
+});
+
+test('a failed native identity read remains a hard startup error', async () => {
+  const h = controllerHarness({ installed: async () => { throw new Error('Native identity unavailable'); } });
+  await h.controller.start();
+  assert.equal(h.controller.state.status, 'error'); assert.equal(h.controller.state.error, 'Native identity unavailable');
+  assert.equal(h.calls.configured.length, 0); assert.equal(h.calls.checks.length, 0);
+  h.controller.close();
+});
+
+test('forced release invalidation preserves the running app until a verified required answer arrives', async () => {
   const h = controllerHarness({ policy: policy(release(6)) }); await h.controller.start();
   const gate = deferred(); h.controls.check = () => gate.promise;
   const check = h.controller.check(true);
-  assert.equal(h.controller.state.status, 'checking');
+  assert.equal(h.controller.state.status, 'allowed'); assert.equal(h.controller.state.checking, true);
+  assert.equal(h.controller.state.deferred, false);
   gate.resolve(policy(release(7))); await check;
   assert.equal(h.controller.state.status, 'required'); assert.equal(h.controller.state.release.versionCode, 7);
   h.controller.close();
@@ -262,26 +315,26 @@ test('nested call and purchase leases release independently and lock only after 
   stop(); h.controller.close();
 });
 
-test('an invalidation with a slow policy response waits for the running payment, then blocks while checking', async () => {
+test('a slow recheck preserves the app after a running payment finishes until a required answer arrives', async () => {
   const h = controllerHarness({ policy: policy(release(6)) }); await h.controller.start();
   h.controller.setBusy(true); const gate = deferred(); h.controls.check = () => gate.promise;
   const checking = h.controller.check(true);
-  assert.equal(h.controller.state.status, 'allowed'); assert.equal(h.controller.state.deferred, true);
+  assert.equal(h.controller.state.status, 'allowed'); assert.equal(h.controller.state.deferred, false);
   h.controller.setBusy(false);
-  assert.equal(h.controller.state.status, 'checking');
+  assert.equal(h.controller.state.status, 'allowed'); assert.equal(h.controller.state.checking, true);
   gate.resolve(policy()); await checking;
   assert.equal(h.controller.state.status, 'required'); h.controller.close();
 });
 
-test('offline policy errors do not interrupt a running payment but cannot keep the app open after it finishes', async () => {
+test('offline checks preserve active payments and only a known required release locks after completion', async () => {
   for (const knowRelease of [false, true]) {
     const h = controllerHarness({ policy: policy(release(6)) }); await h.controller.start();
     h.controller.setBusy(true);
     if (knowRelease) { h.controls.policy = policy(); await h.controller.check(true); }
     h.controls.check = async () => { throw new Error('Offline'); }; await h.controller.check(true);
-    assert.equal(h.controller.state.status, 'allowed'); assert.equal(h.controller.state.deferred, true);
+    assert.equal(h.controller.state.status, 'allowed'); assert.equal(h.controller.state.deferred, knowRelease);
     h.controller.setBusy(false);
-    assert.equal(h.controller.state.status, knowRelease ? 'required' : 'error');
+    assert.equal(h.controller.state.status, knowRelease ? 'required' : 'allowed');
     h.controller.close();
   }
 });
@@ -297,11 +350,11 @@ test('the newest release is remembered during activity and becomes mandatory imm
   h.controller.close();
 });
 
-test('a local activity flag cannot reopen a cold, already locked or offline-starting build', async () => {
+test('a local activity flag cannot reopen a cold mandatory build even offline', async () => {
   for (const offline of [false, true]) {
-    const h = controllerHarness(offline ? { check: async () => { throw new Error('Offline'); } } : {});
+    const h = controllerHarness(offline ? { load: async () => policy(), check: async () => { throw new Error('Offline'); } } : {});
     h.controller.setBusy(true); await h.controller.start();
-    assert.equal(h.controller.state.status, offline ? 'error' : 'required');
+    assert.equal(h.controller.state.status, 'required');
     assert.ok(!h.frames.some(frame => frame.status === 'allowed'));
     h.controller.setBusy(false); h.controller.setBusy(true);
     assert.notEqual(h.controller.state.status, 'allowed'); h.controller.close();
@@ -319,6 +372,23 @@ test('fresh authenticated server grace can restore a cold payment and hands its 
   h.controller.setBusy(false);
   assert.equal(h.controller.state.status, 'required'); assert.equal(h.controller.state.deferred, false);
   h.controller.close();
+});
+
+test('cached allowed startup still restores an authenticated pre-existing call or purchase before a new mandatory lock', async () => {
+  for (const kind of ['call', 'purchase']) {
+    const time = clock(), gate = deferred(), h = controllerHarness({
+      load: async () => noRelease(), check: () => gate.promise,
+      grace: async () => ({ deferUntil: new Date(time.now() + 60000).toISOString(), activities: [kind] }),
+    }, time.globals);
+    const start = h.controller.start(); await settle();
+    assert.equal(h.controller.state.status, 'allowed'); assert.equal(h.calls.graces.length, 0);
+    gate.resolve(policy()); await start;
+    assert.equal(h.calls.graces.length, 1); assert.equal(h.controller.state.deferred, true);
+    assert.equal(h.controller.state.status, 'allowed'); assert.equal(h.controller.state.release.versionCode, 7);
+    h.controller.setBusy(true); h.controller.setBusy(false);
+    assert.equal(h.controller.state.status, 'required'); assert.equal(h.controller.state.deferred, false);
+    h.controller.close();
+  }
 });
 
 test('fresh grace hands off to a native call lease already held before admission and locks immediately when it ends', async () => {

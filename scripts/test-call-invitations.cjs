@@ -200,7 +200,7 @@ async function noConnection(f) {
       assert.equal(review.callId, callId);
       await f.receive('call.topup.reviewed', { callId, requestId: review.requestId, ringing: true, rate: 60 });
       assert.equal(await f.page.evaluate(() => S.v), 'incoming');
-      await f.page.getByRole('button', { name: 'Accept', exact: true }).click();
+      await f.page.getByRole('button', { name: 'Answer', exact: true }).click();
       await f.page.waitForFunction(() => __sent.some(message => message.type === 'call.accept'));
       assert.equal((await f.sent('call.accept')).at(-1).callId, callId);
       await clean(f); note('bounded host hold survives checkout updates and requires a separate explicit Accept after funding');

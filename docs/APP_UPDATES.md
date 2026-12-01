@@ -29,7 +29,10 @@ by HTTP 426. Legacy clients still need their one-time bootstrap installation;
 they cannot show the new native update screen from their old code. Current
 devices check before mounting the app, every 30 seconds while active, on resume,
 on a release socket event, and after a 426. An unavailable or invalid version
-check blocks entry with retry. A known mandatory release stays locked offline,
+check keeps the installed app available with a small connection/server notice
+and retry; it never replaces a running screen or discards its draft. A cached
+allowed policy opens immediately while the latest policy is checked in the
+background. A known mandatory release stays locked offline,
 except that a call or checkout already in progress remains visible until its
 own terminal or cancellation boundary. The pending update is applied afterward.
 

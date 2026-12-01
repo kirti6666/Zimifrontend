@@ -53,6 +53,8 @@
    image; capture/encoding dimensions and camera orientation are unchanged. */
 .zr-call .zr-video>video,.zr-call .zr-pip>video{object-fit:contain;object-position:center}
 .zr-call:not(.zb-previewing)>.zr-video>video{object-fit:cover!important;object-position:center}
+/* The small window also fills its frame, so the other person never shows bars or a mismatched shape. */
+.zr-call:not(.zb-previewing) .zr-pip>video{object-fit:cover!important;object-position:center}
 .zr-call .zr-shade{display:none}
 .zr-call .zr-top{background:transparent;padding-bottom:8px}
 .zr-call:not(.zr-voice-call)>:is(.zr-top,.zr-bottom,.zr-pip,.zr-video){--room-ink:var(--call-ink);--room-muted:var(--call-muted);--room-glass:var(--call-control);color:var(--room-ink)}

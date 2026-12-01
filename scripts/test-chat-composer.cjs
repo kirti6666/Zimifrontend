@@ -58,6 +58,9 @@ function targets(value, label) {
   assert.ok(value.add.right <= value.textarea.x + 1, `${label}: attachment does not overlap text`);
   assert.ok(value.textarea.right <= value.gift.x + 1, `${label}: Gift does not overlap text`);
   assert.ok(value.field.right <= value.action.x + 1, `${label}: separate action does not overlap the field`);
+  close(value.add.bottom, value.gift.bottom, `${label}: in-field actions stay aligned`);
+  close(value.add.bottom, value.textarea.bottom, `${label}: actions follow the last text line`);
+  assert.ok(Math.abs(value.action.bottom - value.gift.bottom) <= 3, `${label}: Send/Record remains aligned with the in-field actions`);
 }
 async function shot(page, name) {
   if (!capture) return;
@@ -286,11 +289,81 @@ async function shot(page, name) {
     const retainedAnchor = await page.evaluate(id => { const history = document.getElementById('tf'), row = document.getElementById(id); return row?.getBoundingClientRect().top - history.getBoundingClientRect().top; }, anchor.id);
     close(retainedAnchor, anchor.offset, 'A live message preserves the intentionally scrolled history anchor');
     checks.push('live incoming message preserves draft, caret selection, focus and scrolled history anchor');
+    const jump = page.getByRole('button', { name: 'New message', exact: true });
+    assert.equal(await jump.isVisible(), true, 'An incoming message while scrolled away offers a jump without moving the reading position');
+    const jumpBounds = await jump.boundingBox(), historyBounds = await page.locator('.zc-history').boundingBox();
+    assert.ok(jumpBounds.x >= historyBounds.x && jumpBounds.y >= historyBounds.y && jumpBounds.x + jumpBounds.width <= historyBounds.x + historyBounds.width && jumpBounds.y + jumpBounds.height <= historyBounds.y + historyBounds.height, 'Jump to latest stays inside the history area');
+    await jump.click(); await settle(page);
+    assert.equal(await jump.isVisible(), false, 'Choosing the latest messages clears the jump control');
+    assert.ok(await page.locator('#tf').evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop < 3), 'Jump to latest reaches the newest message');
+    assert.equal(await input.inputValue(), liveDraft, 'Jumping preserves the unsent draft');
+    checks.push('visible in-history jump affordance preserves draft and moves only after an explicit tap');
+
+    // Short, grouped conversation fixtures make the actual message/input layout
+    // reviewable alongside the long-draft and compressed keyboard cases above.
+    await openPeer(page, asha); await openPeer(page, mira);
+    const visualCopy = [
+      [false, 'Hey! How was your day?'],
+      [false, 'I finally found the song you mentioned \uD83C\uDFB6'],
+      [true, 'Pretty good, thanks!'],
+      [true, 'Send it over. I need something new for my playlist.'],
+      [false, 'You\u2019re going to love this one.'],
+      [true, 'Already looking forward to it \u2728'],
+    ];
+    await receive(page, 'data.catalog', { gifts: [{ id: id('61'), name: 'Rose', emoji: '\uD83C\uDF39', coins: 99 }, { id: id('62'), name: 'Crown', emoji: '\uD83D\uDC51', coins: 999 }, { id: id('63'), name: 'Sparkle', emoji: '\u2728', coins: 49 }], packs: [], paymentsAvailable: false });
+    await receive(page, 'data.thread', { with: mira.id, canSend: true, messages: visualCopy.map(([mine, text], index) => ({ id: 'composer-visual-' + index, mine, kind: 'text', text, sequence: index + 1, createdAt: new Date(Date.now() - 360000 + index * 30000).toISOString(), status: 'read' })) });
+    for (const dark of [false, true]) for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 568 }, { width: 390, height: 420 }, { width: 320, height: 350 }]) {
+      const keyboard = viewport.height < 500, label = 'conversation-' + (dark ? 'dark' : 'light') + '-' + viewport.width + 'x' + viewport.height;
+      await page.setViewportSize(viewport); await receive(page, 'keyboard', { open: keyboard });
+      await page.evaluate(value => ZimiThemes.setDark(value), dark);
+      await input.fill(keyboard ? 'Love it!\nThank you.' : '');
+      await receive(page, 'chat.typing', { from: mira.id, typing: true, expiresAt: new Date(Date.now() + 5000).toISOString() });
+      await settle(page);
+      await page.locator('#tf').evaluate(element => { element.scrollTop = element.scrollHeight; });
+      value = await geometry(page); targets(value, label);
+      const presentation = await page.evaluate(() => {
+        const thread = document.querySelector('.zc-thread'), history = document.querySelector('.zc-history'), bubble = document.querySelector('.zc-msg.theirs .bub');
+        const probe = document.createElement('span'); probe.style.backgroundColor = 'var(--canvas)'; document.body.appendChild(probe);
+        const result = { background: getComputedStyle(thread).backgroundColor, canvas: getComputedStyle(probe).backgroundColor, image: getComputedStyle(thread).backgroundImage, bubbleRadius: getComputedStyle(bubble).borderRadius, incomingBackground: getComputedStyle(bubble).backgroundColor, historyHeight: history.getBoundingClientRect().height, dots: [...document.querySelectorAll('.zc-typing-bubble>i')].map(dot => getComputedStyle(dot).animationName), groupedGap: (() => { const first = document.getElementById('zc-m-composer-visual-0'), next = document.getElementById('zc-m-composer-visual-1'); return next.getBoundingClientRect().top - first.getBoundingClientRect().bottom; })() };
+        probe.remove(); return result;
+      });
+      assert.equal(presentation.background, presentation.canvas, label + ': history follows the plain theme canvas');
+      assert.equal(presentation.image, 'none', label + ': no decorative wallpaper competes with messages');
+      assert.equal(presentation.bubbleRadius, '18px 18px 18px 4px', label + ': the first incoming text bubble joins the next message on its sender side');
+      assert.notEqual(presentation.incomingBackground, presentation.canvas, label + ': incoming messages stay distinct from the canvas');
+      assert.ok(presentation.historyHeight > 50, label + ': conversation remains visible above the composer');
+      close(presentation.groupedGap, 4, label + ': consecutive messages form a readable group');
+      assert.equal(await page.locator('.zc-typing-row').isVisible(), true, label + ': typing appears beside the conversation');
+      assert.deepEqual(presentation.dots, ['none', 'none', 'none'], label + ': reduced motion keeps typing dots static');
+      assert.equal(await page.getByRole('group', { name: 'Quick gifts', exact: true }).isVisible(), viewport.height > 600, label + ': quick gifts yield compact keyboard space');
+      metrics.push({ label, ...value, presentation }); await shot(page, label);
+    }
+    await receive(page, 'chat.typing', { from: mira.id, typing: false });
+    checks.push('plain light/dark conversation canvas, grouped bubbles, static reduced-motion typing and composer at320/390px with keyboard');
+
+    // A Seen receipt can split a same-author run before later unread messages.
+    await page.setViewportSize({ width: 390, height: 844 }); await receive(page, 'keyboard', { open: false });
+    await page.evaluate(() => ZimiThemes.setDark(false));
+    await openPeer(page, asha); await openPeer(page, mira);
+    await input.fill('');
+    await receive(page, 'data.thread', { with: mira.id, canSend: true, messages: Array.from({ length: 4 }, (_, index) => ({ id: 'composer-seen-boundary-' + index, mine: true, kind: 'text', text: 'Same conversation, message ' + (index + 1), sequence: index + 1, status: index < 2 ? 'read' : 'sent', createdAt: new Date(Date.now() - 60000 + index * 5000).toISOString() })) });
+    await settle(page);
+    const receiptCorners = await page.locator('.zc-text-bubble').evaluateAll(nodes => nodes.map(node => { const css = getComputedStyle(node); return [css.borderTopLeftRadius, css.borderTopRightRadius, css.borderBottomRightRadius, css.borderBottomLeftRadius]; }));
+    assert.deepEqual(receiptCorners, [['18px', '18px', '4px', '18px'], ['18px', '4px', '18px', '18px'], ['18px', '18px', '4px', '18px'], ['18px', '4px', '18px', '18px']], 'Seen opens the exposed corners while preserving joins before and after the receipt');
+    assert.equal(await page.locator('#zc-m-composer-seen-boundary-1 .zc-seen').count(), 1, 'The receipt remains attached to the last read message');
+    const receiptGap = await page.evaluate(() => document.getElementById('zc-m-composer-seen-boundary-2').getBoundingClientRect().top - document.getElementById('zc-m-composer-seen-boundary-1').getBoundingClientRect().bottom);
+    assert.ok(receiptGap >= 17, 'A Seen boundary keeps visible separation from newer unread messages');
+    await shot(page, 'seen-boundary-light-390');
+    checks.push('Seen mid-run exposes rounded corners and preserves adjacent message joins');
+
 
     // Binzo Team Chat is intentionally read-only and cannot inherit the
     // private conversation composer on any viewport.
     await page.setViewportSize({ width: 390, height: 844 }); await receive(page, 'keyboard', { open: false });
+    const officialLoadsBefore = (await sent(page, 'official.load')).length;
     await page.evaluate(() => ZimiOfficialChat.open('chats'));
+    // Initial history loading waits for the skeleton's animation-frame paint.
+    await page.waitForFunction(before => __sent.filter(message => message.type === 'official.load').length > before, officialLoadsBefore);
     const officialLoad = (await sent(page, 'official.load')).at(-1);
     await receive(page, 'data.official', { id: 'bingo-live-official', name: 'BinzoLive', official: true, verified: true, canSend: false, messages: [{ id: 'announcement:000000000000000000000001', kind: 'announcement', senderType: 'official', body: 'Official rules and updates appear here.', createdAt: new Date().toISOString(), read: true }], total: 1, hasMore: false, before: null, unreadCount: 0, requestId: officialLoad.requestId });
     for (const [width, height, dark] of [[390, 844, false], [320, 350, true]]) {

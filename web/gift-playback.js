@@ -1,6 +1,6 @@
 ﻿/* Keep original gift bytes cached and each playback image alive outside screen
    redraws. Calls and conversations share presentation, never financial state. */
-function giftIsVideo(media){try{return /\.mp4$/i.test(new URL(media).pathname)}catch{return false}}
+function giftIsVideo(media){try{return /\.(?:mp4|webm)$/i.test(new URL(media).pathname)}catch{return false}}
 window.ZimiGiftPlayback=(()=>{
   const artwork=new Map(),warmImages=new Map(),maxBytes=64*1024*1024,maxEntries=3;
   function fetchSource(media){
@@ -125,12 +125,13 @@ window.ZimiGiftPlayback=(()=>{
       const video=item?.video;
       if(!video)return;
       if(item.videoFrame!==undefined){
-        if(video.cancelVideoFrameCallback)video.cancelVideoFrameCallback(item.videoFrame);
+        if(item.videoUsesFrameCallback&&video.cancelVideoFrameCallback)video.cancelVideoFrameCallback(item.videoFrame);
         else cancelAnimationFrame(item.videoFrame);
+        item.videoFrame=undefined;
       }
       video.onloadeddata=video.onended=video.onerror=null;
       video.pause();video.removeAttribute('src');video.load();
-      item.renderer?.destroy();item.canvas?.remove();
+      item.renderer?.destroy();item.canvas?.remove();video.remove();
       item.renderer=item.video=item.canvas=null;
     }
     function clearFeedback(item){
@@ -228,13 +229,18 @@ window.ZimiGiftPlayback=(()=>{
           video.onloadeddata=null;
           if(active!==item)return;
           try{
-            const canvas=item.canvas=document.createElement('canvas');
-            canvas.className=options.imageClass||'';
-            canvas.dataset.mediaUrl=item.media;canvas.dataset.transferId=item.transferId||item.requestId||'';
-            item.renderer=createGiftVideoRenderer(canvas,video);
-            item.renderer.draw();
+            // Admin-processed WebM already contains its alpha channel. Let the
+            // video compositor preserve it, including legitimate green art;
+            // only legacy MP4 sources need the runtime chroma-key pass.
+            // A WebView whose decoder drops the alpha channel shows the WebM's
+            // opaque green border instead: key that file like a legacy MP4.
+            const nativeAlpha=/\.webm$/i.test(new URL(item.media).pathname)&&!giftAlphaIgnored(video);
+            const surface=nativeAlpha?video:(item.canvas=document.createElement('canvas'));
+            surface.className=options.imageClass||'';
+            surface.dataset.mediaUrl=item.media;surface.dataset.transferId=item.transferId||item.requestId||'';
+            if(!nativeAlpha){item.renderer=createGiftVideoRenderer(surface,video);item.renderer.draw()}
             if(Number.isFinite(video.duration)&&video.duration>0)item.durationMs=Math.ceil(video.duration*1000);
-            item.art.appendChild(canvas);
+            item.art.appendChild(surface);
             play(item);
           }catch{videoStill(item)}
         };
@@ -244,15 +250,31 @@ window.ZimiGiftPlayback=(()=>{
     }
     function startVideo(item){
       const video=item.video;
+      if(!item.renderer){
+        // Native alpha playback needs no canvas, texture uploads or JS frame
+        // callbacks. The decoded video's ended event retains its full timing.
+        video.play().catch(()=>{if(item.video===video)videoStill(item)});return;
+      }
+      const decodedFrame=()=>{
+        const count=video.getVideoPlaybackQuality?.().totalVideoFrames||video.webkitDecodedFrameCount;
+        return Number.isFinite(count)&&count>0?count:video.currentTime;
+      };
+      let lastFrame=decodedFrame();
+      item.videoUsesFrameCallback=typeof video.requestVideoFrameCallback==='function';
       const tick=()=>{
         if(active!==item||item.video!==video)return;
-        try{item.renderer.draw()}catch{videoStill(item);return}
+        try{
+          // Older WebViews fall back to display ticks. Reuse the last GPU frame
+          // until the decoder advances instead of uploading 24fps video at 60Hz.
+          const frame=item.videoUsesFrameCallback?video.currentTime:decodedFrame();
+          if(!video.paused&&!video.ended&&video.readyState>=2&&(item.videoUsesFrameCallback||frame!==lastFrame)){item.renderer.draw();lastFrame=frame}
+        }catch{videoStill(item);return}
         schedule();
       };
       function schedule(){
-        item.videoFrame=video.requestVideoFrameCallback?video.requestVideoFrameCallback(tick):requestAnimationFrame(tick);
+        item.videoFrame=item.videoUsesFrameCallback?video.requestVideoFrameCallback(tick):requestAnimationFrame(tick);
       }
-      video.play().then(()=>{if(active===item&&item.video===video)tick()},()=>{if(item.video===video)videoStill(item)});
+      video.play().then(()=>{if(active===item&&item.video===video)schedule()},()=>{if(item.video===video)videoStill(item)});
     }
     async function cacheCompleted(item){
       if(item.cacheFillStarted||item.corsRetried)return;
@@ -274,7 +296,9 @@ window.ZimiGiftPlayback=(()=>{
       clearFeedback(item);
       portal.dataset.state='playing';portal.dataset.startedAt=String(item.at);position();
       // Downloads and poster visibility do not consume motion playback time.
-      item.timer=timer=setTimeout(()=>finish(item),item.durationMs+(item.video?750:0));
+      // Video's ended event owns normal completion. A separate stall watchdog
+      // leaves room for decoder buffering without truncating the final frames.
+      item.timer=timer=setTimeout(()=>finish(item),item.video?Math.max(10000,item.durationMs+5000):item.durationMs);
       options.onStart?.(item);
       if(item.video)startVideo(item);
     }
@@ -315,8 +339,10 @@ window.ZimiGiftPlayback=(()=>{
           art.style.setProperty('background-repeat','no-repeat','important');
         }
         const loading=item.loading=document.createElement('span');
-        loading.textContent='Loading gift…';loading.dataset.giftLoading='';
-        Object.assign(loading.style,{position:'absolute',fontSize:'14px',lineHeight:'1.4'});art.appendChild(loading);
+        loading.className='zg-playback-loading';loading.dataset.giftLoading='';
+        loading.setAttribute('role','status');loading.setAttribute('aria-label','Loading gift');loading.setAttribute('aria-busy','true');
+        loading.innerHTML='<svg class="zg-loading-spinner" viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle cx="16" cy="16" r="12" stroke-width="3"/><circle cx="16" cy="16" r="12" stroke-width="3" stroke-dasharray="24 76" stroke-linecap="round"/></svg>';
+        art.appendChild(loading);
       }else{
         const emoji=document.createElement('span');emoji.textContent=item.emoji||'🎁';art.appendChild(emoji);
       }
@@ -386,6 +412,7 @@ window.ZimiGiftPlayback=(()=>{
         portal.dataset.provisional='false';portal.dataset.transferId=item.transferId||item.requestId||'';
         if(item.image)item.image.dataset.transferId=portal.dataset.transferId;
         if(item.canvas)item.canvas.dataset.transferId=portal.dataset.transferId;
+        if(item.video)item.video.dataset.transferId=portal.dataset.transferId;
       }
       if(provisional)options.onConfirm?.(item);
       next();warmNext();

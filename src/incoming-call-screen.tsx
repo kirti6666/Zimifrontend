@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, BackHandler, Pressable, StyleSheet, Text, View } from "react-native";
+import { AccessibilityInfo, ActivityIndicator, Animated, BackHandler, Easing, Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import * as SplashScreen from "expo-splash-screen";
+import { readThemeCache } from "./theme-cache";
 import { api } from "./api/endpoints";
 import { getSessionVersion, getToken } from "./session";
 import { ApiError } from "./api/client";
@@ -100,29 +101,80 @@ export function IncomingCallScreen({ action, verified, error, allowed, choose, r
   const voice = verified?.voice ?? action.callKind === "audio";
   const connecting = action.action === "answer", declining = action.action === "decline";
   const initials = name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase();
-  return <SafeAreaProvider><SafeAreaView style={styles.surface} accessibilityViewIsModal onLayout={() => { void SplashScreen.hideAsync().catch(() => {}); }}>
-    <StatusBar style="light" />
-    <Text style={styles.brand}>BinzoLive</Text>
-    <Text style={styles.kind}>{declining ? "Declining call…" : connecting ? "Connecting your call…" : `Incoming ${voice ? "voice" : "video"} call`}</Text>
-    <View style={styles.identity}><View style={styles.avatar}><Text style={styles.initials}>{initials || "B"}</Text></View><Text style={styles.name}>{name}</Text>
-      {verified && <Text style={styles.price}>{verified.fromHost ? verified.rate ? `${verified.rate} coins/min · charged after answering` : "Free call" : "Private call"}</Text>}
-      <Text style={styles.status} accessibilityLiveRegion="polite">{error || (connecting ? allowed ? "Preparing camera and microphone…" : "Getting your call ready…" : "Private and secure")}</Text>
-      {(connecting || declining) && !error && <ActivityIndicator color="#ffffff" accessibilityLabel={declining ? "Declining call" : "Connecting call"} />}
-      {error && <Pressable accessibilityRole="button" onPress={retry} style={styles.retry}><Text style={styles.white}>Try again</Text></Pressable>}
-    </View>
-    <View style={styles.actions}>
-      <View style={styles.action}><Pressable accessibilityRole="button" accessibilityLabel="Decline call" onPress={() => choose("decline")} disabled={declining&&!error} style={[styles.circle, styles.decline]}><Text style={styles.symbol}>✕</Text></Pressable><Text style={styles.caption}>Decline</Text></View>
-      {!declining && <View style={styles.action}><Pressable accessibilityRole="button" accessibilityLabel="Answer call" accessibilityState={{busy:connecting}} onPress={() => connecting && error ? retry() : choose("answer")} disabled={connecting&&!error} style={[styles.circle, styles.answer]}><Text style={styles.symbol}>{voice ? "☎" : "▣"}</Text></Pressable><Text style={styles.caption}>{connecting ? "Connecting…" : "Answer"}</Text></View>}
-    </View>
-    {error && <Pressable accessibilityRole="button" onPress={close}><Text style={styles.status}>Back to app</Text></Pressable>}
+  const cache = readThemeCache(), theme = cache.account?.id === action.recipientId ? cache.account.theme : cache.default;
+  const dark = theme?.mode === "dark", ink = dark ? "#ffffff" : "#101012", muted = dark ? "#a7adb7" : "#626570";
+  const canvas = dark ? "#000000" : "#ffffff", surface = dark ? "#1b1d22" : "#f3f4f6", accent = theme?.colors.primary ?? "#c71862";
+  const avatar = verified?.from.avatarUrl || action.callerAvatarUrl;
+  const [failedAvatar, setFailedAvatar] = useState<string | undefined>();
+  const busy = (connecting || declining) && !error;
+  const status = error || (declining ? "Declining call…" : connecting ? allowed ? voice ? "Preparing your microphone…" : "Preparing your camera and microphone…" : "Getting your call ready…" : "Only you and your caller can join");
+  return <SafeAreaProvider><SafeAreaView style={[styles.surface, { backgroundColor: canvas }]} accessibilityViewIsModal onLayout={() => { void SplashScreen.hideAsync().catch(() => {}); }}>
+    <StatusBar style={dark ? "light" : "dark"} />
+    <ScrollView bounces={false} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <View style={styles.heading}><Text style={[styles.brand, { color: muted }]}>BinzoLive</Text>
+        <Text style={[styles.kind, { color: ink }]}>{`Incoming ${voice ? "voice" : "video"} call`}</Text></View>
+      <View style={styles.identity}>
+        <View style={styles.stage} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          {!busy && <Ripple color={accent} size={120} delay={0} />}
+          {!busy && <Ripple color={accent} size={120} delay={1200} />}
+          <View style={[styles.avatar, { backgroundColor: surface, borderColor: accent }]}>
+            <Text style={[styles.initials, { color: ink }]}>{initials || "B"}</Text>
+            {avatar && failedAvatar !== avatar && <Image key={avatar} source={{ uri: avatar }} style={styles.photo} resizeMode="cover" onError={() => setFailedAvatar(avatar)} />}
+          </View>
+        </View>
+        <Text style={[styles.name, { color: ink }]} accessibilityRole="header">{name}</Text>
+        {verified && <Text style={[styles.price, { color: muted }]}>{verified.fromHost ? verified.rate ? `${verified.rate} coins/min · charged after answering` : "Free call" : "Private call"}</Text>}
+        <View style={styles.feedback}>
+          {busy && <ActivityIndicator color={accent} accessibilityLabel={declining ? "Declining call" : "Connecting call"} />}
+          <Text style={[styles.status, { color: error ? (dark ? "#ff9399" : "#b42334") : muted }]} accessibilityLiveRegion="polite">{status}</Text>
+          {!!error && <Pressable accessibilityRole="button" accessibilityLabel="Try call again" onPress={retry} style={({ pressed }) => [styles.retry, { backgroundColor: surface }, pressed && styles.pressed]}><Text style={[styles.retryText, { color: ink }]}>Try again</Text></Pressable>}
+        </View>
+      </View>
+      <View style={styles.actions}>
+        <View style={styles.action}><Pressable accessibilityRole="button" accessibilityLabel="Decline call" accessibilityState={{ disabled: declining && !error, busy: declining && !error }} onPress={() => { if (!declining || error) choose("decline"); }} disabled={declining && !error} style={({ pressed }) => [styles.circle, styles.decline, declining && !error && styles.disabled, pressed && styles.pressed]}><CallGlyph decline /></Pressable><Text style={[styles.caption, { color: ink }]}>{declining ? "Declining…" : "Decline"}</Text></View>
+        {!declining && <View style={styles.action}>{!connecting && <Ripple color="#16a34a" size={80} delay={0} fill duration={1600} />}<Pressable accessibilityRole="button" accessibilityLabel="Answer call" accessibilityState={{ disabled: connecting && !error, busy: connecting && !error }} onPress={() => { if (connecting) { if (error) retry(); } else choose("answer"); }} disabled={connecting && !error} style={({ pressed }) => [styles.circle, styles.answer, connecting && !error && styles.disabled, pressed && styles.pressed]}><CallGlyph video={!voice} /></Pressable><Text style={[styles.caption, { color: ink }]}>{connecting ? error ? "Try again" : "Connecting…" : "Answer"}</Text></View>}
+      </View>
+      {!!error && <Pressable accessibilityRole="button" accessibilityLabel="Back to app" onPress={close} style={styles.back}><Text style={[styles.status, { color: muted }]}>Back to app</Text></Pressable>}
+    </ScrollView>
   </SafeAreaView></SafeAreaProvider>;
 }
+/** A ringing ripple (or Answer's halo with `fill`). Looped motion is kept for a
+ * call that waits on the person, and is skipped under Reduce motion. */
+function Ripple({ color, size, delay, fill = false, duration = 2400 }: { color: string; size: number; delay: number; fill?: boolean; duration?: number }) {
+  const progress = useRef(new Animated.Value(0)).current;
+  const [reduced, setReduced] = useState(true);
+  useEffect(() => {
+    let active = true, loop: Animated.CompositeAnimation | undefined;
+    void AccessibilityInfo.isReduceMotionEnabled().then(reduce => {
+      if (!active) return;
+      setReduced(reduce);
+      if (reduce) return;
+      loop = Animated.sequence([Animated.delay(delay), Animated.loop(Animated.timing(progress, { toValue: 1, duration, easing: Easing.out(Easing.quad), useNativeDriver: true }))]);
+      loop.start();
+    }).catch(() => {});
+    return () => { active = false; loop?.stop(); };
+  }, [progress, delay, duration]);
+  if (reduced) return null;
+  const scale = progress.interpolate({ inputRange: [0, 1], outputRange: [1, fill ? 1.45 : 1.6] });
+  const opacity = progress.interpolate({ inputRange: [0, 1], outputRange: [fill ? .45 : .75, 0] });
+  return <Animated.View pointerEvents="none" style={[styles.ripple, { width: size, height: size, borderRadius: size / 2, opacity, transform: [{ scale }] },
+    fill ? { backgroundColor: color } : { borderColor: color, borderWidth: 2 }]} />;
+}
+function CallGlyph({ video = false, decline = false }: { video?: boolean; decline?: boolean }) {
+  return <View style={styles.glyph} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+    {video ? <><View style={styles.camera} /><View style={styles.cameraLens} /></> : <View style={[styles.handset, !decline && styles.handsetAnswer]}><View style={[styles.earpiece, styles.earpieceLeft]} /><View style={[styles.earpiece, styles.earpieceRight]} /></View>}
+  </View>;
+}
 const styles = StyleSheet.create({
-  surface:{position:"absolute",top:0,left:0,right:0,bottom:0,backgroundColor:"#111b21",paddingHorizontal:28,paddingVertical:28,alignItems:"center"},
-  brand:{color:"#b9c6cc",fontSize:14,fontWeight:"600",marginTop:18},kind:{color:"#b9c6cc",fontSize:16,marginTop:28},
-  identity:{flex:1,alignItems:"center",justifyContent:"center",gap:16,width:"100%"},avatar:{width:112,height:112,borderRadius:56,backgroundColor:"#26373f",alignItems:"center",justifyContent:"center"},
-  initials:{fontSize:36,fontWeight:"600",color:"#ffffff"},name:{fontSize:28,fontWeight:"600",color:"#ffffff",textAlign:"center"},price:{fontSize:14,color:"#d1e0e5",textAlign:"center"},
-  status:{fontSize:14,lineHeight:21,color:"#b9c6cc",textAlign:"center",marginVertical:8},actions:{flexDirection:"row",justifyContent:"space-around",width:"100%",maxWidth:360,marginBottom:38,gap:40},
-  action:{alignItems:"center",gap:12},circle:{width:72,height:72,borderRadius:36,alignItems:"center",justifyContent:"center"},decline:{backgroundColor:"#e54b4b"},answer:{backgroundColor:"#1fbd75"},
-  symbol:{fontSize:32,fontWeight:"600",color:"#ffffff"},caption:{fontSize:14,color:"#ffffff"},retry:{padding:14,borderRadius:10,backgroundColor:"#26373f"},white:{color:"#ffffff",fontSize:14},
+  surface:{position:"absolute",top:0,left:0,right:0,bottom:0},content:{flexGrow:1,paddingHorizontal:24,paddingTop:28,paddingBottom:28,alignItems:"center"},
+  heading:{alignItems:"center",gap:10},brand:{fontSize:13,fontWeight:"600"},kind:{fontSize:16,fontWeight:"500"},
+  identity:{flex:1,alignItems:"center",justifyContent:"center",paddingVertical:40,width:"100%"},avatar:{width:120,height:120,borderRadius:60,borderWidth:3,alignItems:"center",justifyContent:"center",overflow:"hidden"},photo:{position:"absolute",width:"100%",height:"100%"},
+  stage:{width:200,height:200,alignItems:"center",justifyContent:"center"},ripple:{position:"absolute"},
+  initials:{fontSize:38,fontWeight:"600"},name:{fontSize:28,lineHeight:36,fontWeight:"600",textAlign:"center",marginTop:24},price:{fontSize:14,lineHeight:21,textAlign:"center",marginTop:10},
+  feedback:{alignItems:"center",gap:4,marginTop:20,width:"100%"},status:{fontSize:13,lineHeight:20,textAlign:"center",marginVertical:4},actions:{flexDirection:"row",justifyContent:"space-evenly",width:"100%",maxWidth:360,gap:28},
+  action:{alignItems:"center",gap:12,minWidth:104},circle:{width:80,height:80,borderRadius:40,alignItems:"center",justifyContent:"center"},decline:{backgroundColor:"#d83b4b"},answer:{backgroundColor:"#16a34a"},
+  caption:{fontSize:14,fontWeight:"600"},retry:{minHeight:44,paddingHorizontal:20,paddingVertical:12,borderRadius:10,marginTop:8},retryText:{fontSize:14,fontWeight:"600"},back:{minHeight:44,justifyContent:"center",marginTop:16},
+  pressed:{transform:[{scale:.94}],opacity:.85},disabled:{opacity:.55},glyph:{width:34,height:34,alignItems:"center",justifyContent:"center"},
+  camera:{width:23,height:19,borderWidth:2.5,borderColor:"#fff",borderRadius:4,marginRight:7},cameraLens:{position:"absolute",right:0,width:0,height:0,borderTopWidth:7,borderBottomWidth:7,borderRightWidth:8,borderTopColor:"transparent",borderBottomColor:"transparent",borderRightColor:"#fff"},
+  handset:{width:30,height:18,borderTopWidth:4,borderColor:"#fff",borderTopLeftRadius:16,borderTopRightRadius:16},handsetAnswer:{transform:[{rotate:"135deg"}]},earpiece:{position:"absolute",top:1,width:8,height:10,borderRadius:2,backgroundColor:"#fff"},earpieceLeft:{left:-1,transform:[{rotate:"16deg"}]},earpieceRight:{right:-1,transform:[{rotate:"-16deg"}]},
 });

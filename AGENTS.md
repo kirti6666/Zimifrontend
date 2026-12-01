@@ -28,6 +28,10 @@ keeps it identical to the original Next.js version.
   `scripts/flat-corners.cjs`. Headers sit on the page without a divider line,
   and settings rows have no dividers.
   Account themes customize accents and typography while keeping the white canvas.
+  Private-chat text bubbles are a scoped exception: use 18px exposed corners
+  and 4px joining corners on the sender's side of consecutive messages. Standalone
+  emoji messages have no bubble background and break text-bubble groups. Seen
+  labels use the server's original read timestamp and age in place while visible.
   The reference coin-package geometry is a scoped exception: `.zw-reference`
   keeps the three-column cards, gold coin artwork and rounded pills. It follows
   the active account theme and Dark Mode using shared color tokens, including
@@ -189,6 +193,27 @@ keeps it identical to the original Next.js version.
   is true (at least briefly, at most 15s) and then shrinks away. Error states
   keep a text Retry/Try again button.
 - Automated welcome messages show in chats without an automation label.
+  Real incoming foreground `chat.message` events show a tappable top banner
+  (`web/chat-banner.js`) for members and hosts, with the server's public sender
+  name/avatar, text or media preview, and a reply icon that opens the composer.
+  Reply preserves saved drafts and never sends or marks a message read itself.
+  Do not infer online status from a welcome: approved offline hosts participate.
+  Never show/replay these previews in the matching open conversation, during a
+  call, after backgrounding or across account changes. Banners never mark read.
+- Tapping a notification about another person (message, gift, call, follow,
+  like, comment, creator online), in the tray or the Notifications inbox, opens
+  that person's profile (`notificationPerson` in `src/notification-target.ts`,
+  `znPerson` in `web/notifications.js`). Only a still-ringing call shows its
+  incoming stage instead; account, update, Team Chat and support notices keep
+  their own screens. The in-app chat banner still opens the conversation.
+- Private-chat history loads use `markRead=0`; acknowledge only visible incoming
+  message IDs through `chat.read` while that conversation is in the foreground.
+  Scrolling away, backgrounding or switching peers must not mark unseen messages.
+  Keep message/media nodes, caret and scroll anchors stable during live updates;
+  show the New messages control when someone is reading older history.
+  Native Android and Expo notification presentation both suppress the matching
+  foreground account/conversation, rechecking before display. Background history
+  requests never change which conversation owns that suppression.
 - Chat includes a default, verified, read-only **Binzo Team Chat** for every
   sender and host, including hosts awaiting approval. It contains only official
   updates, rules, regulations and announcements published by the Binzo owner.
@@ -217,6 +242,18 @@ keeps it identical to the original Next.js version.
   Follow members back. The member pays the host's rate after answering, with
   no entry fee, on the `incoming` ring screen; blocks still stop calls. See
   `docs/POLICIES.md`.
+- Incoming calls share one stage (`ringStage` in `web/aurora-runtime.js`) for
+  hosts (`ring`) and members (`incoming`): the caller's photo washes the top,
+  ripples around the avatar, a live dot in the "Incoming video call" chip, a red
+  Decline and a call-green Answer (#16a34a on every theme, also on the native
+  lock-screen activity and the startup surface) with a halo. Hosts get "Decline
+  with a message" (three one-tap replies; members are never charged). Calls
+  must ring while the app is closed: `BinzoFirebaseMessagingService` posts the
+  ring inside FCM's own service window, and `web/call-alerts.js` ("Get calls
+  when BinzoLive is closed") opens the phone's notification, full-screen,
+  battery and manufacturer auto-launch settings: once a week on Home when
+  something needs fixing, once a day when a host goes online, and from
+  Notification preferences.
 - Outgoing calls (`dial` and `dialback`, both drawn by `vDial`) play a ringback
   tone drawn with Web Audio (`web/call-ringback.js`, no sound file) only while
   that screen shows and the app is in the foreground; any other view silences
@@ -254,6 +291,14 @@ keeps it identical to the original Next.js version.
   remain server-confirmed; retries/acknowledgments never replay an animation.
   Use static uploaded `coverUrl` posters in lists and preserve
   the original animation for playback; warm only selected/next artwork.
+  Admin-processed VP9-alpha `.webm` gifts play as transparent native videos in
+  the shared playback portal, without a second chroma key or JS frame loop.
+  Legacy `.mp4` gifts keep the WebGL chroma renderer. Both use the uploaded
+  still cover under reduced motion or decode failure, preserve native framing
+  and full playback duration, and release their decoder/source on cleanup.
+  `npm run test:gift-video` includes real MP4 and VP9-alpha browser playback;
+  its generated WebM fixture requires ffmpeg with libvpx-vp9 on PATH (or
+  `FFMPEG_PATH`). Check decoded alpha and its composition over UI, not just tags.
 - The gift picker follows the supplied dark reference in `web/gift-picker.css`:
   a rounded bottom sheet, purple/pink header glow, live pink balance/top-up pill,
   and four open columns of still artwork, names and gold prices. `.zg-reference`
@@ -261,6 +306,12 @@ keeps it identical to the original Next.js version.
   themes and embedded coin checkout unchanged. Reference gift names appear first
   when present, with all remaining real catalog gifts below. Selection reveals
   the explicit Send action; never invent gifts, prices or wallet balances.
+  Chat's bordered quick-gift row is the exception: tapping a displayed gift
+  sends it directly through the shared guarded send flow. Keep its price visible,
+  block repeated taps while pending, and retain balance checks and retry identity.
+  Chat gift receipts (`zcGiftCard`) keep their thin-bordered card: "Gift sent" or
+  "Gift received" with the quantity, the still artwork, the gift's name and coins,
+  and "Delivered to"/"From" the other person (the user restored it 2026-11-30).
 - Show the Following/Explore/For You/New Home header only on Home. Chat, Profile and
   Settings use their existing page headings and actions. Keep primary tabs
   the same size across those main screens; All Creators, Notifications and Themes
@@ -304,12 +355,16 @@ keeps it identical to the original Next.js version.
   (grip, glow, three-column gift cards with tinted circles, a HOW MANY stepper
   of 1-999 with 5/10/20/50 chips, a summary card; goal chips 5K-1M plus an
   exact amount from 1,000 to 9,99,99,999 that − / + move by 10,000). Selection,
-  progress and Done use the theme accent, and corners stay 10px. The host's camera
+  progress and Done use the theme accent, and corners stay 10px. Like the member
+  gift sheet, opening Gift target and starting each call reload the live catalog
+  (a host stays online for hours); the target keeps its gift by name when an
+  admin replaced its record, and receipts count by gift ID or name. The host's camera
   retains its full source image: native Android requests 1920x1440 at 30 fps;
   the browser fallback captures 1280x720 with `resizeMode: 'none'`. Use
   `cover` on the visible video call's main stage and video dial preview so they
   fill the display without bars; preserve proportions and accept display cropping.
-  Standalone setup/beauty and PiP use `contain` to show the whole camera frame.
+  Standalone setup/beauty uses `contain` to show the whole camera frame; the
+  call PiP uses `cover` so the other person always fills that window.
   During a call the beauty dock overlays the existing full-screen local camera
   (`cover`, inset 0) instead of shrinking its video; the remote remains PiP.
   Visible native video calls remove native safe-area padding and pass the real

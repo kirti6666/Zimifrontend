@@ -21,7 +21,8 @@ export interface UpdateDependencies {
   grace?(identity: UpdateIdentity, release: AppRelease): Promise<{ deferUntil: string | null; activities: ("call" | "purchase")[] }>;
 }
 export const INITIAL_UPDATE_STATE: UpdateState = { status: "checking", phase: "idle", progress: 0, checking: true, deferred: false };
-/** No successful check means no app access; an installer launch never grants access. */
+/** Check failures preserve the installed app; a verified mandatory release
+ * remains locked until installation or a legitimate activity deferral. */
 export class AppUpdateController {
   state: UpdateState = { ...INITIAL_UPDATE_STATE };
   private closed = false;
@@ -80,20 +81,34 @@ export class AppUpdateController {
   async start(): Promise<void> {
     try {
       const installed = await this.deps.installed();
-      if (!installed.supported || !Number.isSafeInteger(installed.versionCode) || installed.versionCode < 1) throw new Error("This build cannot install updates. Please install the latest BinzoLive build.");
+      if (!installed.supported || !Number.isSafeInteger(installed.versionCode) || installed.versionCode < 1 || installed.versionCode > 2147483647 ||
+        typeof installed.packageName !== "string" || !/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/.test(installed.packageName) ||
+        typeof installed.versionName !== "string" || !installed.versionName.trim() || installed.versionName.length > 100)
+        throw new Error("This build cannot install updates. Please install the latest BinzoLive build.");
       if (this.closed) return;
       this.deps.configure(installed); this.set({ installed });
       try {
         const cached = await this.deps.load(installed);
-        if (cached?.updateRequired && cached.release) this.set({ status: "required", release: cached.release });
-      } catch { /* A successful server check is still required. */ }
+        if (this.closed) return;
+        if (cached?.updateRequired && cached.release) {
+          // A foreground recheck can finish while storage is loading. Older
+          // cached metadata must never replace its newer mandatory release.
+          if (!this.state.release || cached.release.versionCode > this.state.release.versionCode)
+            this.set({ status: "required", release: cached.release });
+        } else if (cached && !this.state.release) {
+          // Mount the bundled app immediately. The fresh check below still
+          // establishes mandatory policy and authenticated recovery grace.
+          this.set({ status: "allowed", deferred: false, error: undefined });
+        }
+      } catch { /* A missing or unreadable cache does not block a fresh check. */ }
       await this.check();
     } catch (error) { this.set({ status: "error", checking: false, error: this.message(error) }); }
   }
-  check(forceLock = false): Promise<void> {
+  check(forceRefresh = false): Promise<void> {
     if (this.closed) return Promise.resolve();
-    if (forceLock && this.state.status === "allowed") this.set({ status: "checking", checking: true });
-    if (this.checking) { if (forceLock) this.rerun = true; return this.checking; }
+    // Invalidations request a fresh policy without unmounting an admitted
+    // WebView. Only a verified required release can replace that UI.
+    if (this.checking) { if (forceRefresh) this.rerun = true; return this.checking; }
     const installed = this.state.installed;
     if (!installed) return this.start();
     this.set({ checking: true });
@@ -139,7 +154,7 @@ export class AppUpdateController {
           } else { this.receipt = undefined; this.set({ phase: "idle", progress: 0 }); }
         }
       } catch (error) {
-        this.set({ status: this.state.release ? "required" : "error", error: this.message(error) });
+        this.set({ status: this.state.release ? "required" : "allowed", error: this.message(error) });
       } finally {
         this.checking = undefined; this.set({ checking: false });
         if (this.rerun && !this.closed) { this.rerun = false; void this.check(true); }

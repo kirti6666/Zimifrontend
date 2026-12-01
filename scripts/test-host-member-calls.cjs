@@ -50,7 +50,7 @@ const notice = page => page.locator('#app-notice').innerText();
     assert.equal(await view(m.page), 'incoming');
     const ring = m.page.locator('.ringscr');
     assert.match(await ring.innerText(), /Incoming voice call[\s\S]*Ananya Iyer[\s\S]*60 coins\/min · charged once you answer[\s\S]*You need 60 coins to answer/i);
-    const accept = m.page.getByRole('button', { name: 'Accept', exact: true });
+    const accept = m.page.getByRole('button', { name: 'Answer', exact: true });
     assert.equal(await accept.isEnabled(), true, 'An attempted answer offers recharge when coins are low');
     await m.page.evaluate(() => {
       window.__rechargePrepareCalls = 0;
@@ -84,7 +84,7 @@ const notice = page => page.locator('#app-notice').innerText();
     assert.equal((await m.sent('call.accept')).length, 0, 'Funding still requires a separate explicit Accept');
     await m.page.evaluate(() => { ZimiMedia.prepare = window.__rechargeOriginalPrepare; });
     assert.equal(await accept.isDisabled(), false, 'A recharge enables Accept on the ring screen');
-    for (const name of ['Accept', 'Decline']) assert.equal(await m.page.getByRole('button', { name, exact: true }).evaluate(el => getComputedStyle(el).borderRadius), '999px', `${name} is round`);
+    for (const name of ['Answer', 'Decline']) assert.equal(await m.page.getByRole('button', { name, exact: true }).evaluate(el => getComputedStyle(el).borderRadius), '999px', `${name} is round`);
     await m.receive('call.failed', { callId: 'host-call', message: 'You need at least 60 coins to answer this call (one minute). Recharge to answer.', code: 'INSUFFICIENT_COINS' });
     await recharge.getByRole('button', { name: 'Not now', exact: true }).click();
     assert.match(await ring.innerText(), /You need at least 60 coins to answer this call/, 'A refused answer is explained on the ring screen');

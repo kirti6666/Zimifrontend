@@ -27,3 +27,10 @@ export function notificationTargetFrom(value: unknown): NotificationTarget | nul
   else if (["thread", "call", "post", "creator"].includes(targetType)) target.targetType = "inbox";
   return target;
 }
+/** The other person a message, gift, call, follow, like or comment is about.
+ * A tap opens their profile; account, update and announcement notices have none. */
+export function notificationPerson(target: NotificationTarget, self?: string): string | undefined {
+  if (!["thread", "call", "post", "creator"].includes(target.targetType)) return undefined;
+  const person = target.actorId ?? (target.targetType === "thread" || target.targetType === "creator" ? target.targetId : undefined);
+  return person && person !== self ? person : undefined;
+}

@@ -18,6 +18,18 @@ assert.equal(order.merge([{id:'edit',edited:true,editedAt:at(20),text:'New words
 assert.equal(order.merge([{id:'deleted',deleted:true,text:''}],[{id:'deleted',text:'Old text'}])[0].deleted,true);
 const tombstone=order.merge([{id:'edited-deleted',edited:true,text:'Previously edited',status:'sent'}],[{id:'edited-deleted',deleted:true,edited:false,text:'',status:'read'}])[0];
 assert.equal(tombstone.deleted,true);assert.equal(tombstone.text,'');assert.equal(tombstone.status,'read','A newer tombstone wins over edited content and read status stays monotonic');
+const seen={id:'seen',mine:true,status:'read',readAt:at(20)};
+for(const snapshot of [{id:'seen',status:'sent'},{id:'seen',readAt:at(30)},{id:'seen',readAt:null},{id:'seen',readAt:'invalid'}]) {
+ const merged=order.merge([seen],[snapshot])[0];assert.equal(merged.readAt,at(20));assert.equal(merged.status,'read','Stale history cannot reset seen state or its first confirmed timestamp');
+}
+assert.equal(order.merge([seen],[{id:'seen',readAt:at(10)}])[0].readAt,at(10),'An earlier authoritative persisted read timestamp corrects a later receipt');
+assert.equal(order.merge([{id:'seen',mine:true,status:'read'}],[{id:'seen',readAt:at(20)}])[0].readAt,at(20),'A legacy read-only status can acquire the original persisted timestamp');
+assert.equal(order.merge([{id:'seen',mine:true,edited:true,text:'Edited',readAt:at(30)}],[{id:'seen',text:'Old',readAt:at(20)}])[0].readAt,at(20),'A stale content snapshot may still carry the earlier authoritative read time');
+const seenAlias=order.merge([{id:'local-seen',mine:true,local:true,clientId:'seen-request',status:'read',readAt:at(20)}],[{id:'server-seen',mine:true,clientId:'seen-request',status:'sent'}])[0];
+assert.equal(seenAlias.id,'server-seen');assert.equal(seenAlias.readAt,at(20));assert.equal(seenAlias.status,'read');
+assert.equal(order.merge([], [{id:'valid-seen',mine:true,readAt:at(20)}])[0].status,'read','A validated read timestamp supplies the corresponding outgoing status');
+for(const readAt of ['not-a-date','2026-11-30','2026-02-30T12:00:00Z',true,123])assert.equal(Object.hasOwn(order.merge([], [{id:'invalid-seen',readAt}])[0],'readAt'),false);
+assert.equal(Object.hasOwn(order.merge([], [{id:'legacy-seen',mine:true,status:'read'}])[0],'readAt'),false,'Legacy seen state never receives an invented timestamp');
 const quotedDeletion=order.merge([{id:'original',deleted:true,text:''}],[{id:'reply',reply:{id:'original',text:'Stale quoted words',deleted:false}}]).find(row=>row.id==='reply');
 assert.equal(quotedDeletion.reply.deleted,true);assert.equal(quotedDeletion.reply.text,'','A stale HTTP quote cannot resurrect text after its original was deleted');
 assert.deepEqual(plain(order.merge([welcome,human],[{id:'gift',kind:'gift',orderAfterSequence:2,at:at(200)},{id:'next',sequence:3,at:at(40)}])).map(row=>row.id),['welcome','human','gift','next'],'Confirmed gift cards retain their position between server messages');

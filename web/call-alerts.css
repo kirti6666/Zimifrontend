@@ -1,0 +1,25 @@
+/* "Get calls when BinzoLive is closed": a bottom sheet on theme tokens. */
+.zca-backdrop{position:fixed;inset:0;z-index:120;display:flex;align-items:flex-end;justify-content:center;background:color-mix(in srgb,#000 48%,transparent);animation:zca-fade .18s ease-out both}
+.zca-sheet{width:100%;max-width:520px;max-height:88vh;max-height:88dvh;overflow:auto;overscroll-behavior:contain;background:var(--canvas);color:var(--ink);
+ padding:10px 20px calc(20px + var(--safe-bottom));border:1px solid var(--line);border-bottom:0;text-align:center;animation:zca-rise .18s ease-out both}
+.zca-sheet:focus-visible,.zca-sheet h2:focus-visible{outline:none}
+.zca-grip{display:block;width:40px;height:4px;margin:0 auto 14px;background:var(--line)}
+.zca-hero{width:56px;height:56px;margin:4px auto 12px;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--online) 16%,transparent);color:var(--online)}
+.zca-sheet h2{margin:0;font-size:18px;font-weight:600;line-height:1.3}
+.zca-lead{margin:8px auto 16px;max-width:360px;font-size:14px;line-height:1.5;color:var(--muted)}
+.zca-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px;text-align:left}
+.zca-row{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid var(--line);background:var(--surface)}
+.zca-icon{flex:none;width:40px;height:40px;display:flex;align-items:center;justify-content:center;background:var(--canvas);color:var(--ink)}
+.zca-row.is-ok .zca-icon{color:var(--online)}
+.zca-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.zca-copy b{font-size:14px;font-weight:600}
+.zca-copy small{font-size:12px;line-height:1.4;color:var(--muted)}
+.zca-fix{flex:none;min-height:36px;padding:8px 14px;border:0;background:var(--accent);color:var(--cta-ink);font-size:13px;font-weight:600;transition:transform .12s}
+.zca-fix:active{transform:scale(.96)}
+.zca-fix.is-quiet{display:inline-flex;align-items:center;gap:4px;background:none;border:1px solid var(--line);color:var(--muted)}
+.zca-state{flex:none;display:inline-flex;align-items:center;gap:4px;font-size:13px;font-weight:600;color:var(--online)}
+.zca-note{margin:12px 0 0;font-size:12px;line-height:1.5;color:var(--muted)}
+.zca-done{width:100%;min-height:46px;margin-top:16px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font-size:14px;font-weight:600}
+@keyframes zca-fade{from{opacity:0}}
+@keyframes zca-rise{from{transform:translateY(24px);opacity:0}}
+@media(prefers-reduced-motion:reduce){.zca-backdrop,.zca-sheet{animation:none}.zca-fix{transition:none}}

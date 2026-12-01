@@ -1132,22 +1132,45 @@ function nextCaller(){
  const nm=SENDERS[(S.ci=(S.ci||0)+1)%SENDERS.length];
  return sender(sid(nm))}
 
+/* Incoming calls: one shared stage for hosts (a member is calling) and members
+   (a host is calling). The caller's photo washes the top of the screen, the
+   avatar ripples like a ringing phone and Answer invites the tap. Answering
+   still runs the guarded media/accept path; the server stays authoritative. */
+function ringStage(o){const p=o.person,photo=avatarSource(p),busy=!!S.acceptingCall;
+ return `<div class="ringscr host ring ${busy?'is-connecting':''}" role="region" aria-label="Incoming ${o.voice?'voice':'video'} call from ${esc(p.n)}">
+  <div class="ringbg${photo?' has-photo':''}" aria-hidden="true">${photo?`<img src="${photo}" alt="" decoding="async" onerror="this.parentNode.classList.remove('has-photo');this.remove()">`:''}</div>
+  <div class="ring-heading"><span class="ring-brand">BinzoLive</span><span class="ringeye"><i aria-hidden="true"></i>${I(o.voice?'ph':'vid',16)}Incoming ${o.voice?'voice':'video'} call</span></div>
+  <div class="ring-identity">
+  <div class="ringorb pulse">${hcIdentityAvatar(p,124)}</div>
+  <h2>${esc(p.n)}</h2>${o.about?`<p>${o.about}</p>`:''}
+  ${o.terms}
+  ${ringFeedback(o.voice,o.error)}</div>
+  <div class="ringact two">
+   <span class="rbtn"><button class="voiceend" aria-label="Decline" onclick="${o.decline}()">${I("ph",26)}</button><span>Decline</span></span>
+   <span class="rbtn"><button class="accept" aria-label="Answer" aria-busy="${busy}" ${busy?'disabled':''} onclick="${o.accept}()">${busy?'<span class="ring-spinner" aria-hidden="true"></span>':I(o.voice?'ph':'vid',28)}</button><span>${busy?'Connecting…':'Answer'}</span></span></div>
+  ${o.replies&&!busy?ringReplies():''}
+ </div>`}
 function vRing(){const c=S.caller;
  /* The preview shows the default terms; the app shows the ones locked onto this call. */
  const rate=DEMO?MY_RATE:c.rate||0,fee=DEMO?MY_FEE:c.fee||0,hold=DEMO?FEE_HOLD:c.hold||0;
  const about=[c.lvl?`Lv ${c.lvl}`:'',c.c,DEMO?`${c.v} followers`:''].filter(Boolean).map(esc).join(' &middot; ');
- return `<div class="ringscr host ring ${S.acceptingCall?'is-connecting':''}" role="region" aria-label="Incoming ${c.voice?'voice':'video'} call">
-  <div class="ringbg" aria-hidden="true"></div>
-  <span class="ringeye"><i></i>Incoming ${c.voice?'voice':'video'} call</span>
-  <div class="ringorb pulse">${hcIdentityAvatar(c,112)}</div>
-  <h2>${esc(c.n)}</h2>${about?`<p>${about}</p>`:''}
-  <span class="ringearn">${rate?`User pays ${n(rate)} coins/min`:'Free call &middot; gifts are optional'}</span>
-  ${fee?`<span class="ringfee">User entry fee: ${n(fee)} coins. Your eligible host share is credited as diamonds after ${hcHold(hold)}.</span>`:''}
-  <div class="ringact two">
-   <span class="rbtn"><button class="voiceend" aria-label="Decline" onclick="declineRing()">${I("ph",25)}</button><span>Decline</span></span>
-   <span class="rbtn"><button class="accept" aria-label="Accept" aria-busy="${!!S.acceptingCall}" ${S.acceptingCall?'disabled':''} onclick="acceptRing()">${I(c.voice?'ph':'vid',25)}</button><span>${S.acceptingCall?'Connecting…':'Accept'}</span></span></div>
-  ${S.acceptingCall?'<span class="ring-connecting-note" role="status">Preparing your private call…</span>':''}
- </div>`}
+ return ringStage({person:c,voice:c.voice,about,error:c.error,accept:'acceptRing',decline:'declineRing',replies:true,
+  terms:`<span class="ringearn">${rate?`User pays ${n(rate)} coins/min`:'Free call &middot; gifts are optional'}</span>
+  ${fee?`<span class="ringfee">User entry fee: ${n(fee)} coins. Your eligible host share is credited as diamonds after ${hcHold(hold)}.</span>`:''}`})}
+function ringFeedback(voice,error){return `<div class="ring-feedback">${error?`<span class="ring-connecting-note ring-error" role="alert">${esc(error)}</span>`:S.acceptingCall?`<span class="ring-connecting-note" role="status">Preparing your ${voice?'microphone':'camera and microphone'}…</span>`:'<span class="ring-connecting-note">Only you and your caller can join</span>'}</div>`}
+/* A host who can't pick up declines with a short message instead (hosts may
+   message members at any time; members are never charged for receiving it). */
+const RING_REPLIES=["Busy right now. I'll call you back soon.","Can't talk now. Message me here.","Give me 5 minutes, I'll call you back."];
+function ringReplies(){const open=!!S.ringReplies;
+ return `<div class="ring-replies">${open?`<div class="ring-reply-list" role="group" aria-label="Decline and send a message">${RING_REPLIES.map((text,i)=>`<button type="button" onclick="declineRingWith(${i})">${esc(text)}</button>`).join('')}</div>`:''}
+  <button type="button" class="ring-reply-toggle" aria-expanded="${open}" onclick="ringToggleReplies()">${I('chat',16)}<span>${open?'Hide messages':'Decline with a message'}</span></button></div>`}
+function ringToggleReplies(){if(S.acceptingCall||S.v!=='ring')return;S.ringReplies=!S.ringReplies;r()}
+function declineRingWith(i){const c=S.caller,text=RING_REPLIES[i];if(!c||!text||S.acceptingCall||S.v!=='ring')return;
+ const to=c.id,name=first(c.n),clientId='ring-reply-'+Date.now().toString(36);S.ringReplies=false;declineRing();
+ if(DEMO){appNotice(`Message sent to ${name}`);return}
+ S.ringReplySent={clientId,name};Native.send('chat.send',{to,text,clientId})}
+Native.on('chat.sent',d=>{const sent=S.ringReplySent;if(sent&&d.clientId===sent.clientId){S.ringReplySent=null;appNotice(`Message sent to ${sent.name}`)}});
+Native.on('operation.error',d=>{const sent=S.ringReplySent;if(sent&&d.action==='chat.send'&&d.clientId===sent.clientId){S.ringReplySent=null;appNotice(d.message||`Your message to ${sent.name} wasn't sent.`)}});
 
 /* ---- Member: a host they follow back, or allowed to video call, is calling ---- */
 function memberIncoming(d){
@@ -1165,19 +1188,10 @@ function ringReturn(fallback="home"){
  go(back.view,back.id,{returnRoute:back});
 }
 function vMemberRing(){const m=S.memberRing,h=m&&g(m.id);if(!h)return "";
- const name=first(h.n),short=!!m.topupRequired||m.rate>0&&S.bal<m.rate;
- return `<div class="ringscr host ring ${S.acceptingCall?'is-connecting':''}" role="region" aria-label="Incoming ${m.voice?'voice':'video'} call from ${esc(h.n)}">
-  <div class="ringbg" aria-hidden="true"></div>
-  <span class="ringeye"><i></i>Incoming ${m.voice?'voice':'video'} call</span>
-  <div class="ringorb pulse">${hcIdentityAvatar(h,112)}</div>
-  <h2>${esc(h.n)}</h2><p>Verified creator</p>
-  <span class="ringearn">${m.rate>0?`${gem}${n(m.rate)} coins/min · charged once you answer`:'Free call &middot; gifts are optional'}</span>
-  ${short?`<span class="ringfee">You need ${n(m.rate)} coins to answer. Add coins while the caller waits, then return and choose Accept.</span><button type="button" class="ring-add-coins" onclick="memberRingAddCoins()">Add coins</button>`:''}
-  ${m.error?`<span class="ring-connecting-note" role="alert">${esc(m.error)}</span>`:''}
-  <div class="ringact two">
-   <span class="rbtn"><button class="voiceend" aria-label="Decline" onclick="declineMemberRing()">${I("ph",25)}</button><span>Decline</span></span>
-   <span class="rbtn"><button class="accept" aria-label="Accept" aria-busy="${!!S.acceptingCall}" ${S.acceptingCall?'disabled':''} onclick="acceptMemberRing()">${I(m.voice?'ph':'vid',25)}</button><span>${S.acceptingCall?'Connecting…':'Accept'}</span></span></div>
- </div>`}
+ const short=!!m.topupRequired||m.rate>0&&S.bal<m.rate;
+ return ringStage({person:h,voice:m.voice,about:'Verified creator',error:m.error,accept:'acceptMemberRing',decline:'declineMemberRing',
+  terms:`<span class="ringearn">${m.rate>0?`${gem}${n(m.rate)} coins/min · charged once you answer`:'Free call &middot; gifts are optional'}</span>
+  ${short?`<span class="ringfee">You need ${n(m.rate)} coins to answer. Add coins while the caller waits, then return and choose Answer.</span><button type="button" class="ring-add-coins" onclick="memberRingAddCoins()">Add coins</button>`:''}`})}
 async function acceptMemberRing(){const m=S.memberRing;if(!m||S.acceptingCall)return;
  if(m.topupRequired)return coinRequireRecharge(memberRingAddCoins);
  if(m.rate>0&&!coinWalletReady())return;
@@ -1763,7 +1777,7 @@ Native.on("call.failed",d=>{
  if(S.v==="dial"){const id=S.h;if(d.code==='INSUFFICIENT_COINS')S.callFunds={hostId:id,requiredCoins:Number.isSafeInteger(d.requiredCoins)&&d.requiredCoins>0?d.requiredCoins:S.bal+1};go("precall",id);S.pcerr=d.message||"The call didn't go through. Try again.";r()}
  else if(S.v==="dialback")dialReturn(d.message||"The call didn't go through. Try again.");
  else if(S.v==="incoming"&&d.callId&&S.memberRing?.callId===d.callId){S.memberRing.error=d.message||"The call couldn't be answered. Try again.";r()}
- else if(S.v==="ring"){appNotice(d.message||"The call didn't connect. Please try again.");r()}});
+ else if(S.v==="ring"){S.caller.error=d.message||"The call didn't connect. Please try again.";appNotice(S.caller.error);r()}});
 Native.on("call.incoming",d=>{if(d.fromHost&&!isHost())return memberIncoming(d);if(window.ZimiHostAccess&&!isApprovedHost()){Native.send("call.decline",{callId:d.callId});return}const c=personFrom({...d.from,callId:d.callId});
  if(window.ZimiHome&&S.v==='live'&&Home.hosting){Native.send('call.decline',{callId:d.callId});appNotice('Finish your live session before accepting a private call.');return}
  c.voice=!!d.voice;c.rate=d.rate||0;c.fee=d.entryFee||0;c.hold=d.feeHoldSeconds||0;
@@ -1775,11 +1789,11 @@ Native.on("call.incoming",d=>{if(d.fromHost&&!isHost())return memberIncoming(d);
  /* One ring screen at a time: a caller arriving meanwhile rings once that one is answered or declined. */
  if(S.v==="ring"){if(S.caller?.callId!==c.callId)S.queuedInc=c;return}
  if(["dial","dialback","call","voice"].includes(S.v))return;
- S.acceptingCall=false;S.ringBack=ringOrigin();S.caller=c;go("ring")});
+ S.acceptingCall=false;S.ringReplies=false;S.ringBack=ringOrigin();S.caller=c;go("ring")});
 /* The caller who arrived while another call was ringing: a banner on the call, or the next ring. */
 function ringQueued(){const q=S.queuedInc;if(!q)return;S.queuedInc=null;
  if(S.v==="hcall")return ringIncoming(q);
- S.acceptingCall=false;S.ringBack=ringOrigin();S.caller=q;go("ring")}
+ S.acceptingCall=false;S.ringReplies=false;S.ringBack=ringOrigin();S.caller=q;go("ring")}
 /* the other side hung up, or a ringing call was given up */
 Native.on("call.ended",d=>{const id=d.callId;
  /* A minimized call ends as it would on screen: a summary, or the unanswered notice. */

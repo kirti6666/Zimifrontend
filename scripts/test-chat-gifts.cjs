@@ -26,8 +26,13 @@ const last = async (page, type) => (await sent(page, type)).at(-1);
 const sheet = page => page.getByRole('dialog', { name: 'Send a gift', exact: true });
 const strip = page => page.getByRole('group', { name: 'Quick gifts', exact: true });
 const tile = (page, gift) => sheet(page).locator('.zw-gifts>button').filter({ has: page.locator('b').filter({ hasText: new RegExp('^' + gift.name + '$') }) });
-const quick = (page, gift) => strip(page).getByRole('button', { name: `${gift.name}, ${gift.coins.toLocaleString('en-IN')} coins`, exact: true });
-const openQuick = async (page, gift) => { await quick(page, gift).click(); await receive(page, 'data.catalog', catalog); await sheet(page).waitFor(); };
+const quick = (page, gift) => strip(page).getByRole('button', { name: `Send ${gift.name}, ${gift.coins.toLocaleString('en-IN')} coins`, exact: true });
+const openPicker = async (page, gift) => {
+  await page.getByRole('button', { name: 'Gift', exact: true }).click();
+  await receive(page, 'data.catalog', catalog);
+  await sheet(page).waitFor();
+  await tile(page, gift).click();
+};
 const receipt = (n, transfer, gift = gifts[0], mine = true, sequence = 2) => ({ id: id(n), sequence, mine, text: '', kind: 'gift', status: 'sent', createdAt: at(sequence), gift: { giftId: gift.id, transferId: id(transfer), name: gift.name, emoji: gift.emoji, mediaUrl: gift.mediaUrl, coins: gift.coins, quantity: 1 } });
 const baseHistory = [{ id: id(900), sequence: 1, mine: false, text: 'Choose a gift when you feel like it.', createdAt: at(1) }];
 const previewShapes = [['portrait', 360, 640], ['landscape', 1200, 450], ['square', 800, 800]].map(([name, width, height]) => ({
@@ -70,7 +75,7 @@ async function geometry(page, width, dark) {
     const row = document.querySelector('.zc-gift-strip'), input = document.getElementById('ti'), button = document.querySelector('.zc-gift-button');
     const buttons = [...row.querySelectorAll('button')];
     return { overflow: document.documentElement.scrollWidth > innerWidth + 1, row: box(row), input: box(input), button: box(button), viewport: innerHeight,
-      art: buttons.map(node => box(node.querySelector('.zc-quick-gift-art'))), artContent: buttons.map(node => ({ image: node.querySelector('img') ? box(node.querySelector('img')) : null, art: box(node.querySelector('.zc-quick-gift-art')), name: box(node.querySelector('.zc-quick-gift-name')) })), buttonText: button.textContent.trim(), reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches };
+      art: buttons.map(node => box(node.querySelector('.zc-quick-gift-art'))), borders: buttons.map(node => { const style = getComputedStyle(node); return { width: parseFloat(style.borderTopWidth), style: style.borderTopStyle, color: style.borderTopColor }; }), artContent: buttons.map(node => ({ image: node.querySelector('img') ? box(node.querySelector('img')) : null, art: box(node.querySelector('.zc-quick-gift-art')), name: box(node.querySelector('.zc-quick-gift-name')) })), buttonText: button.textContent.trim(), reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches };
   });
   assert.equal(metrics.overflow, false, `${width}px ${dark ? 'dark' : 'light'} has no horizontal page overflow`);
   assert.ok(metrics.row.bottom <= metrics.input.top + 1, 'Quick gifts sit above the message input');
@@ -78,15 +83,21 @@ async function geometry(page, width, dark) {
   assert.ok(metrics.button.left >= metrics.input.right, 'Visible Gift action is separate from the message field');
   assert.match(metrics.buttonText, /Gift/, 'Gift action includes its visible text');
   assert.ok(metrics.art.every(art => art.width > 0 && art.width <= 80 && art.height <= 80), 'Gift artwork stays compact');
+  assert.ok(metrics.borders.every(border => border.width >= 1 && border.style === 'solid' && !['transparent', 'rgba(0, 0, 0, 0)'].includes(border.color)), 'Quick gift tiles have visible borders in both themes');
   assert.ok(metrics.artContent.every(item => !item.image || item.image.bottom <= item.name.top + 1 && item.image.bottom <= item.art.bottom + 1), 'Portrait animation stays inside its artwork slot and never overlaps gift name or price');
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), dark ? 'dark' : 'light');
   await page.locator('#ti').fill('Keep this draft while choosing gifts');
   const before = (await sent(page, 'gift.send')).length;
-  await openQuick(page, gifts[0]);
+  await openPicker(page, gifts[0]);
   await sheet(page).waitFor();
-  assert.equal(await tile(page, gifts[0]).getAttribute('aria-pressed'), 'true', 'Quick gift opens the full picker with that gift selected');
+  assert.equal(await tile(page, gifts[0]).getAttribute('aria-pressed'), 'true', 'The modal keeps the chosen gift selected');
+  const selectedBorder = await tile(page, gifts[0]).evaluate(node => { const style = getComputedStyle(node); return { width: parseFloat(style.borderTopWidth), style: style.borderTopStyle, color: style.borderTopColor }; });
+  const unselectedBorder = await tile(page, gifts[1]).evaluate(node => getComputedStyle(node).borderTopColor);
+  assert.ok(selectedBorder.width >= 1 && selectedBorder.style === 'solid' && !['transparent', 'rgba(0, 0, 0, 0)'].includes(selectedBorder.color), 'The selected modal gift has a visible border');
+  assert.notEqual(selectedBorder.color, unselectedBorder, 'The selected gift border differs from unselected gifts');
   assert.equal(await sheet(page).locator('.zw-gifts>button').count(), gifts.length, 'Full picker retains the whole server catalog');
-  assert.equal((await sent(page, 'gift.send')).length, before, 'Opening or selecting a quick gift never spends coins');
+  assert.equal((await sent(page, 'gift.send')).length, before, 'Opening or selecting a modal gift waits for explicit Send');
+  if (width === 390) await page.screenshot({ path: path.join(out, `selected-gift-${dark ? 'dark' : 'light'}-390.png`) });
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#ti').inputValue(), 'Keep this draft while choosing gifts');
   await page.getByRole('button', { name: 'Gift', exact: true }).click();
@@ -97,6 +108,58 @@ async function geometry(page, width, dark) {
   await page.locator('#ti').evaluate(input => input.blur());
   await page.screenshot({ path: path.join(out, `thread-${dark ? 'dark' : 'light'}-${width}.png`) });
   return { width, dark, ...metrics };
+}
+
+async function directQuickGiftFlow(browser, errors) {
+  const page = await makePage(browser, errors);
+  await page.locator('#ti').fill('Keep my direct-send draft');
+  await quick(page, gifts[0]).click();
+  const attempt = await last(page, 'gift.send');
+  assert.equal((await sent(page, 'gift.send')).length, 1, 'A quick-gift tap sends directly');
+  assert.equal(attempt.to, host.id); assert.equal(attempt.gift, gifts[0].id); assert.equal(attempt.coins, gifts[0].coins); assert.ok(attempt.idempotencyKey);
+  assert.equal(await sheet(page).count(), 0, 'Direct quick sending does not open the gift modal');
+  assert.equal(await quick(page, gifts[0]).isDisabled(), true, 'Quick tiles are disabled while delivery is pending');
+  assert.equal(await page.locator('.zc-gift-card').count(), 0, 'A quick send waits for an authoritative receipt');
+  assert.equal(await page.evaluate(() => S.bal), 10000, 'A quick tap does not invent a wallet debit');
+  assert.equal(await page.locator('#ti').inputValue(), 'Keep my direct-send draft');
+  await page.evaluate(ids => { zcQuickGift(ids[0]); zcQuickGift(ids[1]); }, [gifts[0].id, gifts[1].id]);
+  assert.equal((await sent(page, 'gift.send')).length, 1, 'Repeated or different quick taps cannot duplicate a pending gift');
+
+  await receive(page, 'operation.error', { action: 'gift.send', ...attempt, status: 500, message: 'Quick gift delivery could not be confirmed' });
+  await sheet(page).waitFor();
+  await sheet(page).getByRole('button', { name: 'Send gift', exact: true }).click();
+  const retried = await last(page, 'gift.send');
+  assert.equal((await sent(page, 'gift.send')).length, 2);
+  assert.equal(retried.idempotencyKey, attempt.idempotencyKey, 'A quick-gift retry preserves the original transfer identity');
+  assert.equal(retried.coins, attempt.coins); assert.equal(retried.gift, attempt.gift);
+  const canonical = receipt(1801, 1800);
+  const ack = { to: host.id, gift: gifts[0].id, idempotencyKey: attempt.idempotencyKey, id: id(1800), coins: gifts[0].coins, message: canonical, createdAt: at(2) };
+  await receive(page, 'gift.sent', ack);
+  await receive(page, 'gift.sent', ack);
+  assert.equal(await page.locator('.zc-gift-card').count(), 1, 'Repeated quick-send acknowledgments produce one receipt');
+  assert.equal(await sheet(page).count(), 0);
+
+  await receive(page, 'wallet.balance', { coins: 0 });
+  const beforeRecharge = (await sent(page, 'gift.send')).length;
+  await quick(page, gifts[1]).click();
+  const recharge = page.getByRole('dialog', { name: 'Recharge to continue', exact: true });
+  await recharge.waitFor();
+  assert.equal((await sent(page, 'gift.send')).length, beforeRecharge, 'Insufficient quick-send balance offers recharge without a gift request');
+  await recharge.getByRole('button', { name: 'Not now', exact: true }).click();
+  if (await sheet(page).count()) await sheet(page).getByRole('button', { name: 'Close gifts', exact: true }).click();
+  await page.evaluate(() => { Object.assign(ContentLoading.wallet, { loading: true, error: 'Wallet unavailable' }); coinPaint(); });
+  await quick(page, gifts[1]).click();
+  await sheet(page).waitFor();
+  assert.equal((await sent(page, 'gift.send')).length, beforeRecharge, 'A paid quick gift with an unavailable wallet opens the picker without sending');
+  await sheet(page).getByRole('button', { name: 'Close gifts', exact: true }).click();
+  await receive(page, 'data.catalog', catalog);
+  await receive(page, 'wallet.balance', { coins: 10000 });
+  await receive(page, 'data.thread', { with: host.id, canSend: false, messages: [canonical] });
+  assert.equal(await quick(page, gifts[0]).isDisabled(), true, 'A blocked conversation disables quick-gift tiles');
+  await page.evaluate(giftId => zcQuickGift(giftId), gifts[0].id);
+  assert.equal((await sent(page, 'gift.send')).length, beforeRecharge, 'The direct handler also enforces conversation restrictions');
+  assert.equal(await page.locator('#ti').inputValue(), 'Keep my direct-send draft');
+  await page.close();
 }
 
 async function receiptPreviewLayouts(browser, errors) {
@@ -115,15 +178,18 @@ async function receiptPreviewLayouts(browser, errors) {
         const layout = await card.evaluate(card => {
           const box = element => { const rect = element.getBoundingClientRect(); return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height }; };
           const image = card.querySelector('img'), style = getComputedStyle(card), row = card.closest('.zc-msg');
-          return { card: box(card), art: box(card.querySelector('.zc-gift-icon')), image: box(image), title: box(card.querySelector('h3')), row: box(row), stack: box(card.parentElement), natural: { width: image.naturalWidth, height: image.naturalHeight }, padding: [style.paddingLeft, style.paddingRight], margin: [style.marginLeft, style.marginRight], border: { width: style.borderTopWidth, style: style.borderTopStyle, color: style.borderTopColor }, overflow: document.documentElement.scrollWidth > innerWidth + 1, cardOverflow: card.scrollWidth > card.clientWidth + 1 };
+          return { card: box(card), art: box(card.querySelector('.zc-gift-icon')), image: box(image), title: box(card.querySelector('h3')), row: box(row), stack: box(card.parentElement), natural: { width: image.naturalWidth, height: image.naturalHeight }, padding: [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft], margin: [style.marginLeft, style.marginRight], border: { width: style.borderTopWidth, style: style.borderTopStyle, color: style.borderTopColor }, overflow: document.documentElement.scrollWidth > innerWidth + 1, cardOverflow: card.scrollWidth > card.clientWidth + 1 };
         });
         const label = `${mine ? 'sent' : 'received'} ${shape.name} ${width}px ${dark ? 'dark' : 'light'}`;
-        assert.deepEqual(layout.padding, ['0px', '0px'], `${label}: no card side padding`);
+        assert.deepEqual([layout.padding[3], layout.padding[1]], ['0px', '0px'], `${label}: no card side padding`);
         assert.deepEqual(layout.margin, ['0px', '0px'], `${label}: no card side margin`);
         assert.equal(layout.border.width, '1px', `${label}: gift message has a thin border`);
         assert.equal(layout.border.style, 'solid');
         assert.notEqual(layout.border.color, 'rgba(0, 0, 0, 0)', `${label}: border is visible in the active theme`);
         assert.equal(layout.overflow || layout.cardOverflow, false, `${label}: preview and metadata stay within the screen`);
+        assert.equal(await card.getAttribute('aria-label'), `Gift ${mine ? 'sent' : 'received'}: ${shape.name} gift, 37 coins`, `${label}: gift details remain accessible`);
+        assert.match(await card.innerText(), new RegExp(`Gift ${mine ? 'sent' : 'received'}[\\s\\S]*${shape.name} gift[\\s\\S]*37`, 'i'), `${label}: receipt shows its label, name and coins`);
+        assert.equal(await card.locator('button').count(), 0, `${label}: artwork has no added action buttons`);
         assert.deepEqual(layout.natural, { width: shape.width, height: shape.height });
         assert.ok(Math.abs(layout.image.width / layout.image.height - shape.width / shape.height) < .01, `${label}: original aspect ratio has no letterboxed image slot`);
         for (const edge of ['left', 'right']) {
@@ -135,7 +201,10 @@ async function receiptPreviewLayouts(browser, errors) {
         assert.ok(layout.image.bottom <= layout.title.top + 1, `${label}: name and coins stay beneath the artwork`);
         assert.ok(Math.abs(layout.card[mine ? 'right' : 'left'] - layout.stack[mine ? 'right' : 'left']) < 1, `${label}: message keeps its sender/recipient alignment`);
         if (mine) assert.ok(Math.abs(layout.card.right - layout.row.right) < 1, `${label}: sent gift stays on the right`);
-        if (!dark && width === 390) await page.screenshot({ path: path.join(out, `receipt-${mine ? 'sent' : 'received'}-${shape.name}-390.png`) });
+        if (!dark && width === 390) {
+          await card.scrollIntoViewIfNeeded();
+          await page.screenshot({ path: path.join(out, `receipt-${mine ? 'sent' : 'received'}-${shape.name}-390.png`) });
+        }
         results.push({ mine, dark, width, shape: shape.name, ...layout });
       }
     }
@@ -161,9 +230,10 @@ async function receiptPreviewLayouts(browser, errors) {
     assert.match(await quick(page, gifts[0]).innerText(), /37/, 'Quick row uses the real catalog price');
     assert.equal(await strip(page).getByText('99', { exact: true }).count(), 0, 'Reference demo prices are never fabricated');
     for (const dark of [false, true]) for (const width of [320, 390, 1280]) layouts.push(await geometry(page, width, dark));
+    await directQuickGiftFlow(browser, errors);
 
     // An uncertain native/server failure keeps one retry identity and creates no receipt.
-    await openQuick(page, gifts[1]);
+    await openPicker(page, gifts[1]);
     await sheet(page).getByRole('button', { name: 'Send gift', exact: true }).click();
     const attempt = await last(page, 'gift.send');
     assert.equal(attempt.to, host.id); assert.equal(attempt.gift, gifts[1].id); assert.equal(attempt.coins, gifts[1].coins); assert.ok(attempt.idempotencyKey);
@@ -195,7 +265,7 @@ async function receiptPreviewLayouts(browser, errors) {
     await receive(page, 'wallet.balance', { coins: 10000 });
 
     // Legacy send acknowledgment followed by canonical history must reconcile one transfer.
-    await openQuick(page, gifts[0]);
+    await openPicker(page, gifts[0]);
     await sheet(page).getByRole('button', { name: 'Send gift', exact: true }).click();
     const successful = await last(page, 'gift.send');
     const ack = { to: host.id, gift: gifts[0].id, idempotencyKey: successful.idempotencyKey, id: id(700), coins: gifts[0].coins, createdAt: at(2) };
@@ -207,7 +277,9 @@ async function receiptPreviewLayouts(browser, errors) {
     assert.equal(await page.locator('.zc-gift-card').count(), 1, 'Persisted canonical receipt replaces its legacy acknowledgment by transfer ID');
     const card = page.locator(`#zc-m-${canonical.id} .zc-gift-card`);
     await card.waitFor();
+    assert.equal(await card.getAttribute('aria-label'), 'Gift sent: Orbit Rose, 37 coins');
     assert.match(await card.innerText(), /Gift sent/i); assert.match(await card.innerText(), /Orbit Rose/); assert.match(await card.innerText(), /37/);
+    assert.equal(await card.locator('button').count(), 0, 'Sent gifts have no added action buttons');
     assert.equal(await card.locator('img').getAttribute('src'), gifts[0].mediaUrl);
     assert.equal(await card.locator('.zc-gift-icon>i').count(), 0, 'Receipt artwork has no crown overlay');
     assert.equal(await card.evaluate(node => node.querySelector('img').getBoundingClientRect().bottom <= node.querySelector('h3').getBoundingClientRect().top + 1), true, 'Portrait receipt artwork stays above its name and price');
@@ -216,6 +288,7 @@ async function receiptPreviewLayouts(browser, errors) {
     await receive(page, 'data.catalog', { ...catalog, gifts: gifts.map(gift => ({ ...gift, coins: gift.coins + 500, name: gift.name + ' new catalog' })) });
     await receive(page, 'data.thread', { with: host.id, canSend: true, messages: [...baseHistory, canonical] });
     assert.match(await card.innerText(), /Orbit Rose/); assert.doesNotMatch(await card.innerText(), /new catalog/, 'Historical receipts keep their saved catalog snapshot');
+    assert.equal(await card.getAttribute('aria-label'), 'Gift sent: Orbit Rose, 37 coins', 'Historical receipt accessibility details keep their saved catalog snapshot');
     assert.equal(await page.locator('#ti').inputValue(), 'Keep this draft while choosing gifts');
     assert.equal(await page.evaluate(() => S.bal), 10000, 'Gift acknowledgment does not invent a wallet debit');
     await page.screenshot({ path: path.join(out, 'sent-canonical-receipt.png') });
@@ -225,17 +298,27 @@ async function receiptPreviewLayouts(browser, errors) {
     await restored.locator(`#zc-m-${canonical.id} .zc-gift-card`).waitFor();
     assert.equal(await restored.locator('.zc-gift-card').count(), 1, 'Gift receipt survives a fresh app document/history read');
     assert.equal((await sent(restored, 'gift.send')).length, 0);
+    await restored.locator(`#zc-m-${canonical.id} .zc-gift-card img`).evaluate(image => image.decode());
+    await restored.screenshot({ path: path.join(out, 'sent-canonical-receipt-390.png') });
+    assert.match(await restored.locator('.zc-gift-card').innerText(), /Gift sent[\s\S]*Orbit Rose/i, 'Restored receipts keep their label and gift name');
+    assert.equal(await restored.locator('.zc-gift-card button').count(), 0);
     await receive(restored, 'data.catalog', { ...catalog, gifts: [] });
     assert.equal(await strip(restored).locator('button').count(), 0, 'An empty server catalog never invents quick gifts');
     assert.equal(await restored.getByRole('button', { name: 'Gift', exact: true }).isVisible(), true, 'Full gift action remains discoverable for an empty catalog');
+    assert.equal(await restored.locator('.zc-gift-card').getAttribute('aria-label'), 'Gift sent: Orbit Rose, 37 coins', 'Removing a gift from the catalog preserves its receipt accessibility details');
 
     // Host reception follows the existing policy: receive gifts, no member gifting controls.
     const incoming = receipt(711, 710, gifts[2], false, 2);
     const hostPage = await makePage(browser, errors, hostAccount, fan, [incoming]);
     const incomingCard = hostPage.locator(`#zc-m-${incoming.id} .zc-gift-card`);
-    await incomingCard.waitFor(); assert.match(await incomingCard.innerText(), /Gift received/i); assert.match(await incomingCard.innerText(), /Comet Party/);
+    await incomingCard.waitFor();
+    assert.equal(await incomingCard.getAttribute('aria-label'), 'Gift received: Comet Party, 149 coins');
+    assert.match(await incomingCard.innerText(), /Gift received/i); assert.match(await incomingCard.innerText(), /Comet Party/);
     assert.equal(await hostPage.locator('.zc-gift-strip').count(), 0, 'Host does not get member-only quick send controls');
     assert.equal(await hostPage.locator('.zc-gift-button').count(), 0, 'Host reception does not grant new gift-sending permission');
+    assert.equal(await incomingCard.locator('button').count(), 0, 'Received gifts add no host gifting actions');
+    await hostPage.evaluate(giftId => zcQuickGift(giftId), gifts[0].id);
+    assert.equal((await sent(hostPage, 'gift.send')).length, 0, 'Direct quick sending cannot bypass host gift restrictions');
     const realtime = { ...receipt(713, 712, gifts[3], false, 3), from: fan.id, name: fan.name };
     await receive(hostPage, 'chat.message', realtime);
     await receive(hostPage, 'gift.received', { id: id(712), from: fan.id, gift: gifts[3].name, giftId: gifts[3].id, giftName: gifts[3].name, coins: gifts[3].coins, emoji: gifts[3].emoji, mediaUrl: gifts[3].mediaUrl });
@@ -246,7 +329,7 @@ async function receiptPreviewLayouts(browser, errors) {
     await hostPage.screenshot({ path: path.join(out, 'host-received-receipts.png') });
     const receiptLayouts = await receiptPreviewLayouts(browser, errors);
     assert.deepEqual(errors, []);
-    fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify({ actualArtwork: realArt ? { path: realArtPath, bytes: realArt.length, width: 360, height: 640 } : null, layouts, receiptLayouts, checks: ['production bundle', 'native-edge fixtures only', '320/390/1280 light/dark', 'server artwork and prices', 'quick-select full picker', 'separate Gift action', 'no automatic spend', 'wallet failure and retry identity', 'persisted receipts', 'transfer deduplication', 'host reception', 'sent/received natural-aspect previews without side gaps'], pageErrors: errors }, null, 2));
-    console.log('PASS chat gifts: compact quick row, explicit server-priced sends, retry/deduplication, persisted receipts, and smaller bordered sent/received portrait/landscape/square previews at 320/390px in both themes.');
+    fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify({ actualArtwork: realArt ? { path: realArtPath, bytes: realArt.length, width: 360, height: 640 } : null, layouts, receiptLayouts, checks: ['production bundle', 'native-edge fixtures only', '320/390/1280 light/dark', 'server artwork and prices', 'bordered quick tiles and selected modal gift', 'direct quick send and explicit modal Send', 'wallet failure and retry identity', 'pending/blocked/host direct-send guards', 'persisted accessible receipt snapshots', 'transfer deduplication', 'host reception', 'artwork-only borderless sent/received natural-aspect previews without padding'], pageErrors: errors }, null, 2));
+    console.log('PASS chat gifts: bordered quick gifts with direct sending, selected modal borders and explicit Send, pending/wallet/blocked/host guards, retry/deduplication, and bordered sent/received receipts with name, coins and person at 320/390px in both themes.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

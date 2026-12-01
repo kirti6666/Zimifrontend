@@ -42,6 +42,7 @@ window.ZimiNavigation=(()=>{
     // A verification call owns its camera and server session. Back must not
     // dismiss the overlay while leaving that session running behind a screen.
     if(document.getElementById('zv-call')){appNotice('Use the call controls to decline or end your verification call.');return}
+    if(window.ZimiCallAlerts?.isOpen()){ZimiCallAlerts.close();return}
     if(document.getElementById('zr-link-overlay')){zrLinkDismiss();return}
     if(Home.giftTo){
       if(CoinUI.topup){CoinUI.topup=false;coinPaint()}

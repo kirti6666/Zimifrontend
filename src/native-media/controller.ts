@@ -38,13 +38,28 @@ const VIDEO_MAX_LEVEL = PROFILES.length - 1;
 const VIDEO_START_LEVEL = VIDEO_MAX_LEVEL;
 const RECEIVER_EVIDENCE_MS = 8000;
 const VIDEO_RECOVERY_DWELL_MS = 10000;
+// While media is not connected, unanswered SDP and ICE candidates are replayed
+// every CALL_RETRY_MS. A call that cannot connect or recover ends after
+// CALL_RECOVERY_LIMIT_MS instead of staying on "Connecting".
+const CALL_RETRY_MS = 3000;
+const CALL_RECOVERY_LIMIT_MS = 30000;
+// ICE restarts are only for a transport that reports failed/disconnected. A
+// slow first connection over a distant relay is still "new"/"checking"; a
+// restart then discards its relay allocations and checks and starts over.
+// Every restart also allocates new TURN relays from the account's quota.
+const ICE_RESTART_GAP_MS = 6000;
+const ICE_RESTART_LIMIT = 3;
+// TURN credentials from /calls/ice-servers are valid for an hour. Reuse them
+// for half that, so an answered call does not wait for another request.
+const ICE_CONFIG_TTL_MS = 30 * 60000;
 let callServiceSequence = 0;
+type IceServers = Awaited<ReturnType<typeof api.rtcConfig>>["iceServers"];
 type QualitySnapshot = {
   sampledAt: number; timestamp?: number; received?: number; lost?: number;
   sent?: number; frames?: number; encode?: number; delay?: number; bytes?: number;
   reports?: number; measurements?: number; remoteTimestamp?: number; fraction?: number; jitter?: number;
   freezes?: number; buffer?: number; emitted?: number; responses?: number; rtt?: number;
-  impairment?: number; impairedUntil?: number; latencyUntil?: number;
+  impairment?: number; impairedUntil?: number; latencyUntil?: number; warnUntil?: number;
 };
 const number = (value: unknown): number | undefined => typeof value === "number" && Number.isFinite(value) ? value : undefined;
 const increase = (value: unknown, before: unknown): number | undefined => {
@@ -59,7 +74,7 @@ type Session = {
   sentDescription?: NonNullable<Signal["description"]>; remoteOffer?: string; remoteAnswer?: string;
   queue: Promise<void>; started: Promise<void> | null;
   monitor?: ReturnType<typeof setInterval>; recovery?: ReturnType<typeof setTimeout>;
-  wasConnected?: boolean;
+  wasConnected?: boolean; restarts: number; restartedAt: number;
   recoveryStarted: number; sampling: boolean; level: number; tuned: number; target: number;
   poorSamples: number; goodSamples: number; downSamples: number; upSamples: number; changedAt: number; healthySince: number;
   stats: Map<string, QualitySnapshot>;
@@ -89,6 +104,26 @@ export function createNativeMedia(
   let earlySignals: Signal[] = [], beautyWanted = false, settings: BeautyCommand[] = [];
   let callService: { id: string; video: boolean; lease: string; ready: Promise<void> } | null = null;
   let beautyRequest: Promise<void> | null = null, beautyRevision = 0, beautyConfigured = false, beautyNeedsReset = false, processorTrack: MediaStreamTrack | null = null;
+  let iceCache: { servers: IceServers; until: number } | null = null, iceRequest: Promise<IceServers> | null = null, iceEpoch = 0;
+
+  /** Ringing prefetches the relay settings, so accepting does not add a server
+   * round trip before the offer. A sign-in change discards them. */
+  function iceServers(): Promise<IceServers> {
+    if (iceCache && iceCache.until > Date.now()) return Promise.resolve(iceCache.servers);
+    if (iceRequest) return iceRequest;
+    const epoch = iceEpoch;
+    const request = api.rtcConfig().then(config => {
+      if (!Array.isArray(config?.iceServers)) throw new Error("The server returned invalid video connection settings.");
+      if (epoch === iceEpoch) iceCache = { servers: config.iceServers, until: Date.now() + ICE_CONFIG_TTL_MS };
+      return config.iceServers;
+    });
+    iceRequest = request;
+    const settled = () => { if (iceRequest === request) iceRequest = null; };
+    request.then(settled, settled);
+    return request;
+  }
+  function prefetchIceServers() { if (!closed) void iceServers().catch(() => {}); }
+  function forgetIceServers() { iceEpoch++; iceCache = null; iceRequest = null; }
 
   function publish(next: Partial<NativeMediaState> = {}) {
     if (closed) return;
@@ -342,6 +377,15 @@ export function createNativeMedia(
     if (current.sentDescription) signal(current, { description: current.sentDescription });
     current.candidates.forEach(candidate => signal(current, { candidate }));
   }
+  /** Replays only what the other side can still be missing. An unanswered
+   * offer goes again; the callee answers that duplicate in receive(). After the
+   * descriptions are exchanged, only candidates can be outstanding. */
+  function retransmit(current: Session) {
+    const pc = current.pc;
+    if (!pc || !valid(current)) return;
+    if (current.initiator && pc.signalingState === "have-local-offer") { resend(current); return; }
+    current.candidates.forEach(candidate => signal(current, { candidate }));
+  }
   async function addCandidate(pc: RTCPeerConnection, candidate: Record<string, unknown>) {
     try { await pc.addIceCandidate(candidate); }
     catch { /* A late candidate can belong to the previous ICE generation. */ }
@@ -364,7 +408,7 @@ export function createNativeMedia(
   function recovered(current: Session) {
     const restarting = current.recoveryStarted > 0 || state.quality === "reconnecting";
     clearTimeout(current.recovery); current.recovery = undefined; current.recoveryStarted = 0;
-    current.wasConnected = true;
+    current.wasConnected = true; current.restarts = 0;
     if (restarting) {
       current.stats.clear(); current.poorSamples = current.goodSamples = current.upSamples = current.downSamples = 0;
       current.healthySince = 0;
@@ -379,16 +423,21 @@ export function createNativeMedia(
       current.recovery = undefined;
       if (!valid(current) || !current.pc) return;
       if (connected(current.pc)) return recovered(current);
-      if (Date.now() - current.recoveryStarted >= 30000) return failed(current, new Error(current.wasConnected
+      const now = Date.now();
+      if (now - current.recoveryStarted >= CALL_RECOVERY_LIMIT_MS) return failed(current, new Error(current.wasConnected
         ? "The media connection could not recover. Please reconnect."
         : "The call could not connect. Check your connection and try again."));
       const pc = current.pc;
-      const iceFailed = [pc.connectionState, pc.iceConnectionState].some(value => value === "failed" || value === "disconnected");
-      const restart = current.initiator && pc.signalingState === "stable" && (current.wasConnected || iceFailed || Date.now() - current.recoveryStarted >= 9000);
-      if (restart) enqueue(current, () => offer(current, true));
-      else enqueue(current, async () => resend(current));
+      const troubled = [pc.connectionState, pc.iceConnectionState].some(value => value === "failed" || value === "disconnected");
+      // Only the original offerer restarts, avoiding competing offers.
+      const restart = current.initiator && troubled && pc.signalingState === "stable" &&
+        current.restarts < ICE_RESTART_LIMIT && (!current.restartedAt || now - current.restartedAt >= ICE_RESTART_GAP_MS);
+      if (restart) {
+        current.restarts++; current.restartedAt = now;
+        enqueue(current, () => offer(current, true));
+      } else enqueue(current, async () => retransmit(current));
       recover(current);
-    }, 3000);
+    }, CALL_RETRY_MS);
   }
   async function sample(current: Session) {
     if (!valid(current) || !current.pc || current.sampling) return;
@@ -433,7 +482,7 @@ export function createNativeMedia(
         const intervalLoss = before && received !== undefined && lost !== undefined && packets >= 20 ? lost / packets : undefined;
         if (stat.type === "remote-inbound-rtp") {
           let impairedUntil = Number(before?.impairedUntil || 0), impairment = Number(before?.impairment || 0);
-          let latencyUntil = Number(before?.latencyUntil || 0);
+          let latencyUntil = Number(before?.latencyUntil || 0), warnUntil = Number(before?.warnUntil || 0);
           // A collection timestamp advances even when the last RTCP report did
           // not. Prefer actual feedback counters; packet/remote timestamps are
           // the fallback, even if an optional measurement marker stays at zero.
@@ -447,20 +496,25 @@ export function createNativeMedia(
               snapshot.jitter !== undefined && before.jitter !== undefined && snapshot.jitter !== before.jitter));
           const reset = !!before && ([ [snapshot.reports, before.reports], [snapshot.measurements, before.measurements],
             [snapshot.received, before.received], [snapshot.lost, before.lost] ].some(([value, previous]) => value !== undefined && previous !== undefined && value < previous));
-          if (reset) { impairedUntil = latencyUntil = impairment = 0; }
+          if (reset) { impairedUntil = latencyUntil = warnUntil = impairment = 0; }
           if (feedback && !reset) {
             const loss = Math.max(snapshot.fraction !== undefined && snapshot.fraction >= 0 && snapshot.fraction <= 1 ? snapshot.fraction : 0, intervalLoss || 0);
             impairment = loss > .2 || stat.jitter > .2 ? 2 : loss > .08 || stat.jitter > .08 ? 1 : 0;
             impairedUntil = impairment ? now + RECEIVER_EVIDENCE_MS : 0;
             latencyUntil = stat.roundTripTime >= 1.2 ? now + RECEIVER_EVIDENCE_MS : 0;
+            // The sender adapts from 80 ms of jitter, but video jitter of 80-200 ms
+            // is ordinary on mobile data and distant relays with no visible damage.
+            // Only real loss or severe jitter warns the person on a stable line.
+            const warn = loss > .08 || stat.jitter > .2;
+            warnUntil = warn ? now + RECEIVER_EVIDENCE_MS : 0;
             freshNetwork = freshOutgoing = true;
-            if (impairment || latencyUntil) freshPoor = true;
+            if (warn || latencyUntil) freshPoor = true;
             if (impairment) outgoingPoor = true;
             if (impairment > 1) outgoingSevere = true;
           }
-          if (impairedUntil > now) heldPoor = heldOutgoingPoor = true;
-          if (latencyUntil > now) heldPoor = true;
-          Object.assign(snapshot, { impairment, impairedUntil, latencyUntil });
+          if (impairedUntil > now) heldOutgoingPoor = true;
+          if (warnUntil > now || latencyUntil > now) heldPoor = true;
+          Object.assign(snapshot, { impairment, impairedUntil, latencyUntil, warnUntil });
         }
         if (stat.type === "inbound-rtp" && before && updated) {
           const freezes = increase(snapshot.freezes, before.freezes), emitted = increase(snapshot.emitted, before.emitted), buffer = increase(snapshot.buffer, before.buffer);
@@ -470,7 +524,9 @@ export function createNativeMedia(
             // Receiving a bad picture must not reduce the picture we send.
             // A decoder/render freeze can be local CPU work or startup. Treat
             // it as a network warning only with fresh jitter/packet evidence.
-            if ((intervalLoss || 0) > .08 || emitted && buffer !== undefined && buffer / emitted > .2 ||
+            // A relayed call holds ~200-400 ms in its jitter buffer by design;
+            // only a much deeper buffer means the picture is visibly delayed.
+            if ((intervalLoss || 0) > .08 || emitted && buffer !== undefined && buffer / emitted > .4 ||
               (freezes || 0) > 0 && stat.jitter > .08) freshPoor = true;
           }
         }
@@ -488,8 +544,11 @@ export function createNativeMedia(
             }
           }
           if (sent && sent >= 20 && delay !== undefined && delay / sent > .08) {
-            outgoingPoor = freshPoor = true;
+            // A short pacer queue (e.g. bandwidth ramp-up after a keyframe) only
+            // lowers the sent quality; a long one is also shown as a warning.
+            outgoingPoor = true;
             outgoingSevere ||= delay / sent > .2;
+            if (delay / sent > .2) freshPoor = true;
           }
         }
       });
@@ -581,10 +640,15 @@ export function createNativeMedia(
       pc: null, pending: earlySignals.filter(signal => signal.callId === callId), candidates: [], queue: Promise.resolve(), started: null,
       recoveryStarted: 0, sampling: false, level: VIDEO_START_LEVEL, tuned: -1, target: VIDEO_START_LEVEL,
       poorSamples: 0, goodSamples: 0, downSamples: 0, upSamples: 0, changedAt: 0, healthySince: 0, stats: new Map(),
+      restarts: 0, restartedAt: 0,
     };
     earlySignals = []; session = current;
     current.started = (async () => {
       try {
+        // Usually already cached from ringing; otherwise load it while the
+        // camera opens instead of after it. Awaited below.
+        const servers = iceServers();
+        servers.catch(() => {});
         // Preview capture does not change communication audio routing. An
         // accepted call owns the route/focus until its peer is retired.
         // prepare() reuses a live preview, or reacquires it when the web retry
@@ -597,10 +661,9 @@ export function createNativeMedia(
         await ensureCallService(callId, !current.voice);
         if (!valid(current)) return;
         startCallAudio(!current.voice);
-        const config = await api.rtcConfig();
+        const configured = await servers;
         if (!valid(current)) return;
-        if (!Array.isArray(config.iceServers)) throw new Error("The server returned invalid video connection settings.");
-        const pc = new RTCPeerConnection({ iceServers: config.iceServers, bundlePolicy: "max-bundle", rtcpMuxPolicy: "require" }); current.pc = pc;
+        const pc = new RTCPeerConnection({ iceServers: configured, bundlePolicy: "max-bundle", rtcpMuxPolicy: "require" }); current.pc = pc;
         local.getTracks().forEach(track => { if (!current.voice || track.kind === "audio") pc.addTrack(track, local); });
         pc.addEventListener("icecandidate", event => {
           if (!valid(current) || !event.candidate) return;
@@ -648,7 +711,7 @@ export function createNativeMedia(
         }
         case "connect": await connect(data); break;
         case "signal": receive(data as Signal); break;
-        case "config": result = await api.rtcConfig(); break;
+        case "config": result = { iceServers: await iceServers() }; break;
         case "stop": stop(); break;
         case "handoff": handoffCall = typeof data.callId === "string" ? data.callId : null; break;
         case "controls": controls(data.camera !== false, data.microphone !== false); break;
@@ -688,6 +751,7 @@ export function createNativeMedia(
       case "rtc.signal": receive(data as Signal); break;
       case "call.connected": case "verify.connected": void connect(data).catch(() => {}); break;
       case "call.created": {
+        prefetchIceServers();
         if (session) break;
         const callId = String(data.callId || ""), version = generation;
         expectedCall = callId;
@@ -704,7 +768,10 @@ export function createNativeMedia(
         }
         break;
       }
-      case "call.incoming": case "verify.incoming": if (!session) expectedCall = String(data.callId || ""); break;
+      case "call.incoming": case "verify.incoming":
+        prefetchIceServers();
+        if (!session) expectedCall = String(data.callId || "");
+        break;
       case "call.ended": case "verify.ended": {
         if (handoffCall && handoffCall === data.callId) {
           handoffCall = null;
@@ -713,7 +780,9 @@ export function createNativeMedia(
         break;
       }
       case "call.failed": if (!session || !data.callId || session.id === data.callId) stop(); break;
-      case "session.none": case "session.expired": stop(); break;
+      // TURN credentials name the signed-in account.
+      case "session.none": case "session.expired": forgetIceServers(); stop(); break;
+      case "session": case "auth.ok": forgetIceServers(); break;
       case "operation.error":
         if (data.action === "rtc.signal" && session?.pc && !connected(session.pc)) recover(session);
         break;

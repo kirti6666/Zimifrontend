@@ -5,14 +5,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright');
-const { ROUND, STRAIGHT } = require('./flat-corners.cjs');
+const { ROUND, STRAIGHT, CHAT_CORNERS } = require('./flat-corners.cjs');
 const root = path.resolve(__dirname, '..');
 const account = { user: { id:'507f1f77bcf86cd799439001', name:'Asha Sharma', role:'sender', serverRole:'user', hostStatus:'none', isVerifiedHost:false, isPhoneVerified:true, city:'Pune' }, verification:'none', requiresOnboarding:false };
 const settings = { profile:{...account.user,bio:'Here for good conversations.',languages:['Hindi','English'],maskedPhone:'+91 *******3210'},stats:{fans:17,following:5,giftsSent:4,giftsReceived:9},standing:{},preferences:{pushNotifications:false,matchCategory:null},privacy:{discoverable:true,showActivity:true,allowRequests:false},categories:['Music','Talk'],capabilities:{pushNotifications:false} };
 const receive = (page,type,data) => page.evaluate(message=>Native.receive(message),{type,data});
 const navigate = (page,view) => page.evaluate(view=>go(view),view);
 async function audit(page,label){
-  const state = await page.evaluate(({round,straight})=>{
+  const state = await page.evaluate(({round,straight,chatCorners})=>{
     // Coin packages keep the requested grid and pill geometry while sharing
     // the account palette and the app's standard Back button.
     const nodes=[document.documentElement,...document.querySelectorAll('body,body *')].filter(el=>el.getClientRects().length&&!el.closest('.zw-coins,.zw-page-header,.zw-checkout-footer'));
@@ -20,13 +20,16 @@ async function audit(page,label){
       const c=getComputedStyle(el),name=el.id||el.classList?.value||el.tagName;
       const homeRadius=el.matches('.zh-home.zh-dashboard .zh-creator-card')?'14px'
         :el.matches('.zh-home-toolbar>.zh-home-coins,.zh-home-toolbar .zh-home-coin-add')?'999px':null;
-      const radiusOK=homeRadius?c.borderRadius===homeRadius
+      const textCorners=chatCorners.find(([selector])=>el.matches(selector))?.[1];
+      const actualCorners=[c.borderTopLeftRadius,c.borderTopRightRadius,c.borderBottomRightRadius,c.borderBottomLeftRadius];
+      const radiusOK=textCorners?textCorners.every((radius,index)=>actualCorners[index]===`${radius}px`)
+        :homeRadius?c.borderRadius===homeRadius
         :c.borderRadius==='10px'||c.borderRadius==='999px'&&el.matches(round)||c.borderRadius==='0px'&&el.matches(straight);
       return [c.boxShadow!=='none'&&`${name}: shadow`,c.textShadow!=='none'&&`${name}: text shadow`,c.filter.includes('drop-shadow')&&`${name}: filter shadow`,!radiusOK&&`${name}: radius ${c.borderRadius}`].filter(Boolean);
     });
     const reference=document.querySelector('.zw-coins.zw-reference');
     return {wrong,canvas:getComputedStyle(document.querySelector('.app')).backgroundColor,overflow:document.documentElement.scrollWidth>innerWidth+1,coinMode:document.documentElement.classList.contains('zw-app'),reference:reference?{card:getComputedStyle(reference.querySelector('.zw-packs>button')).borderRadius,price:getComputedStyle(reference.querySelector('.zw-packs>button>b')).borderRadius,cta:getComputedStyle(reference.querySelector('.zw-buy')).borderRadius}:null};
-  },{round:ROUND,straight:STRAIGHT});
+  },{round:ROUND,straight:STRAIGHT,chatCorners:CHAT_CORNERS});
   assert.deepEqual(state.wrong,[],`${label}: flat corners, scoped reference geometry, and no shadows`);
   assert.equal(state.coinMode,!!state.reference,`${label}: coin layout class belongs only to the coin page`);
   assert.equal(state.canvas,'rgb(255, 255, 255)',`${label}: active light theme is retained on every page`);
@@ -70,6 +73,18 @@ async function audit(page,label){
         await audit(page,`${view} ${width}px`);
         if(width===390&&['profile','settings','coins'].includes(view))await page.screenshot({path:path.join(shots,`${view}.png`)});
       }
+    }
+    // The only private-chat corner exception is its grouped text bubble.
+    // Audit the real thread so the final flat layer cannot silently flatten it.
+    const peerId='507f1f77bcf86cd799439011';
+    await receive(page,'data.home',{hosts:[{id:peerId,name:'Mira North',role:'host',serverRole:'host',online:true}],stage:[],total:1,page:1,categories:[]});
+    await page.evaluate(id=>zcOpen(id),peerId);
+    await receive(page,'data.thread',{with:peerId,canSend:true,messages:Array.from({length:6},(_,index)=>({id:`flat-chat-${index}`,mine:index>=3,kind:'text',text:`Grouped message ${index+1}`,sequence:index+1,status:'read',createdAt:new Date(Date.now()-60000+index*5000).toISOString()}))});
+    await page.locator('.zc-text-bubble').first().waitFor();
+    for(const width of [320,390]){
+      await page.setViewportSize({width,height:844});
+      await audit(page,`grouped chat ${width}px`);
+      assert.equal(await page.locator('.zc-text-bubble').count(),6,'The grouped text exception is exercised on real message nodes');
     }
     await page.setViewportSize({width:390,height:844});
     await navigate(page,'settings');

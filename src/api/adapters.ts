@@ -417,19 +417,22 @@ export function chatGiftFrom(value: unknown): ChatGift | undefined {
 export function messageFrom(value: unknown, userId: string): Message {
   const message = record(value);
   const mine = idOf(message.senderId) === userId;
+  const readAt = typeof message.readAt === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)$/.test(message.readAt) && Number.isFinite(Date.parse(message.readAt)) &&
+    new Date(message.readAt.slice(0, 10) + "T00:00:00Z").toISOString().slice(0, 10) === message.readAt.slice(0, 10) ? message.readAt : undefined;
   const imageUrl = message.image && typeof message.image === "object" ? string(record(message.image).url) : "";
   const audio = message.audio && typeof message.audio === "object" ? record(message.audio) : undefined;
   const audioUrl = string(audio?.url), durationMs = finite(audio?.durationMs);
   const reply = message.reply && typeof message.reply === "object" ? record(message.reply) : undefined;
   const gift = message.kind === "gift" ? chatGiftFrom(message.gift) : undefined;
   return { id: idOf(message), mine, text: string(message.text), time: timeOf(message.createdAt), createdAt: string(message.createdAt),
+    ...(readAt ? { readAt } : {}),
     ...(Number.isSafeInteger(message.sequence) && Number(message.sequence) > 0 ? { sequence: Number(message.sequence) } : {}),
     ...(message.kind === "gift" && Number.isSafeInteger(message.orderAfterSequence) && Number(message.orderAfterSequence) >= 0 ? { orderAfterSequence: Number(message.orderAfterSequence) } : {}),
     ...(typeof message.clientId === "string" && message.clientId ? { clientId: message.clientId } : {}),
     ...(message.kind === "gift" ? { kind: "gift" as const, ...(gift ? { gift } : {}) } : audioUrl ? { kind: "voice" as const, audioUrl, ...(durationMs !== undefined ? { durationMs } : {}) } : imageUrl ? { kind: "image" as const, imageUrl } : { kind: "text" as const }), automated: message.automated === true,
     ...(message.editedAt ? { edited: true, editedAt: string(message.editedAt) } : {}), ...(message.deletedAt ? { deleted: true, deletedAt: string(message.deletedAt) } : {}),
     ...(reply ? { reply: { id: idOf(reply), mine: idOf(reply.senderId) === userId, text: string(reply.text), image: reply.image === true, ...(reply.voice === true ? { voice: true } : {}), deleted: reply.deleted === true } } : {}),
-    ...(mine ? { status: message.readAt ? "read" as const : "sent" as const } : {}) };
+    ...(mine ? { status: readAt ? "read" as const : "sent" as const } : {}) };
 }
 export function messagesFrom(value: unknown, userId: string): { messages: Message[]; readAt?: string; canSend?: boolean; sendDisabledReason?: string; hiddenIds?: string[] } {
   const data = record(value);

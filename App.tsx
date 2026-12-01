@@ -1,5 +1,5 @@
 import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, AppState, BackHandler, Keyboard, KeyboardAvoidingView, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, AppState, BackHandler, Keyboard, KeyboardAvoidingView, Pressable, StyleSheet, Text, View } from "react-native";
 import * as ScreenCapture from "expo-screen-capture";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
@@ -89,7 +89,7 @@ export default function App() {
     return () => request.abort();
   }, [priorityIncoming, startupReady, startupVisible, updates.state.status]);
   const content = updates.state.status === "allowed"
-    ? <AppContent priorityIncoming={priorityIncoming} startupCovered={startupVisible} onStartupReady={contentReady} onIncomingEvent={incoming.onEvent} onIncomingResult={incoming.onResult} />
+    ? <AppContent priorityIncoming={priorityIncoming} startupCovered={startupVisible} onStartupReady={contentReady} onIncomingEvent={incoming.onEvent} onIncomingResult={incoming.onResult} updateIssue={updates.state.error} updateChecking={updates.state.checking} onRetryUpdate={updates.check} />
     : <AppUpdateScreen {...updates} />;
   const gateSettled = updates.state.status === "required" || updates.state.status === "error";
   return <View style={{flex:1}}>
@@ -99,12 +99,15 @@ export default function App() {
   </View>;
 }
 
-export function AppContent({priorityIncoming=false,startupCovered=false,onStartupReady,onIncomingEvent,onIncomingResult}: {
+export function AppContent({priorityIncoming=false,startupCovered=false,onStartupReady,onIncomingEvent,onIncomingResult,updateIssue,updateChecking=false,onRetryUpdate}: {
   priorityIncoming?:boolean;
   startupCovered?:boolean;
   onStartupReady?:()=>void;
   onIncomingEvent?:(message:{type:string;data?:Record<string,unknown>})=>void;
   onIncomingResult?:(result:{callId:string;actionId:string;action:"open"|"answer";outcome:"handedOff"|"error"})=>void;
+  updateIssue?:string;
+  updateChecking?:boolean;
+  onRetryUpdate?:()=>void;
 }={}) {
   const cache = useMemo(() => readThemeCache(), []);
   const cached = cache.account?.theme ?? cache.default;
@@ -319,6 +322,12 @@ export function AppContent({priorityIncoming=false,startupCovered=false,onStartu
       <KeyboardShell fullScreen={fullScreen} style={[styles.safe, { backgroundColor: canvas }]} accessibilityElementsHidden={launchVisible} importantForAccessibility={launchVisible ? "no-hide-descendants" : "auto"}>
         <SafeAreaView edges={fullScreen ? [] : ["top", "right", "bottom", "left"]} style={[styles.safe, { backgroundColor: canvas }]}>
           <StatusBar style={fullScreen || theme === "dark" ? "light" : "dark"} />
+          {updateIssue && !priorityIncoming && !fullScreen && <View style={[styles.connectionNotice, { backgroundColor: palette.raised ?? canvas }]}>
+            <Text style={[styles.connectionText, { color: ink }]} accessibilityLiveRegion="polite">{updateIssue}</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Retry connection" accessibilityState={{ disabled: updateChecking, busy: updateChecking }} disabled={updateChecking} onPress={onRetryUpdate} style={styles.connectionRetry}>
+              {updateChecking ? <ActivityIndicator size="small" color={primary} /> : <Text style={[styles.connectionRetryText, { color: primary }]}>Retry</Text>}
+            </Pressable>
+          </View>}
           {failure || !page ? (
             <View style={styles.center}>
               <Text style={[styles.failTitle, { color: ink }]}>BinzoLive could not start</Text>
@@ -395,6 +404,10 @@ function KeyboardShell({ fullScreen = false, ...props }: ComponentProps<typeof K
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   web: { flex: 1 },
+  connectionNotice: { flexDirection: "row", alignItems: "center", gap: 12, paddingLeft: 20, paddingRight: 8, paddingVertical: 4 },
+  connectionText: { flex: 1, fontSize: 12, lineHeight: 18 },
+  connectionRetry: { minWidth: 56, minHeight: 44, alignItems: "center", justifyContent: "center" },
+  connectionRetryText: { fontSize: 12, fontWeight: "600" },
   center: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", padding: 24 },
   failTitle: { fontSize: 17, fontWeight: "700", marginBottom: 8 },
   failBody: { fontSize: 13, opacity: 0.7, textAlign: "center", marginBottom: 20 },

@@ -12,6 +12,15 @@ Android builds containing `BinzoMedia` use native WebRTC and the Facebetter Andr
 - Android authorization uses `/facebetter/auth/android` and its separate `FACEBETTER_ANDROID_LICENSE_FILE` setting or online Android license. Web-origin credentials are not used as Android fallbacks.
 - Native diagnostics distinguish unscaled camera textures, adapted incoming dimensions/timestamp FPS, output dimensions, total average/maximum frame cost and SDK cost. Camera pauses restart the measurement window instead of appearing as low processing FPS.
 
+## Call setup and recovery
+
+- Ringing (`call.created`, `call.incoming`, `verify.incoming`) loads `/calls/ice-servers` and both media paths reuse it for 30 minutes (the TURN credentials last an hour). Accepting no longer waits for that request; on Android it also loads while the camera opens. A sign-in change discards it.
+- Until media connects, every 3 seconds the caller replays an unanswered offer (the callee answers that duplicate without reapplying it) and both sides replay their ICE candidates. Nothing else is resent.
+- Only the caller restarts ICE, only when the transport reports `failed` or `disconnected`, at most 3 times per outage and at least 6 seconds apart. A slow first connection over the distant relay stays `checking`; restarting it threw away its relays and checks. A call that cannot connect or recover ends after 30 seconds.
+- TURN quota is per account (`user-quota` in `backend/deploy/vps/turnserver.conf`). Each restart allocates new relays, and an app killed mid-call leaves its relays alive for up to 10 minutes. When the quota was exhausted, coturn answered 486, the peer gathered no relay candidates and the call never connected.
+
+Measured on 28 November 2026 with the real Android controller in two Chromium peers, forced through the production relay (voice, relay-only, single runs): connect time went from 3.1 to 2.6 s normally and from 4.6 to 3.9 s with 0.7-1.5 s signaling delay. With the media path blocked for 20 s, the previous logic restarted ICE 5 times and used 12 relays per side, the whole per-account quota; the current logic used 2 and connected at about the same time. Not measured on phones or real carrier networks.
+
 ## Browser fallback controls
 
 - Preserve original camera capture and full framing. Effects start with a 480-pixel long edge and adapt between 240 and 720 pixels. Camera capture is not cropped or repeatedly reopened for quality changes.

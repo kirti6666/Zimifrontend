@@ -1,5 +1,10 @@
 package __PACKAGE__
 
+import android.animation.Animator
+import android.animation.Keyframe
+import android.animation.ObjectAnimator
+import android.animation.PropertyValuesHolder
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.Notification
 import android.app.NotificationManager
@@ -8,17 +13,30 @@ import android.app.Person
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.text.TextUtils
+import android.util.LruCache
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
-import android.widget.ImageButton
+import android.view.animation.DecelerateInterpolator
+import android.widget.ImageView
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.facebook.react.bridge.Arguments
@@ -27,6 +45,11 @@ import com.facebook.react.modules.core.DeviceEventManagerModule
 import org.json.JSONObject
 import java.lang.ref.WeakReference
 import java.util.UUID
+import java.io.ByteArrayOutputStream
+import java.net.URL
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import javax.net.ssl.HttpsURLConnection
 import expo.modules.notifications.notifications.model.Notification as ExpoNotification
 
 /** A native ringing surface and owner-bound navigation hints, never call authority. */
@@ -47,7 +70,8 @@ internal object BinzoIncomingCalls {
   private fun text(value: String?, fallback: String): String = value?.replace(Regex("[\\p{Cntrl}]"), " ")?.trim()?.take(100)?.takeIf { it.isNotEmpty() } ?: fallback
   private fun valid(context: Context, value: JSONObject, action: String = "open"): Boolean =
     BinzoNotifications.validCallAction(context, value.optString("callId"), value.optString("recipientId"), value.optString("expiresAt"), action)
-  private fun map(value: JSONObject): Map<String, Any> = listOf("actionId", "action", "recipientId", "callId", "expiresAt", "callerName", "callKind").associateWith { value.optString(it) }
+  private fun map(value: JSONObject): Map<String, Any> = listOf("actionId", "action", "recipientId", "callId", "expiresAt", "callerName", "callKind").associateWith { value.optString(it) } +
+    (BinzoNotificationPolicy.callerAvatarUrl(value.optString("callerAvatarUrl"))?.let { mapOf("callerAvatarUrl" to it) } ?: emptyMap())
   private fun emit(event: Map<String, Any>) {
     react?.get()?.takeIf { it.hasActiveReactInstance() }?.let { context ->
       runCatching { context.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java).emit(EVENT, Arguments.makeNativeMap(event)) }
@@ -62,6 +86,7 @@ internal object BinzoIncomingCalls {
     val value = JSONObject().put("recipientId", data["recipientId"]).put("callId", envelope.targetId).put("expiresAt", data["expiresAt"])
       .put("callerName", text(data["callerName"] ?: data["senderName"], "Incoming caller"))
       .put("callKind", if (data["callKind"] == "audio" || data["callKind"] == "voice") "audio" else "video")
+    BinzoNotificationPolicy.callerAvatarUrl(data["callerAvatarUrl"])?.let { value.put("callerAvatarUrl", it) }
     val store = prefs(context)
     val edit = store.edit()
     // Keep only a bounded set of live, validated call hints. No credentials or
@@ -131,27 +156,84 @@ internal object BinzoIncomingCalls {
     (value.optString("callId") + ":" + action).hashCode(), intent(context, value.optString("callId"), value.optString("recipientId"), action),
     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
-  fun notification(context: Context, notification: ExpoNotification): Notification? {
+  // A few recent caller photos, shared by the ringing notification and screen.
+  private val photos = LruCache<String, Bitmap>(4)
+  fun cachedPhoto(url: String?): Bitmap? = BinzoNotificationPolicy.callerAvatarUrl(url)?.let { synchronized(photos) { photos.get(it) } }
+  /** An optional caller picture: HTTPS only, at most three redirects, 1 MiB,
+   * sources up to 4096px decoded to at most 384px, all within [timeoutMs].
+   * Artwork never holds the receiver, ringtone or call controls. */
+  fun callerPhoto(context: Context, url: String?, timeoutMs: Long): Bitmap? {
+    val safe = BinzoNotificationPolicy.callerAvatarUrl(url) ?: return null
+    cachedPhoto(safe)?.let { return it }
+    val bitmap = runCatching { fetchPhoto(safe, SystemClock.elapsedRealtime() + timeoutMs) }.getOrNull() ?: return null
+    synchronized(photos) { photos.put(safe, bitmap) }
+    return bitmap
+  }
+  private fun fetchPhoto(initial: String, deadline: Long): Bitmap? {
+    var url = initial
+    repeat(4) {
+      if (Thread.currentThread().isInterrupted || SystemClock.elapsedRealtime() >= deadline) return null
+      val connection = URL(url).openConnection() as? HttpsURLConnection ?: return null
+      try {
+        val budget = (deadline - SystemClock.elapsedRealtime()).coerceIn(1, 1500).toInt()
+        connection.connectTimeout = budget; connection.readTimeout = budget; connection.instanceFollowRedirects = false
+        connection.setRequestProperty("Accept", "image/*")
+        val status = connection.responseCode
+        if (status in 300..399) {
+          val next = connection.getHeaderField("Location") ?: return null
+          url = BinzoNotificationPolicy.callerAvatarUrl(URL(URL(url), next).toExternalForm()) ?: return null
+        } else {
+          if (status != 200 || connection.contentLengthLong > 1_048_576 || connection.contentType?.substringBefore(';')?.trim()?.startsWith("image/") != true) return null
+          val bytes = connection.inputStream.use { input ->
+            val output = ByteArrayOutputStream(); val buffer = ByteArray(8192)
+            while (true) {
+              if (Thread.currentThread().isInterrupted || SystemClock.elapsedRealtime() >= deadline) return null
+              val count = input.read(buffer); if (count < 0) break
+              if (output.size() + count > 1_048_576) return null
+              output.write(buffer, 0, count)
+            }
+            output.toByteArray()
+          }
+          val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+          BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+          if (bounds.outWidth !in 1..4096 || bounds.outHeight !in 1..4096) return null
+          val options = BitmapFactory.Options().apply { inSampleSize = 1; while (maxOf(bounds.outWidth, bounds.outHeight) / inSampleSize > 384) inSampleSize *= 2 }
+          return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        }
+      } finally { connection.disconnect() }
+    }
+    return null
+  }
+  fun drawable(context: Context, name: String): Int = context.resources.getIdentifier(name, "drawable", context.packageName)
+
+  fun notification(context: Context, notification: ExpoNotification, photo: Bitmap? = null): Notification? {
     val value = remember(context, notification) ?: return null
     if (BinzoCallRinging.suppressed(value.optString("callId"))) return null
     BinzoNotifications.channel(context)
     val remaining = (BinzoNotificationPolicy.expiry(value.optString("expiresAt"))!! - System.currentTimeMillis()).coerceIn(1, 180_000)
     val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, BinzoNotifications.CHANNEL) else Notification.Builder(context)
-    val icon = context.resources.getIdentifier("notification_icon", "drawable", context.packageName).takeIf { it != 0 } ?: context.applicationInfo.icon
+    val icon = drawable(context, "notification_icon").takeIf { it != 0 } ?: context.applicationInfo.icon
     val open = pendingIntent(context, value, "open")
     val answer = pendingIntent(context, value, "answer")
     val decline = pendingIntent(context, value, "decline")
-    builder.setSmallIcon(icon).setContentTitle(value.optString("callerName"))
-      .setContentText(if (value.optString("callKind") == "audio") "Incoming voice call" else "Incoming video call")
+    val name = value.optString("callerName")
+    val video = value.optString("callKind") == "video"
+    val picture = photo ?: cachedPhoto(value.optString("callerAvatarUrl"))
+    builder.setSmallIcon(icon).setContentTitle(name)
+      .setContentText(if (video) "Incoming video call" else "Incoming voice call")
       .setContentIntent(open).setCategory(Notification.CATEGORY_CALL).setOngoing(true).setAutoCancel(false)
       .setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PRIVATE).setPriority(Notification.PRIORITY_MAX)
-      .setColor(Color.rgb(236, 7, 133))
-    if (Build.VERSION.SDK_INT >= 31) builder.setStyle(Notification.CallStyle.forIncomingCall(
-      Person.Builder().setName(value.optString("callerName")).setImportant(true).build(), decline, answer).setIsVideo(value.optString("callKind") == "video"))
-    else {
-      builder.addAction(Notification.Action.Builder(null, "Decline", decline).build())
-      builder.addAction(Notification.Action.Builder(null, "Answer", answer).build())
+      .setColor(Color.rgb(236, 7, 133)).setColorized(true)
+    picture?.let { builder.setLargeIcon(it) }
+    if (Build.VERSION.SDK_INT >= 31) {
+      // The caller's photo appears in the system call card when it arrived in time.
+      val person = Person.Builder().setName(name).setImportant(true).apply { picture?.let { setIcon(Icon.createWithBitmap(it)) } }.build()
+      builder.setStyle(Notification.CallStyle.forIncomingCall(person, decline, answer).setIsVideo(video))
+    } else {
+      val actionIcon = { resource: String -> drawable(context, resource).takeIf { it != 0 }?.let { Icon.createWithResource(context, it) } }
+      builder.addAction(Notification.Action.Builder(actionIcon("binzo_call_end"), "Decline", decline).build())
+      builder.addAction(Notification.Action.Builder(actionIcon(if (video) "binzo_videocam" else "binzo_call"), "Answer", answer).build())
     }
     // Android 14 can withhold this special access. The same CallStyle heads-up
     // notification and explicit actions remain usable without it.
@@ -164,12 +246,18 @@ internal object BinzoIncomingCalls {
   fun action(intent: Intent): String = intent.getStringExtra(ACTION)?.takeIf { it in setOf("answer", "decline") } ?: "open"
 }
 
-/** Draws before React/Expo/the WebView or update-network checks are started. */
+/** Draws before React/Expo/the WebView or update-network checks are started.
+ * A full-screen ring for a locked phone: the caller, animated ripples, and
+ * large Decline/Answer controls. Answer and Decline remain server-verified. */
 class BinzoIncomingCallActivity : Activity() {
   private val handler = Handler(Looper.getMainLooper())
   private var callId = ""
   private var recipient: String? = null
   private var decided = false
+  private val loader = Executors.newSingleThreadExecutor()
+  private var photoWork: Future<*>? = null
+  private var photoRevision = 0
+  private val motion = mutableListOf<Animator>()
   private val check = object : Runnable {
     override fun run() { if (BinzoIncomingCalls.current(this@BinzoIncomingCallActivity, callId, recipient) == null) finish() else handler.postDelayed(this, 500) }
   }
@@ -178,47 +266,153 @@ class BinzoIncomingCallActivity : Activity() {
     window.addFlags(WindowManager.LayoutParams.FLAG_SECURE or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true) }
     else window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
+    @Suppress("DEPRECATION") run { window.statusBarColor = TOP; window.navigationBarColor = BOTTOM }
     BinzoIncomingCalls.attach(this); showCall(intent)
   }
   override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); showCall(intent) }
   override fun onResume() { super.onResume(); handler.removeCallbacks(check); check.run() }
   override fun onPause() { handler.removeCallbacks(check); super.onPause() }
-  override fun onDestroy() { handler.removeCallbacks(check); BinzoIncomingCalls.detach(this); super.onDestroy() }
+  override fun onDestroy() { handler.removeCallbacks(check); cancelPhoto(); loader.shutdownNow(); stopMotion(); BinzoIncomingCalls.detach(this); super.onDestroy() }
   fun closeIfMatches(id: String?) { if (id == null || callId == id) finish() }
   private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-  private fun text(value: String, size: Float, color: Int = Color.WHITE) = TextView(this).apply {
-    text = value; textSize = size; setTextColor(color); gravity = Gravity.CENTER; fontFeatureSettings = "kern"; setPadding(dp(12), dp(6), dp(12), dp(6))
+  private fun label(value: String, size: Float, color: Int = Color.WHITE) = TextView(this).apply {
+    text = value; textSize = size; setTextColor(color); gravity = Gravity.CENTER; fontFeatureSettings = "kern"; setPadding(dp(12), dp(4), dp(12), dp(4))
+  }
+  private fun glyph(name: String, color: Int) = ImageView(this).apply {
+    val resource = BinzoIncomingCalls.drawable(this@BinzoIncomingCallActivity, name)
+    setImageResource(if (resource != 0) resource else android.R.drawable.sym_action_call); setColorFilter(color)
+    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+  }
+  private fun circle(color: Int, stroke: Int = 0, strokeColor: Int = 0) = GradientDrawable().apply {
+    shape = GradientDrawable.OVAL; setColor(color); if (stroke > 0) setStroke(stroke, strokeColor)
+  }
+  /** Looped motion is reserved for a ringing call; Android's animator scale
+   * (including "Remove animations") still applies to every animator here. */
+  private fun loop(target: View, delay: Long, duration: Long, vararg values: PropertyValuesHolder) {
+    ObjectAnimator.ofPropertyValuesHolder(target, *values).apply {
+      this.duration = duration; startDelay = delay; repeatCount = ValueAnimator.INFINITE; interpolator = DecelerateInterpolator()
+      motion.add(this); start()
+    }
+  }
+  private fun stopMotion() { motion.forEach { it.cancel() }; motion.clear() }
+  private fun pressable(view: View) {
+    view.setOnTouchListener { target, event ->
+      when (event.actionMasked) {
+        MotionEvent.ACTION_DOWN -> target.animate().scaleX(.92f).scaleY(.92f).setDuration(90).start()
+        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> target.animate().scaleX(1f).scaleY(1f).setDuration(160).start()
+      }
+      false
+    }
   }
   private fun showCall(intent: Intent) {
+    cancelPhoto(); stopMotion()
     callId = intent.getStringExtra(BinzoNotifications.CALL_ID) ?: ""; recipient = intent.getStringExtra(BinzoIncomingCalls.RECIPIENT); decided = false
     val value = BinzoIncomingCalls.current(this, callId, recipient) ?: run { finish(); return }
     val action = BinzoIncomingCalls.action(intent)
     if (action != "open") { select(action); return }
     BinzoIncomingCalls.queue(this, callId, recipient, "open")
-    val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(24), dp(40), dp(24), dp(36)); setBackgroundColor(Color.rgb(11, 20, 26)) }
-    root.addView(text("BinzoLive", 16f, Color.rgb(166, 184, 194)))
-    root.addView(text(if (value.optString("callKind") == "audio") "Incoming voice call" else "Incoming video call", 14f, Color.rgb(166, 184, 194)))
-    root.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+    val video = value.optString("callKind") != "audio"
     val name = value.optString("callerName")
-    val initials = name.split(Regex("\\s+")).filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1) }.uppercase()
-    root.addView(text(initials, 38f).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.rgb(41, 57, 65)) }; gravity = Gravity.CENTER }, LinearLayout.LayoutParams(dp(112), dp(112)))
-    root.addView(text(name, 29f).apply { setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(20) })
-    root.addView(text("Voice and video calls", 13f, Color.rgb(166, 184, 194)))
-    root.addView(View(this), LinearLayout.LayoutParams(1, 0, 1.4f))
-    val actions = LinearLayout(this).apply { gravity = Gravity.CENTER; orientation = LinearLayout.HORIZONTAL }
-    for ((actionName, title, color) in listOf(Triple("decline", "Decline", Color.rgb(220, 56, 72)), Triple("answer", "Answer", Color.rgb(30, 161, 108)))) {
-      val column = LinearLayout(this).apply { gravity = Gravity.CENTER; orientation = LinearLayout.VERTICAL }
-      column.addView(ImageButton(this).apply {
-        contentDescription = if (actionName == "answer") "Answer call" else "Decline call"; setImageResource(android.R.drawable.sym_action_call); setColorFilter(Color.WHITE)
-        if (actionName == "decline") rotation = 45f
-        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }; setPadding(dp(19), dp(19), dp(19), dp(19))
-        setOnClickListener { select(actionName) }
-      }, LinearLayout.LayoutParams(dp(72), dp(72)))
-      column.addView(text(title, 14f)); actions.addView(column, LinearLayout.LayoutParams(0, -2, 1f))
+    val root = FrameLayout(this).apply { background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(TOP, Color.rgb(28, 10, 30), BOTTOM)) }
+    // The caller's photo, softly blurred behind everything (Android 12+).
+    val backdrop = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0f; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+    root.addView(backdrop, FrameLayout.LayoutParams(-1, -1))
+    root.addView(View(this).apply { background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+      intArrayOf(Color.argb(120, 10, 6, 14), Color.argb(90, 10, 6, 14), Color.argb(235, 8, 8, 12))) }, FrameLayout.LayoutParams(-1, -1))
+    val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(24), dp(40), dp(24), dp(28)) }
+    root.addView(column, FrameLayout.LayoutParams(-1, -1))
+    root.setOnApplyWindowInsetsListener { _, insets ->
+      @Suppress("DEPRECATION") val top = insets.systemWindowInsetTop
+      @Suppress("DEPRECATION") val bottom = insets.systemWindowInsetBottom
+      column.setPadding(dp(24), dp(24) + top, dp(24), dp(20) + bottom); insets
     }
-    root.addView(actions, LinearLayout.LayoutParams(-1, -2))
-    root.addView(text("Open in app", 14f, Color.rgb(166, 184, 194)).apply { contentDescription = "Open incoming call in app"; isClickable = true; setOnClickListener { select("open") } }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(22) })
+    column.addView(label("BinzoLive", 13f, MUTED).apply { letterSpacing = .04f })
+    val chip = LinearLayout(this).apply {
+      orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(8), dp(14), dp(8))
+      background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.argb(40, 255, 255, 255)) }
+    }
+    val kindIcon = glyph(if (video) "binzo_videocam" else "binzo_call", Color.WHITE)
+    chip.addView(kindIcon, LinearLayout.LayoutParams(dp(18), dp(18)))
+    chip.addView(label(if (video) "Incoming video call" else "Incoming voice call", 15f).apply { setPadding(dp(8), 0, 0, 0) })
+    column.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(10) })
+    column.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+    // Caller identity with two expanding ripples, like a ringing phone.
+    val stage = FrameLayout(this).apply { clipChildren = false }
+    val face = dp(136)
+    for (delay in longArrayOf(0, 1200)) {
+      val ring = View(this).apply { background = circle(Color.argb(28, 255, 92, 170), dp(2), Color.argb(170, 255, 92, 170)); alpha = 0f }
+      stage.addView(ring, FrameLayout.LayoutParams(face, face, Gravity.CENTER))
+      loop(ring, delay, 2400, PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.6f), PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.6f), PropertyValuesHolder.ofFloat(View.ALPHA, .85f, 0f))
+    }
+    val initials = name.split(Regex("\\s+")).filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1) }.uppercase()
+    val avatar = FrameLayout(this).apply {
+      background = circle(Color.rgb(58, 38, 66), dp(3), Color.argb(200, 255, 255, 255)); clipToOutline = true; outlineProvider = ViewOutlineProvider.BACKGROUND
+      importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    avatar.addView(label(initials.ifEmpty { "B" }, 44f).apply { setTypeface(typeface, Typeface.BOLD) }, FrameLayout.LayoutParams(-1, -1))
+    val photo = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+    avatar.addView(photo, FrameLayout.LayoutParams(-1, -1))
+    stage.addView(avatar, FrameLayout.LayoutParams(face, face, Gravity.CENTER))
+    column.addView(stage, LinearLayout.LayoutParams(dp(236), dp(236)))
+    column.addView(label(name, 30f).apply { setTypeface(typeface, Typeface.BOLD); maxLines = 2; ellipsize = TextUtils.TruncateAt.END; if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true },
+      LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+    column.addView(label(if (video) "wants to video call you" else "wants to voice call you", 15f, MUTED))
+    column.addView(View(this), LinearLayout.LayoutParams(1, 0, 1.3f))
+    val actions = LinearLayout(this).apply { gravity = Gravity.CENTER; orientation = LinearLayout.HORIZONTAL }
+    actions.addView(control("decline", "Decline", Color.rgb(229, 72, 77), "binzo_call_end", false), LinearLayout.LayoutParams(0, -2, 1f))
+    actions.addView(control("answer", "Answer", Color.rgb(22, 163, 74), if (video) "binzo_videocam" else "binzo_call", true), LinearLayout.LayoutParams(0, -2, 1f))
+    column.addView(actions, LinearLayout.LayoutParams(-1, -2))
+    column.addView(label("Open BinzoLive", 14f, MUTED).apply { contentDescription = "Open the call in BinzoLive"; isClickable = true; isFocusable = true; setOnClickListener { select("open") } },
+      LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(16) })
     setContentView(root)
+    root.requestApplyInsets()
+    showPhoto(value.optString("callerAvatarUrl"), photo, backdrop)
+  }
+  /** One large round action with its label; Answer invites the tap with a halo and a ringing handset. */
+  private fun control(actionName: String, title: String, color: Int, icon: String, invite: Boolean): View {
+    val column = LinearLayout(this).apply { gravity = Gravity.CENTER_HORIZONTAL; orientation = LinearLayout.VERTICAL; clipChildren = false }
+    val holder = FrameLayout(this).apply { clipChildren = false }
+    val size = dp(76)
+    if (invite) {
+      val halo = View(this).apply { background = circle(color); alpha = 0f }
+      holder.addView(halo, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
+      loop(halo, 0, 1600, PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.45f), PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.45f), PropertyValuesHolder.ofFloat(View.ALPHA, .5f, 0f))
+    }
+    val button = FrameLayout(this).apply {
+      background = circle(color); isClickable = true; isFocusable = true
+      contentDescription = if (actionName == "answer") "Answer call" else "Decline call"
+      setOnClickListener { it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); select(actionName) }
+    }
+    val mark = glyph(icon, Color.WHITE)
+    button.addView(mark, FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER))
+    if (invite) loop(mark, 400, 1600, PropertyValuesHolder.ofKeyframe(View.ROTATION, Keyframe.ofFloat(0f, 0f), Keyframe.ofFloat(.08f, -14f),
+      Keyframe.ofFloat(.16f, 14f), Keyframe.ofFloat(.24f, -10f), Keyframe.ofFloat(.32f, 10f), Keyframe.ofFloat(.4f, 0f), Keyframe.ofFloat(1f, 0f)))
+    pressable(button)
+    holder.addView(button, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
+    column.addView(holder, LinearLayout.LayoutParams(dp(112), dp(112)))
+    column.addView(label(title, 14f).apply { setTypeface(typeface, Typeface.BOLD); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO })
+    return column
+  }
+  private fun cancelPhoto() { photoRevision++; photoWork?.cancel(true); photoWork = null }
+  private fun showPhoto(url: String, photo: ImageView, backdrop: ImageView) {
+    val apply = { bitmap: Bitmap ->
+      photo.setImageBitmap(bitmap)
+      if (Build.VERSION.SDK_INT >= 31) {
+        backdrop.setImageBitmap(bitmap); backdrop.setRenderEffect(RenderEffect.createBlurEffect(56f, 56f, Shader.TileMode.CLAMP))
+        backdrop.animate().alpha(.55f).setDuration(240).start()
+      }
+    }
+    BinzoIncomingCalls.cachedPhoto(url)?.let { apply(it); return }
+    if (BinzoNotificationPolicy.callerAvatarUrl(url) == null) return
+    val revision = photoRevision; val expectedCall = callId; val expectedOwner = recipient
+    photoWork = loader.submit {
+      val bitmap = BinzoIncomingCalls.callerPhoto(this, url, 4000) ?: return@submit
+      handler.post {
+        // Cached pictures are shared with the notification, so a stale result is dropped, never recycled.
+        if (revision == photoRevision && !isFinishing && !isDestroyed && callId == expectedCall && recipient == expectedOwner &&
+          BinzoIncomingCalls.current(this, expectedCall, expectedOwner) != null) apply(bitmap)
+      }
+    }
   }
   private fun select(action: String) {
     if (decided || !BinzoIncomingCalls.queue(this, callId, recipient, action)) { if (!decided) finish(); return }
@@ -229,5 +423,10 @@ class BinzoIncomingCallActivity : Activity() {
     BinzoNotifications.closeRing(this, callId)
     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     startActivity(launch); finish()
+  }
+  private companion object {
+    val TOP = Color.rgb(78, 12, 54)
+    val BOTTOM = Color.rgb(8, 8, 12)
+    val MUTED = Color.argb(190, 255, 255, 255)
   }
 }

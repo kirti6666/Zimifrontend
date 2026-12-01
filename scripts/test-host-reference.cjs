@@ -177,13 +177,13 @@ const status = { rate: 50, tier: 2, earnedCoins: 180000, next: { tier: 3, rate: 
     await receive('call.incoming', { callId: 'incoming-reference', from: { id: 'member', name: 'Imran Q.', city: 'Bhopal', level: 20 }, voice: true, rate: 50, entryFee: 60, feeHoldSeconds: 60 });
     assert.equal(await page.locator('.accept [data-icon="ph"]').count(), 1, 'Voice calls show a phone accept action');
     await page.screenshot({ path: path.join(artifacts, 'host-incoming-light.png') });
-    await button('Accept').click();
-    assert.equal(await button('Accept').isDisabled(), true, 'Accept stays pending while media prepares');
-    assert.equal(await page.getByRole('status', { name: '' }).filter({ hasText: 'Preparing your private call' }).count(), 1);
+    await button('Answer').click();
+    assert.equal(await button('Answer').isDisabled(), true, 'Answer stays pending while media prepares');
+    assert.equal(await page.getByRole('status', { name: '' }).filter({ hasText: 'Preparing your microphone' }).count(), 1);
     await page.evaluate(() => __resolveCapture());
     await page.waitForFunction(() => __sent.some(m => m.type === 'call.accept' && m.data.callId === 'incoming-reference'));
     await receive('call.failed', { message: 'Please retry this call' });
-    assert.equal(await button('Accept').isDisabled(), false, 'Failed acceptance can be retried');
+    assert.equal(await button('Answer').isDisabled(), false, 'Failed acceptance can be retried');
     await button('Decline').click();
     await button('Go offline').click();
     assert.equal(await page.evaluate(() => S.v), 'waiting', 'Going offline also waits for acknowledgment');

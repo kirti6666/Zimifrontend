@@ -5,6 +5,7 @@ import { SUPPORT_CATEGORIES, SUPPORT_STATUSES } from "./api/support";
 import { officialCursor, officialMessageId } from "./api/official";
 import { validNativeMediaLayout, validNativeMediaRequest } from "./native-media/protocol";
 import { validPayoutKycInput, validPayoutQuoteProof } from "./payout-verification";
+import { validCallAlertSetting } from "./call-alerts";
 
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -88,7 +89,8 @@ export function parseWebMessage(raw: string): WebMessage | null {
     case "call.nativeResult": valid = typeof d.callId === "string" && /^[a-f\d]{24}$/i.test(d.callId) && typeof d.actionId === "string" && /^[A-Za-z0-9._:-]{1,160}$/.test(d.actionId) && (d.action === "open" || d.action === "answer") && (d.outcome === "handedOff" || d.outcome === "error") && Object.keys(d).every(key=>["callId","actionId","action","outcome"].includes(key)); break;
     case "app.exit.request": case "app.launched": valid = Object.keys(d).length === 0; break;
     case "session.resume": case "data.reload": case "auth.logout": valid = true; break;
-    case "connection.check": case "wallet.load": case "transactions.load": case "push.enable": valid = Object.keys(d).length === 0; break;
+    case "connection.check": case "wallet.load": case "transactions.load": case "push.enable": case "callAlerts.load": valid = Object.keys(d).length === 0; break;
+    case "callAlerts.open": valid = validCallAlertSetting(d.kind) && Object.keys(d).every(key => key === "kind"); break;
     case "permissions.load": case "permissions.request": case "permissions.settings": case "permissions.cancel":
       valid = Number.isSafeInteger(d.requestId) && Number(d.requestId) > 0 && Object.keys(d).every(key => key === "requestId"); break;
     case "beauty.auth": valid = Number.isSafeInteger(d.requestId) && Number(d.requestId) > 0 &&
@@ -207,6 +209,9 @@ export function parseWebMessage(raw: string): WebMessage | null {
     case "chat.open": valid = identifier(d.with) && (d.background === undefined || boolean(d.background)) && (d.knownIds === undefined || (Array.isArray(d.knownIds) && d.knownIds.length <= 200 && d.knownIds.every(id => typeof id === "string" && /^[a-f\d]{24}$/i.test(id)) && new Set(d.knownIds).size === d.knownIds.length)) && Object.keys(d).every(key => ["with", "background", "knownIds"].includes(key)); break;
     case "chat.activity": valid = identifier(d.with) && boolean(d.active) && Object.keys(d).every(key => ["with", "active"].includes(key)); break;
     case "chat.typing": valid = identifier(d.to) && boolean(d.typing) && Object.keys(d).every(key => ["to", "typing"].includes(key)); break;
+    case "chat.read": valid = identifier(d.with) && Array.isArray(d.messageIds) && d.messageIds.length > 0 && d.messageIds.length <= 100 &&
+      d.messageIds.every(value => typeof value === "string" && /^[a-f\d]{24}$/i.test(value)) && new Set(d.messageIds).size === d.messageIds.length &&
+      Object.keys(d).every(key => ["with", "messageIds"].includes(key)); break;
     case "chats.reload": valid = d.page === undefined || (Number.isInteger(d.page) && Number(d.page) >= 1 && Number(d.page) <= 10000); break;
     case "chats.readAll": valid = true; break;
     case "chat.send": valid = identifier(d.to) && text(d.text, 4000) && (d.inCall === undefined || boolean(d.inCall)) && (d.replyTo === undefined || identifier(d.replyTo)) && (d.clientId === undefined || voiceClientId(d.clientId)); break;
