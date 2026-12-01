@@ -9,6 +9,7 @@ interface NativePush {
   setAccount(accountId: string | null, enabled: boolean, categories: Record<string, boolean>): Promise<void>;
   dismissCall(callId: string | null): Promise<void>;
   setActiveConversation?(accountId: string | null, peerId: string | null): Promise<void>;
+  releaseLockScreenCall?(callId: string | null): void;
 }
 const native = Platform.OS === "android" ? NativeModules?.BinzoNotifications as NativePush | undefined : undefined;
 const validId = (id: string) => /^[a-f\d]{24}$/i.test(id);
@@ -36,6 +37,11 @@ export async function syncPushAccount(accountId: string | null, preferences?: Pr
 }
 export async function dismissIncomingCallNotification(callId?: string): Promise<void> {
   if (native && (callId === undefined || validId(callId))) await native.dismissCall(callId ?? null);
+}
+/** A call answered on a locked phone showed the app over the lock screen; when
+ * that call ends (or never starts) the lock screen covers the app again. */
+export function releaseLockScreenCall(callId?: string): void {
+  if (native?.releaseLockScreenCall && (callId === undefined || validId(callId))) native.releaseLockScreenCall(callId ?? null);
 }
 /** Ephemeral screen context only; never persist it across process restarts. */
 export async function syncPushConversation(accountId: string | null, peerId: string | null): Promise<void> {

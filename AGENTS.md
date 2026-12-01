@@ -254,6 +254,14 @@ keeps it identical to the original Next.js version.
   battery and manufacturer auto-launch settings: once a week on Home when
   something needs fixing, once a day when a host goes online, and from
   Notification preferences.
+  Answer or Open on a locked phone shows the app over the lock screen straight
+  into that call (`BinzoIncomingCalls.showOverLockScreen`, wired into
+  `MainActivity` by `plugins/with-notifications.js`; without a PIN/pattern the
+  keyguard is dismissed). Only the live call queued by the native ring screen
+  qualifies, and Decline never shows the app. The lock screen returns when no
+  call remains (`liveCalls` in `src/bridge.ts`; a call-waiting `switch` ending
+  keeps it), when the answered call fails before connecting, or when the app
+  leaves the screen.
 - Outgoing calls (`dial` and `dialback`, both drawn by `vDial`) play a ringback
   tone drawn with Web Audio (`web/call-ringback.js`, no sound file) only while
   that screen shows and the app is in the foreground; any other view silences

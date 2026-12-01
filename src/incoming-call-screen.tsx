@@ -8,7 +8,7 @@ import { api } from "./api/endpoints";
 import { getSessionVersion, getToken } from "./session";
 import { ApiError } from "./api/client";
 import { beginUpdateActivity } from "./app-update-activity";
-import { dismissIncomingCallNotification } from "./native-push-notifications";
+import { dismissIncomingCallNotification, releaseLockScreenCall } from "./native-push-notifications";
 import { releaseVerifiedIncomingRinging, startVerifiedIncomingRinging, stopIncomingRinging } from "./call-ringing";
 import type { UpdateState } from "./app-update-controller";
 import { clearIncomingCallAction, getIncomingCallAction, getVerifiedIncomingCall, onIncomingCallAction, requestIncomingCallAction, retryIncomingCallAction, setVerifiedIncomingCall, startIncomingCallActions, type NativeCallAction } from "./incoming-call-actions";
@@ -45,6 +45,8 @@ export function useIncomingCall(state: UpdateState) {
     const finish = () => {
       if (!applicable()) return;
       void dismissIncomingCallNotification(selected.callId);
+      // Declined or no longer joinable: nothing to show over the lock screen.
+      releaseLockScreenCall(selected.callId);
       clearIncomingCallAction(selected.actionId);
     };
     const check = async (fresh=false) => {
@@ -76,19 +78,21 @@ export function useIncomingCall(state: UpdateState) {
     const selected = getIncomingCallAction();
     if (!selected) return;
     if (message.type === "session" && (message.data?.user as { id?: string } | undefined)?.id !== selected.recipientId || ["session.none", "session.expired"].includes(message.type)) {
-      clearIncomingCallAction(selected.actionId); return;
+      releaseLockScreenCall(selected.callId); clearIncomingCallAction(selected.actionId); return;
     }
     if (["call.connected", "call.created", "verify.connected"].includes(message.type) && message.data?.callId !== selected.callId) {
       clearIncomingCallAction(selected.actionId); return;
     }
     if (message.data?.callId !== selected.callId) return;
+    // The answered call ended or failed before connecting: nothing to show over the lock screen.
+    if (message.type === "call.ended" || message.type === "call.failed") releaseLockScreenCall(selected.callId);
     if (["call.connected", "call.ended", "call.failed"].includes(message.type) || message.type === "call.nativeResult" && message.data?.actionId === selected.actionId && message.data?.action === selected.action) clearIncomingCallAction(selected.actionId);
   }, []);
   const onResult = useCallback((result: NativeResult) => onEvent({ type: "call.nativeResult", data: result }), [onEvent]);
   return { action, verified, error, onEvent, onResult,
     choose: (choice: "answer" | "decline") => { if (action) { stopIncomingRinging(action.callId);requestIncomingCallAction(action.actionId, choice); } },
     retry: () => { if(action)retryIncomingCallAction(action.actionId);setRetry(value => value + 1); },
-    close: () => { if (action) clearIncomingCallAction(action.actionId); },
+    close: () => { if (action) { releaseLockScreenCall(action.callId); clearIncomingCallAction(action.actionId); } },
   };
 }
 

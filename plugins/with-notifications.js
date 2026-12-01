@@ -1,6 +1,17 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { withAndroidManifest, withMainApplication, withDangerousMod, withAppBuildGradle } = require('expo/config-plugins');
+const { withAndroidManifest, withMainActivity, withMainApplication, withDangerousMod, withAppBuildGradle } = require('expo/config-plugins');
+// A call answered or opened on a locked phone shows the app over the lock
+// screen for that call (cold start: onCreate; warm singleTask: onNewIntent).
+const LOCK_SCREEN_HOOK = 'BinzoIncomingCalls.showOverLockScreen(this, intent)';
+function configureMainActivity(source) {
+  if (source.includes(LOCK_SCREEN_HOOK)) return source;
+  const create = /super\.onCreate\((?:null|savedInstanceState)\)\n(\s*)\}/;
+  if (!create.test(source) || /override fun onNewIntent\(/.test(source))
+    throw new Error('Lock-screen calls require the Kotlin MainActivity onCreate without its own onNewIntent.');
+  return source.replace(create, (line, indent) => `${line.slice(0, line.lastIndexOf('\n'))}\n    ${LOCK_SCREEN_HOOK}\n${indent}}\n\n` +
+    `  override fun onNewIntent(intent: android.content.Intent) {\n    super.onNewIntent(intent)\n    ${LOCK_SCREEN_HOOK}\n  }`);
+}
 function configureGradle(source) {
   if (source.includes('// Binzo notification delegate dependencies')) return source;
   // Match the existing, pinned Expo 57 implementation dependencies; these are
@@ -64,7 +75,11 @@ const NATIVE_DRAWABLES = ['binzo_call.xml','binzo_call_end.xml','binzo_videocam.
 module.exports = config => {
   config = withAndroidManifest(config, mod => { configureManifest(mod.modResults.manifest);return mod; });
   config = withMainApplication(config, mod => { mod.modResults.contents = registerPackage(mod.modResults.contents);return mod; });
+  config = withMainActivity(config, mod => {
+    if (mod.modResults.language !== 'kt') throw new Error('Lock-screen calls require a Kotlin MainActivity.');
+    mod.modResults.contents = configureMainActivity(mod.modResults.contents);return mod;
+  });
   config = withAppBuildGradle(config, mod => { mod.modResults.contents = configureGradle(mod.modResults.contents);return mod; });
   return withDangerousMod(config, ['android', async mod => { writeNativeFiles(mod.modRequest.projectRoot, mod.modRequest.platformProjectRoot, mod.android.package);return mod; }]);
 };
-Object.assign(module.exports, { registerPackage, configureManifest, configureGradle, writeNativeFiles, AUTOSTART_PACKAGES, NATIVE_FILES, NATIVE_DRAWABLES });
+Object.assign(module.exports, { registerPackage, configureManifest, configureMainActivity, configureGradle, writeNativeFiles, AUTOSTART_PACKAGES, NATIVE_FILES, NATIVE_DRAWABLES });

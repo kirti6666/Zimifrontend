@@ -6,6 +6,8 @@ import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
 import android.animation.ValueAnimator
 import android.app.Activity
+import android.app.Application
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -244,6 +246,54 @@ internal object BinzoIncomingCalls {
       BinzoNotifications.timeout(context, value.optString("callId"), remaining) }
   }
   fun action(intent: Intent): String = intent.getStringExtra(ACTION)?.takeIf { it in setOf("answer", "decline") } ?: "open"
+
+  /** Extra on the app launch from the ringing screen: the call it was answered or opened for. */
+  const val OVER_LOCK = "binzo.overLockScreen"
+  private var lockedCall: WeakReference<Activity>? = null
+  private var lockedCallId: String? = null
+  private var lockedWatch: Application.ActivityLifecycleCallbacks? = null
+
+  /** A call answered or opened on a locked phone opens the app over the lock
+   * screen, straight into that call, like the phone app. Without a PIN,
+   * pattern or biometric lock the keyguard is dismissed outright. Only the
+   * live call queued by the ringing screen qualifies, and the rest of the app
+   * is never readable while locked: the keyguard returns when the call ends
+   * or the app leaves the screen (Home, power button). */
+  fun showOverLockScreen(activity: Activity, intent: Intent?) {
+    val id = intent?.getStringExtra(OVER_LOCK) ?: return
+    intent.removeExtra(OVER_LOCK)
+    if (!BinzoNotificationPolicy.validId(id) || pending(activity)?.get("callId") != id) return
+    val keyguard = activity.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return
+    if (!keyguard.isKeyguardLocked) return
+    releaseNow()
+    showWhenLocked(activity, true)
+    if (Build.VERSION.SDK_INT >= 26 && !keyguard.isKeyguardSecure) keyguard.requestDismissKeyguard(activity, null)
+    lockedCall = WeakReference(activity); lockedCallId = id
+    lockedWatch = object : Application.ActivityLifecycleCallbacks {
+      override fun onActivityStopped(stopped: Activity) { if (stopped === lockedCall?.get()) releaseNow() }
+      override fun onActivityDestroyed(destroyed: Activity) { if (destroyed === lockedCall?.get()) releaseNow() }
+      override fun onActivityCreated(created: Activity, state: Bundle?) {}
+      override fun onActivityStarted(started: Activity) {}
+      override fun onActivityResumed(resumed: Activity) {}
+      override fun onActivityPaused(paused: Activity) {}
+      override fun onActivitySaveInstanceState(saved: Activity, state: Bundle) {}
+    }.also { activity.application.registerActivityLifecycleCallbacks(it) }
+  }
+  /** Ends the lock-screen exception for [callId], or for any call when null. */
+  fun releaseLockScreen(callId: String?) { main.post { if (callId == null || callId == lockedCallId) releaseNow() } }
+  private fun releaseNow() {
+    val activity = lockedCall?.get()
+    lockedWatch?.let { watch -> activity?.application?.unregisterActivityLifecycleCallbacks(watch) }
+    lockedWatch = null; lockedCall = null; lockedCallId = null
+    if (activity != null && !activity.isDestroyed) showWhenLocked(activity, false)
+  }
+  private fun showWhenLocked(activity: Activity, show: Boolean) {
+    if (Build.VERSION.SDK_INT >= 27) { activity.setShowWhenLocked(show); activity.setTurnScreenOn(show) }
+    else {
+      @Suppress("DEPRECATION") val flags = WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+      if (show) activity.window.addFlags(flags) else activity.window.clearFlags(flags)
+    }
+  }
 }
 
 /** Draws before React/Expo/the WebView or update-network checks are started.
@@ -422,6 +472,9 @@ class BinzoIncomingCallActivity : Activity() {
     val launch = packageManager.getLaunchIntentForPackage(packageName) ?: run { finish(); return }
     BinzoNotifications.closeRing(this, callId)
     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    // Answer/Open on a locked phone must show the call itself, not a lock
+    // screen with the app (and its camera) stuck behind it. Decline stays hidden.
+    if (action != "decline") launch.putExtra(BinzoIncomingCalls.OVER_LOCK, callId)
     startActivity(launch); finish()
   }
   private companion object {

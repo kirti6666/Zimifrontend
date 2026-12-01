@@ -10,7 +10,7 @@ const plugin = require('../plugins/with-notifications');
 const root = path.resolve(__dirname, '..'), owner = '507f1f77bcf86cd799439011', call = '507f1f77bcf86cd799439012';
 const plain = value => JSON.parse(JSON.stringify(value));
 function wrapper(osName = 'android', available = true, prepare = true) {
-  const calls = [], native = { protocol: 'binzo.push.v1', ...(prepare ? { prepareAccount: async id => calls.push(['prepare', id]) } : {}), setAccount: async (...args) => calls.push(['account', ...plain(args)]), setActiveConversation: async (...args) => calls.push(['conversation', ...plain(args)]), dismissCall: async id => calls.push(['dismiss', id]) };
+  const calls = [], native = { protocol: 'binzo.push.v1', ...(prepare ? { prepareAccount: async id => calls.push(['prepare', id]), releaseLockScreenCall: id => calls.push(['release', id]) } : {}), setAccount: async (...args) => calls.push(['account', ...plain(args)]), setActiveConversation: async (...args) => calls.push(['conversation', ...plain(args)]), dismissCall: async id => calls.push(['dismiss', id]) };
   const cache = new Map();
   const load = relative => {
     const filename = path.resolve(root, relative);if (cache.has(filename)) return cache.get(filename).exports;
@@ -62,6 +62,22 @@ function jar(group, artifact, version) {
   assert.equal(incoming['android:showWhenLocked'], 'true');assert.equal(incoming['android:turnScreenOn'], 'true');assert.equal(incoming['android:excludeFromRecents'], 'true');
   const application = plugin.registerPackage('PackageList(this).packages.apply {\n}');assert.equal(plugin.registerPackage(application), application);
   const gradle = plugin.configureGradle('dependencies {}');assert.equal(plugin.configureGradle(gradle), gradle);
+  // A call answered on a locked phone shows the app over the lock screen for that call only.
+  h.api.releaseLockScreenCall(call);assert.deepEqual(h.calls.at(-1), ['release', call]);
+  h.api.releaseLockScreenCall();assert.deepEqual(h.calls.at(-1), ['release', null]);
+  const released = h.calls.length;h.api.releaseLockScreenCall('invalid');assert.equal(h.calls.length, released, 'Malformed call IDs never reach native');
+  assert.doesNotThrow(() => legacy.api.releaseLockScreenCall(call), 'Older native modules without the method are ignored');
+  const template = 'class MainActivity : ReactActivity() {\n  override fun onCreate(savedInstanceState: Bundle?) {\n    SplashScreenManager.registerOnActivity(this)\n    super.onCreate(null)\n  }\n\n  override fun getMainComponentName(): String = "main"\n}\n';
+  const activity = plugin.configureMainActivity(template);
+  assert.equal(plugin.configureMainActivity(activity), activity, 'MainActivity wiring is idempotent');
+  assert.equal(activity.split('BinzoIncomingCalls.showOverLockScreen(this, intent)').length - 1, 2, 'Cold (onCreate) and warm (onNewIntent) launches are both handled');
+  assert.match(activity, /super\.onCreate\(null\)\n    BinzoIncomingCalls\.showOverLockScreen\(this, intent\)\n  \}/);
+  assert.match(activity, /override fun onNewIntent\(intent: android\.content\.Intent\) \{\n    super\.onNewIntent\(intent\)\n    BinzoIncomingCalls\.showOverLockScreen/);
+  assert.throws(() => plugin.configureMainActivity('class MainActivity : ReactActivity() {}'), /onCreate/, 'An unexpected template fails the build instead of silently skipping');
+  const kotlinCalls = fs.readFileSync(path.join(root, 'plugins/android/BinzoIncomingCalls.kt'), 'utf8');
+  assert.match(kotlinCalls, /if \(action != "decline"\) launch\.putExtra\(BinzoIncomingCalls\.OVER_LOCK, callId\)/, 'Only Answer/Open launches over the lock screen');
+  assert.match(kotlinCalls, /pending\(activity\)\?\.get\("callId"\) != id\) return/, 'Only the live call queued by the ringing screen can show over the lock screen');
+  assert.match(kotlinCalls, /onActivityStopped\(stopped: Activity\) \{ if \(stopped === lockedCall\?\.get\(\)\) releaseNow\(\) \}/, 'Leaving the app returns the lock screen');
   // The direct native foreground path relies on Expo not also presenting these
   // envelopes. An Expo upgrade changing that contract needs deliberate review.
   const expoHandler = fs.readFileSync(path.join(root, 'node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/notifications/handling/NotificationsHandler.kt'), 'utf8');

@@ -270,6 +270,10 @@ class BinzoNotificationsModule(context: ReactApplicationContext) : ReactContextB
     try { BinzoNotifications.prepareAccount(reactApplicationContext, accountId?.takeIf { BinzoNotificationPolicy.validId(it) });BinzoNotifications.channel(reactApplicationContext);promise.resolve(null) }
     catch (_: Exception) { promise.reject("NOTIFICATIONS_SETTINGS", "Notification settings could not be restored.") }
   }
+  /** The answered lock-screen call ended: the keyguard covers the app again. */
+  @ReactMethod fun releaseLockScreenCall(callId: String?) {
+    if (callId == null || BinzoNotificationPolicy.validId(callId)) BinzoIncomingCalls.releaseLockScreen(callId)
+  }
   @ReactMethod fun dismissCall(callId: String?, promise: Promise) {
     try { if (callId == null || BinzoNotificationPolicy.validId(callId)) BinzoNotifications.dismiss(reactApplicationContext, callId);promise.resolve(null) }
     catch (_: Exception) { promise.reject("NOTIFICATIONS_DISMISS", "The call notification could not be dismissed.") }

@@ -45,6 +45,7 @@ function harness(initialAppState = 'active', initialLink = null, liveStreaming =
     syncPushAccount: async (owner, preferences) => { push.owners.push({owner, preferences}); if(overrides.syncPushAccount) await overrides.syncPushAccount(owner, preferences); },
     syncPushConversation: async (owner, peer) => { push.conversations.push({owner, peer}); },
     dismissIncomingCallNotification: async id => { push.dismissed.push(id); },
+    releaseLockScreenCall: id => { (push.released ||= []).push(id ?? null); },
     pushDeliveryProtocol: () => push.protocol,
     startPush: (onOpen, belongs, visible) => { push.open = onOpen; push.belongs = belongs; push.visible = visible; return () => { push.stopped++; }; },
     registerPush: async (save, mode, isCurrent) => {
@@ -5469,4 +5470,23 @@ test('reward restart completion cannot cross a replaced document or account',asy
   if(retirement==='document')h.bridge.documentLoading();else{await h.session.clearToken();await h.session.setSessionTokens(tokenPair('bob'))}
   pending.resolve({});await settle();assert.equal(h.find('host.reward.restarted').length+h.find('host.reward.error').length,0);h.bridge.close();
  }
+});
+
+test('a call answered over the lock screen keeps showing until no call remains, across call-waiting switches', async () => {
+  const h = harness();
+  await h.session.setSessionTokens(tokenPair());
+  h.bridge.handle({ type: 'session.resume', data: {} }); await settle();
+  h.overrides.startCall = () => ({ callId: 'lock-call-a' });
+  h.bridge.handle({ type: 'call.start', data: { to: 'host-id', voice: false } }); await settle();
+  h.live[0].onEvent({ type: 'call.connected', data: { callId: 'lock-call-a', initiator: true } }); await settle();
+  assert.equal(h.find('call.connected').at(-1)?.data.callId, 'lock-call-a');
+  h.live[0].onEvent({ type: 'call.ended', data: { callId: 'lock-call-a', reason: 'switch' } }); await settle();
+  assert.deepEqual(h.push.released ?? [], [], 'A call-waiting switch hands the lock-screen exception to the next call');
+  h.live[0].onEvent({ type: 'call.connected', data: { callId: 'lock-call-b', initiator: true } }); await settle();
+  assert.equal(h.find('call.connected').at(-1)?.data.callId, 'lock-call-b');
+  h.live[0].onEvent({ type: 'call.ended', data: { callId: 'lock-call-b' } }); await settle();
+  assert.deepEqual(h.push.released, [null], 'The last call ending returns the lock screen');
+  h.live[0].onEvent({ type: 'call.ended', data: { callId: 'lock-call-b' } }); await settle();
+  assert.deepEqual(h.push.released, [null], 'A repeated ending does not release twice');
+  h.bridge.close();
 });

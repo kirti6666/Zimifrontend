@@ -2,7 +2,7 @@ import * as Notifications from "expo-notifications";
 import { AppState, Linking, Platform } from "react-native";
 import { notificationTargetFrom, type NotificationTarget } from "./notification-target";
 import { queuePermissionRequest } from "./permission-requests";
-export { syncPushAccount, syncPushConversation, dismissIncomingCallNotification, pushDeliveryProtocol } from "./native-push-notifications";
+export { syncPushAccount, syncPushConversation, dismissIncomingCallNotification, pushDeliveryProtocol, releaseLockScreenCall } from "./native-push-notifications";
 
 /* Device push through Firebase Cloud Messaging. The backend sends notification
    messages to this channel (backend/src/services/push/fcm.client.ts), so

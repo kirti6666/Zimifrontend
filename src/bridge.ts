@@ -24,7 +24,7 @@ import { approvedHost } from "./host-access";
 import { LIVE_STREAMING_ENABLED } from "./features";
 import { beginUpdateActivity } from "./app-update-activity";
 import { createOfficialBridge, type OfficialWebMessage, type OfficialAppMessage } from "./official-bridge";
-import { clearDeliveredPush, dismissIncomingCallNotification, onPushTokenChange, pushDeliveryProtocol, registerPush, startPush, syncPushAccount, syncPushConversation, type PushMode, type PushStatus } from "./push";
+import { clearDeliveredPush, dismissIncomingCallNotification, onPushTokenChange, pushDeliveryProtocol, registerPush, releaseLockScreenCall, startPush, syncPushAccount, syncPushConversation, type PushMode, type PushStatus } from "./push";
 import { callAlertsSupported, openCallAlertSetting, readCallAlerts, type CallAlertSetting, type CallAlertStatus } from "./call-alerts";
 import { notificationPerson, notificationTargetFrom, type NotificationTarget } from "./notification-target";
 import { notifyAppUpdate } from "./app-update-events";
@@ -535,12 +535,23 @@ export function createBridge(post: (msg: AppMessage) => void) {
   };
   const ringing = createCallRinging({ owner: () => accountId, key: () => `${epoch}:${documentRevision}:${getSessionVersion()}`, verify: id => api.notificationCall(id) });
   ringing.foreground(appActive);
+  const liveCalls = new Set<string>();
+  let switchingCall = false;
   const emit = (message: AppMessage) => {
     if (closed) return;
     if ((message.type === "call.connected" || message.type === "call.ended") && awaitingOutgoingAnswer?.callId === message.data.callId)
       awaitingOutgoingAnswer = undefined;
     ringing.observe(message as unknown as { type: string; data: Record<string, unknown> });
     if (message.type === "call.connected" || message.type === "call.ended") void dismissIncomingCallNotification(message.data.callId).catch(() => {});
+    // A call answered on a locked phone shows over the lock screen until no
+    // call remains. Call waiting keeps it: a "switch" ending hands over to the
+    // next call, and a failed second call leaves the first one running.
+    if (message.type === "call.connected") { liveCalls.add(message.data.callId); switchingCall = false; }
+    else if ((message.type === "call.ended" || message.type === "call.failed") && message.data.callId) {
+      const live = liveCalls.delete(message.data.callId);
+      if (message.type === "call.ended" && message.data.reason === "switch") switchingCall = true;
+      else if ((live || switchingCall) && !liveCalls.size) { switchingCall = false; releaseLockScreenCall(); }
+    }
     post(message);
     if (["call.created", "call.connected", "call.ended", "stream.privateCall"].includes(message.type)) callRecovery?.sync();
   };

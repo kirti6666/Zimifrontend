@@ -7,21 +7,21 @@ const callId='507f1f77bcf86cd799439011',recipientId='507f1f77bcf86cd799439012';
 const hint=(action='open')=>({actionId:'native-action-1',action,callId,recipientId,expiresAt:new Date(Date.now()+60000).toISOString(),callerName:'Caller',callKind:'video'});
 const incoming=()=>({callId,recipientId,expiresAt:new Date(Date.now()+60000).toISOString(),from:{id:'507f1f77bcf86cd799439013',name:'Verified caller'},voice:false,fromHost:false,rate:0,entryFee:0,feeHoldSeconds:0});
 function harness(initial=hint(),status='checking'){
-  const values=[],effects=[],timers=new Map(),reads=[],declines=[],dismissed=[],ringing=[];
+  const values=[],effects=[],timers=new Map(),reads=[],declines=[],dismissed=[],ringing=[],released=[];
   let cursor=0,dirty=false,latest=initial,listener,cache,version=1,busy=0,output,sequence=0;
   const update={status,installed:{versionCode:15},checking:status==='checking'};
   const react={useState(initial){const i=cursor++;if(!(i in values))values[i]=typeof initial==='function'?initial():initial;return[values[i],next=>{const value=typeof next==='function'?next(values[i]):next;if(value!==values[i]){values[i]=value;dirty=true}}]},useRef(initial){const i=cursor++;return values[i]??(values[i]={current:initial})},useCallback(fn){cursor++;return fn},useEffect(fn,deps){const i=cursor++,old=values[i];if(!old||deps.some((value,index)=>value!==old.deps[index])){values[i]={deps,cleanup:old?.cleanup};effects.push(()=>{old?.cleanup?.();values[i].cleanup=fn()})}}};
   class ApiError extends Error{constructor(message,status){super(message);this.status=status}}
   const actions={getIncomingCallAction:()=>latest,startIncomingCallActions:()=>()=>{},onIncomingCallAction:fn=>{listener=fn;fn(latest);return()=>{listener=null}},clearIncomingCallAction:id=>{if(latest?.actionId===id){latest=null;cache=null;listener?.(null)}},requestIncomingCallAction:(id,action)=>{if(latest?.actionId===id){latest={...latest,action};listener?.(latest)}},retryIncomingCallAction:id=>{if(latest?.actionId===id)listener?.({...latest})},getVerifiedIncomingCall:(id,session)=>cache?.id===id&&cache.session===session?cache.value:null,setVerifiedIncomingCall:(id,value,session)=>{cache={id,value,session}}};
   const module={exports:{}};
-  const mocks={'react':react,'react-native':{StyleSheet:{create:x=>x},BackHandler:{addEventListener:()=>({remove(){}})}},'react/jsx-runtime':{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})},'react-native-safe-area-context':{},'expo-status-bar':{},'expo-splash-screen':{hideAsync:async()=>{}},'./api/endpoints':{api:{notificationCall:id=>{const pending={id,...deferred()};reads.push(pending);return pending.promise},declineCall:async id=>{declines.push(id)}}},'./api/client':{ApiError},'./session':{getSessionVersion:()=>version,getToken:async()=> 'account-token'},'./app-update-activity':{beginUpdateActivity:()=>{busy++;let ended=false;return()=>{if(!ended){ended=true;busy--}}}},'./native-push-notifications':{dismissIncomingCallNotification:async id=>dismissed.push(id)},'./incoming-call-actions':actions};
+  const mocks={'react':react,'react-native':{StyleSheet:{create:x=>x},BackHandler:{addEventListener:()=>({remove(){}})}},'react/jsx-runtime':{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})},'react-native-safe-area-context':{},'expo-status-bar':{},'expo-splash-screen':{hideAsync:async()=>{}},'./api/endpoints':{api:{notificationCall:id=>{const pending={id,...deferred()};reads.push(pending);return pending.promise},declineCall:async id=>{declines.push(id)}}},'./api/client':{ApiError},'./session':{getSessionVersion:()=>version,getToken:async()=> 'account-token'},'./app-update-activity':{beginUpdateActivity:()=>{busy++;let ended=false;return()=>{if(!ended){ended=true;busy--}}}},'./native-push-notifications':{dismissIncomingCallNotification:async id=>dismissed.push(id),releaseLockScreenCall:id=>released.push(id)},'./incoming-call-actions':actions};
   mocks['./call-ringing']={startVerifiedIncomingRinging:value=>ringing.push(['start',value.callId]),releaseVerifiedIncomingRinging:()=>ringing.push(['release']),stopIncomingRinging:id=>ringing.push(['stop',id])};
   mocks['./theme-cache']={readThemeCache:()=>({})};
   vm.runInNewContext(`(function(require,module,exports){${code}\n})`,{setTimeout:(fn,delay)=>{timers.set(++sequence,{fn,delay});return sequence},clearTimeout:id=>timers.delete(id),Date,console})(id=>{if(!(id in mocks))throw new Error(id);return mocks[id]},module,module.exports);
   function render(){cursor=0;dirty=false;output=module.exports.useIncomingCall(update);while(effects.length)effects.shift()();return output}
   async function flush(){for(let i=0;i<8;i++){await new Promise(resolve=>setImmediate(resolve));if(dirty)render()}return output}
   render();
-  return{reads,declines,dismissed,ringing,timers,ApiError,actions,flush,get output(){return output},get latest(){return latest},get busy(){return busy},setVersion:next=>{version=next},close(){for(const value of values)value?.cleanup?.();timers.clear()}};
+  return{reads,declines,dismissed,ringing,released,timers,ApiError,actions,flush,get output(){return output},get latest(){return latest},get busy(){return busy},setVersion:next=>{version=next},close(){for(const value of values)value?.cleanup?.();timers.clear()}};
 }
 
 test('incoming surface exists during update check and verification never accepts or captures',async()=>{
@@ -42,7 +42,8 @@ test('a late Open verification cannot restart ringing after an immediate Answer 
 });
 
 test('decline is terminal cleanup even while a mandatory update blocks the app',async()=>{
-  const h=harness(hint('decline'),'required');await h.flush();assert.deepEqual(h.declines,[callId]);assert.equal(h.reads.length,0);assert.equal(h.output.action,null);assert.equal(h.busy,0);h.close();
+  const h=harness(hint('decline'),'required');await h.flush();assert.deepEqual(h.declines,[callId]);assert.equal(h.reads.length,0);assert.equal(h.output.action,null);assert.equal(h.busy,0);
+  assert.deepEqual(h.released,[callId],'A declined call never keeps the app over the lock screen');h.close();
 });
 
 test('stale handoff replies cannot consume a newer explicit answer and terminal events release ring lease',async()=>{
