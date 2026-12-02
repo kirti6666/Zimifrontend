@@ -25,6 +25,7 @@ const sent = (page, type) => page.evaluate(type => __sent.filter(message => mess
 const last = async (page, type) => (await sent(page, type)).at(-1);
 const sheet = page => page.getByRole('dialog', { name: 'Send a gift', exact: true });
 const strip = page => page.getByRole('group', { name: 'Quick gifts', exact: true });
+const hostStrip = page => page.getByRole('list', { name: 'Gifts members can send', exact: true });
 const tile = (page, gift) => sheet(page).locator('.zw-gifts>button').filter({ has: page.locator('b').filter({ hasText: new RegExp('^' + gift.name + '$') }) });
 const quick = (page, gift) => strip(page).getByRole('button', { name: `Send ${gift.name}, ${gift.coins.toLocaleString('en-IN')} coins`, exact: true });
 const openPicker = async (page, gift) => {
@@ -40,7 +41,7 @@ const previewShapes = [['portrait', 360, 640], ['landscape', 1200, 450], ['squar
   artwork: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect x="4" y="4" width="${width - 8}" height="${height - 8}" rx="12" fill="#a8268433" stroke="#db2878" stroke-width="8"/><path d="M16 16L${width - 16} ${height - 16}M${width - 16} 16L16 ${height - 16}" stroke="#e8ad36" stroke-width="8"/><text x="50%" y="50%" text-anchor="middle" fill="#a82684" font-size="34">${name} gift</text></svg>`
 }));
 
-async function makePage(browser, errors, account = member, peer = host, history = baseHistory) {
+async function makePage(browser, errors, account = member, peer = host, history = baseHistory, settleCatalog = true) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
   page.setDefaultTimeout(8000);
   page.on('pageerror', error => errors.push(error.message));
@@ -49,6 +50,13 @@ async function makePage(browser, errors, account = member, peer = host, history 
     const source=new URL(route.request().url());source.searchParams.delete('binzoGiftCache');
     const shape = previewShapes.find(item => item.url === source.href);
     if (shape) return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: shape.artwork });
+    const fixtureGift = /^\/gifts\/(\d+)\.png$/.exec(source.pathname);
+    if (source.hostname === 'media.fixture.test' && fixtureGift && gifts[Number(fixtureGift[1])]) {
+      if (realArt && Number(fixtureGift[1]) === 0) return route.fulfill({ status: 200, contentType: 'image/webp', body: realArt });
+      // Visible catalog fixtures make screenshots useful without fetching any
+      // production artwork or replacing real catalog data inside the app.
+      return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><text x="40" y="63" text-anchor="middle" font-size="60">${emojis[Number(fixtureGift[1])]}</text></svg>` });
+    }
     return route.request().url().startsWith('https://media.fixture.test/')
       ? route.fulfill({ status: 200, contentType: realArt && source.pathname.endsWith('/0.png') ? 'image/webp' : 'image/png', body: realArt && source.pathname.endsWith('/0.png') ? realArt : png }) : route.abort();
   });
@@ -60,7 +68,7 @@ async function makePage(browser, errors, account = member, peer = host, history 
   await receive(page, 'data.chats', { chats: [{ id: id(800), user: peer, last: 'Conversation fixture', lastAt: at(1), unread: 0, canSend: true }], total: 1, page: 1, unreadCount: 0, unreadConversations: 0 });
   await page.evaluate(peer => zcOpen(peer), peer.id);
   await receive(page, 'data.thread', { with: peer.id, canSend: true, messages: history });
-  await receive(page, 'data.catalog', catalog);
+  if (settleCatalog) await receive(page, 'data.catalog', catalog);
   await page.locator('#ti').waitFor();
   return page;
 }
@@ -111,6 +119,120 @@ async function geometry(page, width, dark) {
   return { width, dark, ...metrics };
 }
 
+async function hostShelfFlow(page) {
+  const expected = gifts.slice(0, 7), shelf = hostStrip(page), items = shelf.getByRole('listitem');
+  await shelf.waitFor();
+  assert.equal(await items.count(), expected.length, 'Host shelf shares the same seven affordable catalog gifts');
+  assert.deepEqual(await items.evaluateAll(nodes => nodes.map(node => node.dataset.giftId)), expected.map(gift => gift.id));
+  for (const [index, gift] of expected.entries()) {
+    assert.equal(await items.nth(index).locator('img').getAttribute('src'), gift.mediaUrl, 'Host shelf uses real catalog artwork');
+    assert.match(await items.nth(index).innerText(), new RegExp(String(gift.coins)), 'Host shelf retains each real Coin price');
+    assert.equal(await items.nth(index).locator('.zc-quick-gift-name').textContent(), gift.name);
+  }
+  assert.equal(await shelf.locator('button,[role="button"],[onclick],[tabindex]').count(), 0, 'Read-only gifts never masquerade as disabled or actionable send controls');
+  assert.equal(await page.locator('.zc-gift-button').count(), 0, 'Host shelf does not grant composer gifting permission');
+  await page.locator('#ti').fill('Host draft stays while browsing the gift shelf.');
+  const balance = await page.evaluate(() => S.bal), rows = await page.locator('.zc-gift-card').count();
+  await items.first().click();
+  await page.evaluate(gift => { zcQuickGift(gift.id); zcOpenGifts(); homeGifts(S.h, gift.id); homeSendGift(gift.id, S.h); }, gifts[0]);
+  for (const type of ['gift.send', 'wallet.checkout']) assert.equal((await sent(page, type)).length, 0, `Host shelf cannot issue ${type}`);
+  assert.equal(await sheet(page).count(), 0);
+  assert.equal(await page.getByRole('dialog', { name: /Add coins|Recharge to continue/ }).count(), 0);
+  assert.equal(await page.evaluate(() => S.bal), balance, 'Browsing host artwork never changes wallet state');
+  assert.equal(await page.locator('.zc-gift-card').count(), rows, 'Browsing never invents a received gift');
+  await page.getByText('Gifts are sent from user accounts. Hosts receive diamonds.', { exact: true }).waitFor({ state: 'hidden' });
+  const layouts = [];
+  for (const width of [320, 390]) for (const dark of [false, true]) {
+    await page.setViewportSize({ width, height: 844 }); await page.evaluate(dark => ZimiThemes.setDark(dark), dark);
+    await items.first().locator('img').evaluate(image => image.decode());
+    const metrics = await shelf.evaluate(element => {
+      const box = node => { const r = node.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+      return { shelf: box(element), composer: box(document.querySelector('.zc-composer')), input: box(document.getElementById('ti')), overflow: document.documentElement.scrollWidth > innerWidth + 1,
+        items: [...element.children].map(node => ({ box: box(node), art: box(node.querySelector('.zc-quick-gift-art')), image: box(node.querySelector('img')), price: box(node.querySelector(':scope > b')), border: parseFloat(getComputedStyle(node).borderTopWidth), cursor: getComputedStyle(node).cursor })) };
+    });
+    assert.equal(metrics.overflow, false, `Host ${width}px ${dark ? 'dark' : 'light'} has no page overflow`);
+    assert.ok(metrics.shelf.bottom <= metrics.composer.top + 1, 'Host gift shelf remains above the composer');
+    assert.ok(metrics.composer.bottom <= 845 && metrics.input.height >= 40, 'Host composer stays accessible below the shelf');
+    assert.ok(metrics.items.every(item => item.box.width > 0 && item.box.width <= 80 && item.art.height > 0 && item.art.height <= 80 && item.image.bottom <= item.price.top + 1 && item.border === 0 && item.cursor !== 'pointer'), 'Host gifts use compact, unboxed, noninteractive artwork with unobscured prices');
+    assert.equal(await page.locator('#ti').inputValue(), 'Host draft stays while browsing the gift shelf.');
+    await page.screenshot({ path: path.join(out, `host-shelf-${dark ? 'dark' : 'light'}-${width}.png`) });
+    layouts.push({ width, dark, ...metrics });
+  }
+  await page.setViewportSize({ width: 320, height: 420 }); await receive(page, 'keyboard', { open: true });
+  assert.equal(await shelf.isVisible(), false, 'Host shelf yields space to the compact keyboard, like the member shelf');
+  assert.equal(await page.locator('#ti').inputValue(), 'Host draft stays while browsing the gift shelf.');
+  await page.setViewportSize({ width: 390, height: 844 }); await receive(page, 'keyboard', { open: false });
+  assert.equal(await shelf.isVisible(), true, 'Host shelf returns when keyboard closes');
+  await receive(page, 'data.catalog', { ...catalog, gifts: [] });
+  assert.equal(await shelf.count(), 0, 'An empty catalog never leaves invented host gifts');
+  assert.equal(await page.locator('.zc-gift-card').count(), rows, 'Catalog removal preserves existing received receipts');
+  assert.equal(await page.locator('#ti').inputValue(), 'Host draft stays while browsing the gift shelf.');
+  await receive(page, 'data.catalog', catalog);
+  assert.equal(await items.count(), expected.length, 'Late catalog recovery restores the host shelf');
+  return layouts;
+}
+
+async function hostShelfAuthority(browser, errors) {
+  const page = await makePage(browser, errors, hostAccount, fan, baseHistory, false);
+  assert.equal(await page.getByRole('status', { name: 'Loading gifts', exact: true }).count(), 1, 'Host waits on the real catalog');
+  await page.locator('#ti').fill('Keep the host draft during catalog loading.');
+  await page.evaluate(() => {
+    window.__catalogInput = document.getElementById('ti'); window.__catalogHistory = document.getElementById('tf'); window.__catalogMessage = document.querySelector('.zc-msg');
+    __catalogInput.focus(); __catalogInput.setSelectionRange(5, 9);
+  });
+  const stable = async label => {
+    assert.deepEqual(await page.evaluate(() => ({ input: __catalogInput === document.getElementById('ti'), history: __catalogHistory === document.getElementById('tf'), message: !!__catalogMessage && __catalogMessage === document.querySelector('.zc-msg'), focused: document.activeElement === __catalogInput, start: __catalogInput.selectionStart, end: __catalogInput.selectionEnd })), { input: true, history: true, message: true, focused: true, start: 5, end: 9 }, label);
+    assert.equal(await page.locator('#ti').inputValue(), 'Keep the host draft during catalog loading.');
+  };
+  await receive(page, 'data.loading', { resource: 'catalog', loading: false, error: 'Fixture catalog unavailable.' });
+  const unavailable = page.getByRole('group', { name: 'Gifts unavailable', exact: true });
+  assert.equal(await unavailable.isVisible(), true, 'Catalog failure replaces the host skeleton with an actionable error');
+  assert.equal(await page.getByRole('status', { name: 'Loading gifts', exact: true }).count(), 0);
+  await stable('Catalog errors preserve the composer node, focus/caret and history nodes');
+  const beforeRetry = (await sent(page, 'catalog.load')).length;
+  await unavailable.getByRole('button', { name: 'Try again', exact: true }).click();
+  assert.equal((await sent(page, 'catalog.load')).length, beforeRetry + 1, 'Host retry reloads the actual catalog');
+  assert.equal(await page.getByRole('status', { name: 'Loading gifts', exact: true }).count(), 1);
+  await page.locator('#ti').focus();
+  await stable('Retry patches only the shelf and retains the original editable draft');
+  await receive(page, 'operation.error', { action: 'catalog.load', message: 'Fixture retry interrupted.' });
+  assert.equal(await unavailable.isVisible(), true, 'Legacy catalog errors also settle the loading shelf');
+  await stable('Legacy catalog failure never rebuilds the chat or textarea');
+  await receive(page, 'data.catalog', catalog);
+  assert.equal(await hostStrip(page).getByRole('listitem').count(), 7, 'Host shelf appears when bootstrap catalog arrives');
+  await stable('Successful catalog arrival preserves the composer node, focus/caret and history nodes');
+  const pending = { ...hostAccount, user: { ...hostAccount.user, hostStatus: 'pending', isVerifiedHost: false }, verification: 'pending', hostAccess: { serverRole: 'host', hostStatus: 'pending', approved: false } };
+  await receive(page, 'session', pending);
+  assert.equal(await page.locator('.zc-gift-strip').count(), 0, 'Pending hosts do not receive approved host chat capabilities');
+  await page.evaluate(gift => { zcQuickGift(gift); zcOpenGifts(); }, gifts[0].id);
+  assert.equal((await sent(page, 'gift.send')).length, 0);
+  await page.close();
+
+  const hostPeer = { ...host, id: id(3), name: 'Another approved host' };
+  const peerPage = await makePage(browser, errors, hostAccount, hostPeer, []);
+  assert.equal(await peerPage.locator('.zc-gift-strip').count(), 0, 'Host-to-host threads do not advertise member gifts');
+  await peerPage.evaluate(() => zcOpen('bingo-live-official'));
+  assert.equal(await peerPage.locator('.zc-gift-strip,.zc-gift-button').count(), 0, 'Official Team Chat remains outside private gift controls');
+  assert.equal((await sent(peerPage, 'gift.send')).length, 0);
+  await peerPage.close();
+
+  const rolePage = await makePage(browser, errors);
+  assert.equal(await strip(rolePage).isVisible(), true);
+  const changed = { ...hostAccount, user: { ...hostAccount.user, id: member.user.id }, hostAccess: { serverRole: 'host', hostStatus: 'approved', approved: true } };
+  await receive(rolePage, 'session', changed);
+  assert.equal(await rolePage.locator('.zc-gift-button').count(), 0, 'Role changes immediately retire member gifting controls');
+  assert.equal(await strip(rolePage).count(), 0, 'A promoted host never keeps the member sending shelf');
+  const otherFan = { ...fan, id: id(4), name: 'Another member' };
+  await receive(rolePage, 'data.chats', { chats: [{ id: id(804), user: otherFan, last: '', lastAt: at(1), unread: 0, canSend: true }], total: 1, page: 1, unreadCount: 0, unreadConversations: 0 });
+  await rolePage.evaluate(peer => zcOpen(peer), otherFan.id);
+  await receive(rolePage, 'data.thread', { with: otherFan.id, canSend: true, messages: [] });
+  await receive(rolePage, 'data.catalog', catalog);
+  assert.equal(await hostStrip(rolePage).getByRole('listitem').count(), 7, 'The new host role receives the read-only shelf in a member conversation');
+  await rolePage.evaluate(gift => { zcQuickGift(gift); zcOpenGifts(); homeSendGift(gift, S.h); }, gifts[0].id);
+  assert.equal((await sent(rolePage, 'gift.send')).length, 0, 'Prior member status never authorizes a host send');
+  await rolePage.close();
+}
+
 async function directQuickGiftFlow(browser, errors) {
   const page = await makePage(browser, errors);
   await page.locator('#ti').fill('Keep my direct-send draft');
@@ -120,6 +242,10 @@ async function directQuickGiftFlow(browser, errors) {
   assert.equal(attempt.to, host.id); assert.equal(attempt.gift, gifts[0].id); assert.equal(attempt.coins, gifts[0].coins); assert.ok(attempt.idempotencyKey);
   assert.equal(await sheet(page).count(), 0, 'Direct quick sending does not open the gift modal');
   assert.equal(await quick(page, gifts[0]).isDisabled(), true, 'Quick tiles are disabled while delivery is pending');
+  await receive(page, 'data.catalog', catalog);
+  assert.equal(await quick(page, gifts[0]).isDisabled(), true, 'Refreshing the shared shelf cannot re-enable a pending member gift');
+  assert.equal(await quick(page, gifts[0]).getAttribute('aria-busy'), 'true', 'Shelf replacement preserves accessible pending feedback');
+  assert.equal(await quick(page, gifts[0]).evaluate(element => element.classList.contains('is-sending')), true, 'Shelf replacement preserves the active send indicator');
   assert.equal(await page.locator('.zc-gift-card').count(), 0, 'A quick send waits for an authoritative receipt');
   assert.equal(await page.evaluate(() => S.bal), 10000, 'A quick tap does not invent a wallet debit');
   assert.equal(await page.locator('#ti').inputValue(), 'Keep my direct-send draft');
@@ -310,7 +436,7 @@ async function receiptPreviewLayouts(browser, errors) {
     assert.equal(await restored.getByRole('button', { name: 'Gift', exact: true }).isVisible(), true, 'Full gift action remains discoverable for an empty catalog');
     assert.equal(await restored.locator('.zc-gift-card').getAttribute('aria-label'), 'Gift sent: Orbit Rose, 37 coins', 'Removing a gift from the catalog preserves its receipt accessibility details');
 
-    // Host reception follows the existing policy: receive gifts, no member gifting controls.
+    // Hosts share the real gift shelf and incoming receipts, without member sending controls.
     const incoming = receipt(711, 710, gifts[2], false, 2);
     incoming.gift.quantity = 2;
     const hostPage = await makePage(browser, errors, hostAccount, fan, [incoming]);
@@ -320,7 +446,7 @@ async function receiptPreviewLayouts(browser, errors) {
     assert.match(await incomingCard.locator('.zc-gift-quantity').innerText(), /2/, 'A multi-gift receipt keeps its recorded quantity visible');
     assert.match(await incomingCard.locator('.zc-gift-value').innerText(), /149/, 'The receipt displays the saved total without multiplying it again');
     assert.match(await incomingCard.locator('.zc-gift-receipt').innerText(), /Received/); assert.match(await incomingCard.innerText(), /Comet Party/);
-    assert.equal(await hostPage.locator('.zc-gift-strip').count(), 0, 'Host does not get member-only quick send controls');
+    const hostLayouts = await hostShelfFlow(hostPage);
     assert.equal(await hostPage.locator('.zc-gift-button').count(), 0, 'Host reception does not grant new gift-sending permission');
     assert.equal(await incomingCard.locator('button').count(), 0, 'Received gifts add no host gifting actions');
     await hostPage.evaluate(giftId => zcQuickGift(giftId), gifts[0].id);
@@ -333,9 +459,10 @@ async function receiptPreviewLayouts(browser, errors) {
     assert.equal(await hostPage.locator('.zc-gift-card').count(), 2, 'Realtime receipt, gift notification and history converge without duplicates');
     assert.equal((await sent(hostPage, 'gift.send')).length, 0);
     await hostPage.screenshot({ path: path.join(out, 'host-received-receipts.png') });
+    await hostShelfAuthority(browser, errors);
     const receiptLayouts = await receiptPreviewLayouts(browser, errors);
     assert.deepEqual(errors, []);
-    fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify({ actualArtwork: realArt ? { path: realArtPath, bytes: realArt.length, width: 360, height: 640 } : null, layouts, receiptLayouts, checks: ['production bundle', 'native-edge fixtures only', '320/390/1280 light/dark', 'server artwork and prices', 'unboxed quick gifts and selected modal gift', 'direct quick send and explicit modal Send', 'wallet failure and retry identity', 'pending/blocked/host direct-send guards', 'persisted accessible receipt snapshots', 'transfer deduplication', 'host reception', 'unboxed sent/received natural-aspect previews and inline server time'], pageErrors: errors }, null, 2));
-    console.log('PASS chat gifts: unboxed quick gifts with direct sending, selected modal borders and explicit Send, pending/wallet/blocked/host guards, retry/deduplication, and sent/received receipts with saved name, coins and time at 320/390px in both themes.');
+    fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify({ actualArtwork: realArt ? { path: realArtPath, bytes: realArt.length, width: 360, height: 640 } : null, layouts, hostLayouts, receiptLayouts, checks: ['production bundle', 'native-edge fixtures only', '320/390/1280 light/dark', 'server artwork and prices', 'unboxed quick gifts and selected modal gift', 'direct quick send and explicit modal Send', 'wallet failure and retry identity', 'pending/blocked/host direct-send guards', 'persisted accessible receipt snapshots', 'transfer deduplication', 'host real catalog shelf, drafts and keyboard', 'host pending/peer/official/role-change isolation', 'host reception', 'unboxed sent/received natural-aspect previews and inline server time'], pageErrors: errors }, null, 2));
+    console.log('PASS chat gifts: shared real host/member shelf at 320/390px light/dark, host read-only and role guards, draft/keyboard/catalog recovery, member direct sends, retry/deduplication, and saved sent/received receipts.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

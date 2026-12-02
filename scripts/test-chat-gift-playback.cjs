@@ -258,6 +258,43 @@ async function assertComposer(page, before) {
     assert.equal(await receiver.locator(`#zc-m-${callReceipt.id} .zc-gift-card`).count(),1);
     checks.push('incoming canonical receipt plays once');
 
+    // A real catalog gift may have only an emoji. The sender's existing
+    // preview already handles that; hosts must see the committed fallback too.
+    const emojiGift={id:id(101),name:'Fixture Emoji Gift',emoji:'\u{1f490}',mediaUrl:'',coins:0,durationMs:1000};
+    await receive(receiver,'data.catalog',{gifts:[gift,emojiGift],packs:[],paymentsAvailable:false});
+    const emojiMessage=receipt(43,43,{mine:false,gift:{giftId:emojiGift.id,transferId:id(2043),name:emojiGift.name,
+      emoji:emojiGift.emoji,mediaUrl:'',coins:0,quantity:1}});
+    const emojiReceipt={id:emojiMessage.gift.transferId,from:fan.id,giftId:emojiGift.id,giftName:emojiGift.name,
+      emoji:emojiGift.emoji,mediaUrl:'',coins:0,scope:'chat'};
+    const emojiBefore=await receiver.evaluate(()=>({balance:S.bal,sends:__sent.filter(message=>message.type==='gift.send').length}));
+    const receiptsBeforeEmoji=await receiver.locator('.zc-gift-card').count();
+    await receive(receiver,'gift.received',emojiReceipt);
+    await stage(receiver).waitFor({state:'visible'});
+    assert.equal(await stage(receiver).textContent(),emojiGift.emoji,'Host playback preserves the server emoji without inventing artwork');
+    assert.equal(await stage(receiver).locator('img,video,canvas').count(),0,'An emoji-only gift does not load unsafe or fabricated artwork');
+    assert.equal(await stage(receiver).getAttribute('data-provisional'),'false','Received fallback follows a committed gift');
+    assert.equal(await receiver.locator('.zc-gift-card').count(),receiptsBeforeEmoji,'Visual receipt does not fabricate a chat bubble');
+    await stage(receiver).evaluate(node=>{window.__emojiGiftNode=node});
+    await receive(receiver,'chat.message',incoming(emojiMessage,fan));
+    await receive(receiver,'gift.received',emojiReceipt);
+    assert.equal(await stage(receiver).evaluate(node=>node===window.__emojiGiftNode),true,'Canonical message and reliable receipt share one emoji playback');
+    assert.equal(await receiver.locator(`#zc-m-${emojiMessage.id} .zc-gift-card`).count(),1);
+    assert.deepEqual(await receiver.evaluate(()=>({balance:S.bal,sends:__sent.filter(message=>message.type==='gift.send').length})),emojiBefore,
+      'Receiving an emoji effect cannot spend coins or send another gift');
+    await stage(receiver).waitFor({state:'hidden',timeout:1700});
+    // The receipt omits duration: its forwarded giftId must resolve the catalog
+    // duration (1000ms), not the shared player's 2400ms emoji default.
+    await receive(receiver,'gift.received',emojiReceipt);
+    assert.equal(await stage(receiver).count(),0,'A late emoji duplicate cannot restart its effect');
+    await receive(receiver,'app.background');
+    await receive(receiver,'gift.received',{...emojiReceipt,id:id(2044)});
+    await receive(receiver,'app.foreground');
+    await receive(receiver,'gift.received',{...emojiReceipt,id:id(2044)});
+    assert.equal(await stage(receiver).count(),0,'Background emoji gifts stay consumed after foregrounding');
+    await receive(receiver,'gift.received',{...emojiReceipt,id:id(2045),scope:'call',callId:'another-call'});
+    assert.equal(await stage(receiver).count(),0,'Call-scoped emoji gifts never leak into private chat playback');
+    checks.push('host emoji-only received fallback', 'emoji receipt/canonical dedupe and catalog timing', 'emoji lifecycle and call-scope suppression');
+
     await receive(page, 'gift.sent', ack(receipt(6))); await expectPlaying(page, 6);
     await receive(page, 'gift.sent', ack(receipt(7)));
     await page.evaluate(() => go('chats')); await expectIdle(page, 'Navigation cancels active playback and its queue');

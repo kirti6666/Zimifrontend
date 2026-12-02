@@ -101,8 +101,8 @@ History, incoming `chat.message` and sender `chat.updated` echoes carry the same
 message ID. `gift.sent.message` supplies that canonical receipt when the HTTP
 confirmation wins the socket race; replaying an idempotency key keeps its ID.
 Historical backfills may use `orderAfterSequence` to retain their original place.
-Gift artwork uses the uploaded animation directly in the chat quick row, full
-picker, persistent receipts, call feedback and host gift targets. Transparent
+Chat quick rows, pickers, persistent receipts and host gift targets show still
+covers; sent and received effects play the original uploaded animation. Transparent
 GIF/WebP/SVG assets receive no added background, badge, glow, filter or effect.
 When a direct gift is confirmed in the open chat, its original animation also
 plays once at the center of the visible history. A separate non-interactive
@@ -111,6 +111,12 @@ order. Confirmed gifts queue by transfer identity and never overlap; history
 loads do not replay them. Leaving the chat, backgrounding or signing out clears
 pending playback. Timing starts after the artwork loads and uses the saved
 animation duration, with a finite fallback for older gifts without timing.
+Approved hosts chatting with members see the same seven catalog gifts and
+member Coin prices above the composer as a read-only list. It grants no gift
+sending or Coin-purchase access and does not change Diamond balances. Catalog
+loading and retry update only the shelf, preserving the message draft and caret.
+Received gifts without artwork use the same emoji fallback as sender previews;
+duplicate notifications and history reads still never replay them.
 Playback caches the original file bytes and uses a fresh, revoked-after-playback
 Blob URL for each transfer so a WebP already looping in the picker starts from
 its first frame. Public media GET CORS should allow the app's origin (or `*` with

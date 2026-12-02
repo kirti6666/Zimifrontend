@@ -290,10 +290,15 @@ html:root[data-theme] .zc-thread{background:var(--canvas)}
 @media(prefers-reduced-motion:reduce){.zc-msg-stack{transition:none}.zc-flash .bub,.zc-flash .zc-photo{transition:none}}
 .zc-attach{display:flex;gap:8px;padding:8px var(--zc-gutter) 0}.zc-attach[hidden]{display:none}
 .zc-attach>button{display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 16px;border-radius:12px;background:var(--surface);color:var(--ink);font-size:14px;font-weight:600}.zc-attach>button:disabled{opacity:.45}.zc-attach>button svg{color:var(--accent-ink)}
-/* Bordered quick gifts show their price and send directly on tap. */
+/* The shared shelf keeps host catalog items and member send shortcuts identical. */
+.zc-thread-gifts{flex:none;min-width:0}
+.zc-gift-catalog-error{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:66px;padding:8px var(--zc-gutter);font-size:12px;color:var(--muted)}
+.zc-gift-catalog-error>button{flex:none;padding:10px 4px;background:transparent;color:var(--accent-ink);font-size:12px;font-weight:650}
+.zh-keyboard-open .zc-thread .zc-gift-catalog-error{display:none}
+@media(max-height:600px){.zc-thread .zc-gift-catalog-error{display:none}}
 .zc-gift-strip{flex:none;display:flex;gap:8px;padding:6px var(--zc-gutter) 2px;overflow-x:auto;scrollbar-width:none;scroll-snap-type:x proximity}
 .zc-gift-strip::-webkit-scrollbar{display:none}
-.zc-gift-strip>button{flex:none;scroll-snap-align:start;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:64px;min-height:84px;padding:5px;background:var(--canvas);border:1px solid color-mix(in srgb,var(--ink) 25%,var(--canvas));color:var(--ink)}
+.zc-gift-strip>.zc-quick-gift{flex:none;scroll-snap-align:start;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:64px;min-height:84px;padding:5px;background:var(--canvas);border:1px solid color-mix(in srgb,var(--ink) 25%,var(--canvas));color:var(--ink)}
 .zc-gift-strip>button:is(:active,.is-sending){border-color:var(--accent-ink);background:color-mix(in srgb,var(--accent) 8%,var(--canvas))}
 .zc-gift-strip>button:disabled{opacity:.45}
 .zc-quick-gift-art{display:grid;place-items:center;width:52px;height:44px;font-size:28px;line-height:1}
@@ -364,7 +369,7 @@ html:root[data-theme] .zc-thread.zc-thread-reference{background:var(--zc-chat-ca
 .zc-thread-reference .zc-gift-receipt>time{text-transform:uppercase}
 .zc-thread.zc-thread-reference :is(.zc-gift-strip,.zc-composer){background:var(--zc-chat-canvas)}
 .zc-thread-reference .zc-gift-strip{gap:4px;padding:9px var(--zc-gutter) 1px;border-top:1px solid color-mix(in srgb,var(--line) 38%,transparent);scroll-snap-type:none}
-.zc-thread-reference .zc-gift-strip>button{width:44px;min-height:56px;gap:4px;padding:0 1px;border:0;background:transparent}
+.zc-thread-reference .zc-gift-strip>.zc-quick-gift{width:44px;min-height:56px;gap:4px;padding:0 1px;border:0;background:transparent}
 .zc-thread-reference .zc-gift-strip>button:is(:active,.is-sending){background:var(--accent-wash)}
 .zc-thread-reference .zc-quick-gift-art{width:36px;height:34px;font-size:28px}
 .zc-thread-reference .zc-quick-gift-name{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
