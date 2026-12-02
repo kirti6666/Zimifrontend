@@ -357,6 +357,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
   let restoring = false;
   let webReady = false, sessionAvailable = false, runtimeLinkReceived = false;
   let documentRevision = 0;
+  let loadListsRevision = 0;
   let payoutReadRevision = 0;
   let payoutKycReadRevision = 0, payoutQuoteRevision = 0;
   let hostCallStatusRevision = 0;
@@ -1282,9 +1283,13 @@ export function createBridge(post: (msg: AppMessage) => void) {
     }
   });
   const loadLists = async () => {
-    const version = epoch;
+    const version = epoch, sessionVersion = getSessionVersion(), document = documentRevision, revision = ++loadListsRevision;
+    // Per-resource guards retire individual reads. A batch may already hold a
+    // failed result while another read waits, so its final notice and presence
+    // also belong to this exact reload, signed-in session and web document.
+    const applicable = () => current(version) && sessionVersion === getSessionVersion() && document === documentRevision && revision === loadListsRevision;
     void loadAds();
-    const deliver = (message: AppMessage) => { if (current(version)) emit(message); };
+    const deliver = (message: AppMessage) => { if (applicable()) emit(message); };
     const results = await Promise.allSettled([
       loadHome(), loadNotifications(), loadCatalog(), loadProfileSettings(), loadThemes(),
       // This is saved status for display, not permission to perform a host action.
@@ -1296,7 +1301,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
       readResource("posts", () => accountRole === "user" || hasHostAccess() ? api.myPosts() : Promise.resolve({ posts: [] }), data => deliver({ type: "data.posts", data })),
       refreshWallet(),
     ]);
-    if (!current(version)) return;
+    if (!applicable()) return;
     const failed = results.find(result => result.status === "rejected");
     emit(failed?.status === "rejected"
       ? { type: "data.error", data: { message: errorMessage(failed.reason) } }

@@ -35,7 +35,7 @@ function fixture(options = {}) {
   class Peer {
     constructor(config) { this.config = config; this.handlers = {}; this.senders = []; this.addedCandidates = []; this.signalingState = 'stable'; this.connectionState = 'new'; this.iceConnectionState = 'new'; this.localDescription = this.remoteDescription = null; this.stats = new Map(); peers.push(this); }
     addTrack(track) {
-      const sender = { track, params: { encodings: [{ active: true }], degradationPreference: null }, getParameters() { return structuredClone(this.params); }, async setParameters(params) { this.params = params; calls.push(['parameters', track.kind, plain(params)]); } };
+      const sender = { track, params: { encodings: [{ active: true }], degradationPreference: null }, getParameters() { if (options.parametersFailure) throw new Error('Encoder configuration unavailable'); return structuredClone(this.params); }, async setParameters(params) { if (options.parameters) await options.parameters.promise; this.params = params; calls.push(['parameters', track.kind, plain(params)]); } };
       this.senders.push(sender); return sender;
     }
     getSenders() { return this.senders; }
@@ -45,7 +45,7 @@ function fixture(options = {}) {
     async createAnswer() { calls.push(['answer']); return { type: 'answer', sdp: 'native-answer' }; }
     async setLocalDescription(description) { if (options.description) await options.description.promise; this.localDescription = description; this.signalingState = description.type === 'offer' ? 'have-local-offer' : 'stable'; }
     async setRemoteDescription(description) { this.remoteDescription = description; this.signalingState = description.type === 'offer' ? 'have-remote-offer' : 'stable'; }
-    async addIceCandidate(candidate) { this.addedCandidates.push(candidate); }
+    async addIceCandidate(candidate) { if (options.candidate) await options.candidate.promise; this.addedCandidates.push(candidate); }
     getStats() { return Promise.resolve(this.stats); }
     close() { this.signalingState = this.connectionState = this.iceConnectionState = 'closed'; }
   }
@@ -222,7 +222,7 @@ test('native capture uses reference framing; preview and sender share one GPU-pr
   assert.equal(videoParameters.encodings[0].maxFramerate, 30);
   assert.equal(videoParameters.encodings[0].scaleResolutionDownBy, 1);
   assert.equal(videoParameters.degradationPreference, 'maintain-framerate');
-  assert.deepEqual(h.calls.find(call => call[0] === 'signaled')[2], plain(videoParameters), 'Full-source limits are applied before signaling the first offer');
+  assert.ok(h.calls.find(call => call[0] === 'signaled'), 'The offer is signaled while full-source sender limits are applied independently');
   assert.equal(h.calls.some(call => call[0] === 'parameters' && call[1] === 'audio'), false);
   await h.rpc('controls', { camera: false, microphone: false });
   assert.equal(video.enabled, false); assert.equal(microphone.enabled, false);
@@ -366,11 +366,73 @@ test('early ICE waits for the matching remote description; foreign callers canno
   assert.deepEqual(plain(pc.addedCandidates), [candidate]);
   assert.equal(pc.remoteDescription.sdp, 'remote-offer');
   assert.ok(h.events.some(event => event.type === 'rtc.signal' && event.data.description?.type === 'answer'));
-  const signaledAnswer = h.calls.find(call => call[0] === 'signaled' && call[1] === 'answer')[2];
-  assert.equal(signaledAnswer.encodings[0].maxBitrate, 2500000);
-  assert.equal(signaledAnswer.encodings[0].scaleResolutionDownBy, 1, 'The answering side starts at full source size too');
-  assert.equal(signaledAnswer.degradationPreference, 'maintain-framerate');
+  const answerParameters = pc.getSenders().find(sender => sender.track.kind === 'video').params;
+  assert.equal(answerParameters.encodings[0].maxBitrate, 2500000);
+  assert.equal(answerParameters.encodings[0].scaleResolutionDownBy, 1, 'The answering side retains full source quality too');
+  assert.equal(answerParameters.degradationPreference, 'maintain-framerate');
   const offerWrites = h.calls.filter(call => call[0] === 'offer'); assert.equal(offerWrites.length, 0);
+  h.controller.close(); await flush();
+});
+
+for (const initiator of [true, false]) test(`native ${initiator ? 'offer' : 'answer'} reaches the peer while encoder configuration is pending`, async () => {
+  const parameters = deferred(), h = fixture({ parameters });
+  const pc = await h.connect({ initiator });
+  if (!initiator) {
+    h.controller.event({ type: 'rtc.signal', data: { callId: 'call-one', from: 'peer-one', description: { type: 'offer', sdp: 'remote-offer' } } });
+    await flush();
+  }
+  const type = initiator ? 'offer' : 'answer';
+  assert.ok(h.events.some(event => event.type === 'rtc.signal' && event.data.description?.type === type), 'Optional native setParameters must not hold the SDP exchange');
+  assert.equal(h.calls.some(call => call[0] === 'parameters'), false);
+  if (initiator) {
+    h.controller.event({ type: 'rtc.signal', data: { callId: 'call-one', from: 'peer-one', description: { type: 'answer', sdp: 'remote-answer' } } });
+    await flush();
+    assert.equal(pc.remoteDescription.sdp, 'remote-answer', 'The signaling queue remains free while tuning waits');
+  }
+  parameters.resolve(); await flush();
+  assert.equal(pc.getSenders().find(sender => sender.track.kind === 'video').params.encodings[0].maxBitrate, 2500000, 'The quality ceiling is still applied');
+  assert.equal(h.captures.length, 1);
+  h.controller.close(); await flush();
+});
+
+test('native answer is sent before draining a slow batch of buffered ICE candidates', async () => {
+  const candidate = deferred(), h = fixture({ candidate });
+  const pc = await h.connect({ initiator: false });
+  for (let index = 0; index < 3; index++) h.controller.event({ type: 'rtc.signal', data: {
+    callId: 'call-one', from: 'peer-one', candidate: { candidate: `candidate:${index}`, sdpMid: '0', sdpMLineIndex: 0 },
+  } });
+  await flush();
+  h.controller.event({ type: 'rtc.signal', data: { callId: 'call-one', from: 'peer-one', description: { type: 'offer', sdp: 'remote-offer' } } });
+  await flush();
+  assert.ok(h.events.some(event => event.type === 'rtc.signal' && event.data.description?.type === 'answer'), 'ICE validation must not hold the answer');
+  assert.equal(pc.addedCandidates.length, 0);
+  candidate.resolve(); await flush();
+  assert.deepEqual(pc.addedCandidates.map(value => value.candidate), ['candidate:0', 'candidate:1', 'candidate:2']);
+  h.controller.close(); await flush();
+});
+
+test('a pending camera flip does not hold the native offer and cancellation discards queued tuning', async () => {
+  const flip = deferred(), h = fixture({ flip });
+  await h.rpc('prepare', { video: true });
+  const flipping = h.rpc('flipCamera'); await flush();
+  const pc = await h.connect();
+  assert.ok(h.events.some(event => event.type === 'rtc.signal' && event.data.description?.type === 'offer'));
+  h.controller.stop();
+  const signaled = h.events.filter(event => event.type === 'rtc.signal').length;
+  flip.resolve(); await flipping; await flush();
+  assert.equal(pc.connectionState, 'closed');
+  assert.equal(h.state().local, null);
+  assert.equal(h.calls.some(call => call[0] === 'parameters'), false, 'Queued quality work cannot touch a retired peer');
+  assert.equal(h.events.filter(event => event.type === 'rtc.signal').length, signaled, 'Late control work cannot signal after hangup');
+  h.controller.close();
+});
+
+test('unsupported sender configuration never fails an otherwise valid native negotiation', async () => {
+  const h = fixture({ parametersFailure: true });
+  const pc = await h.connect(); await flush();
+  assert.ok(h.events.some(event => event.type === 'rtc.signal' && event.data.description?.type === 'offer'));
+  assert.equal(h.events.some(event => event.type === 'call.end'), false);
+  assert.equal(pc.connectionState, 'new');
   h.controller.close(); await flush();
 });
 

@@ -720,6 +720,42 @@ const voice = 'data:audio/webm;codecs=opus;base64,' + voiceBytes.toString('base6
     ['host-id', 'outgoing', 'video', 'ended', '2:05', 120, chatAt],
     ['host-id', 'incoming', 'voice', 'missed', '0:00', null, chatAt],
     ['host-id', 'incoming', 'video', null, '0:00', null, null]], 'Unknown statuses and missing times are left out');
+  // MongoDB retains call records after a participant is purged; populated
+  // callerId/calleeId then becomes null. One unavailable peer must not reject
+  // the remaining history or create an uncallable, fabricated profile.
+  for (const selfRole of ['user', 'host']) {
+    const member = { _id: 'member-id', role: 'user', name: 'Asha' };
+    const host = { _id: 'host-id', role: 'host', hostStatus: 'approved', isVerifiedHost: true, name: 'Mira' };
+    const self = selfRole === 'host' ? host : member, peer = selfRole === 'host' ? member : host;
+    const outgoing = { callerId: self, calleeId: peer, status: 'ended', kind: 'video', durationSeconds: 125, coins: 120, createdAt: chatAt };
+    const incoming = { callerId: peer, calleeId: self, status: 'missed', kind: 'audio', createdAt: chatAt };
+    const deletedOutgoing = { ...outgoing, calleeId: null }, deletedIncoming = { ...incoming, callerId: null };
+    const existing = { items: [outgoing, incoming, { ...outgoing, calleeId: peer._id }] };
+    const retained = { items: [deletedOutgoing, outgoing, deletedIncoming, incoming, existing.items[2]] };
+    const expectedHistory = plain(adapters.callsFrom(existing, self._id));
+    const expectedMissed = plain(adapters.missedFrom(existing, self._id));
+    assert.deepEqual(plain(adapters.callsFrom(retained, self._id)), expectedHistory, `${selfRole}: deleted peers do not discard valid incoming/outgoing history`);
+    assert.deepEqual(plain(adapters.missedFrom(retained, self._id)), expectedMissed, `${selfRole}: a deleted caller does not discard other missed calls`);
+    assert.deepEqual(expectedHistory.calls.map(call => [call.user.id, call.direction, call.kind]), [[peer._id, 'outgoing', 'video'], [peer._id, 'incoming', 'voice'], [peer._id, 'outgoing', 'video']]);
+    assert.equal(expectedMissed.calls.length, 1);
+    for (const adapter of [adapters.callsFrom, adapters.missedFrom]) {
+      assert.deepEqual(plain(adapter({ items: [deletedOutgoing, deletedIncoming] }, self._id)), { calls: [] });
+      for (const malformed of [undefined, null, [], {}, { items: undefined }, { items: null }, { items: {} }, { items: [undefined] }, { items: [null] }, { items: [[]] }])
+        assert.throws(() => adapter(malformed, self._id), error => error instanceof ApiError && error.status === 502, 'Only an explicitly null populated peer may be omitted');
+      for (const malformedPeer of [undefined, [], 7, false])
+        assert.throws(() => adapter({ items: [{ ...incoming, callerId: malformedPeer }] }, self._id), error => error instanceof ApiError && error.status === 502, 'Malformed incoming peer data is still rejected');
+    }
+    for (const malformedPeer of [undefined, [], 7, false])
+      assert.throws(() => adapters.callsFrom({ items: [{ ...outgoing, calleeId: malformedPeer }] }, self._id), error => error instanceof ApiError && error.status === 502, 'Malformed outgoing peer data is still rejected');
+    if (selfRole === 'user') {
+      expect('GET', '/calls?limit=100', retained);
+      assert.deepEqual(plain(await api.callHistory()), expectedHistory, 'The HTTP history path tolerates populated deleted participants');
+      expect('GET', '/calls?limit=100', retained);
+      assert.deepEqual(plain(await api.missedCalls()), expectedMissed, 'The HTTP missed-call path tolerates a deleted caller');
+    }
+  }
+  assert.throws(() => adapters.record(null), /unexpected response/, 'Record validation remains strict outside call-history handling');
+  assert.throws(() => adapters.hostFrom(null), /unexpected response/, 'Deleted peers are not normalized into anonymous callable users');
   expect('GET', '/wallet', { coins: 200, earningsPaise: 12345, reservedPaise: 2000 });
   const wallet = await api.wallet(); assert.equal(wallet.earningsPaise, 12345); assert.equal(wallet.earned, undefined);
   assert.throws(() => adapters.walletFrom({ coins: '200', earningsPaise: 0 }), /wallet/);

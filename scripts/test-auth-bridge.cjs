@@ -931,6 +931,49 @@ test('connection status follows the current WebView and retry never reloads acco
   assert.equal(h.find('connection.status').length, count);
 });
 
+for (const olderFails of [true, false]) test(`data reload ${olderFails ? 'failure cannot replace a newer success' : 'success cannot clear a newer failure'}`, async () => {
+  const h = harness(), olderPresence = deferred();
+  await h.session.setSessionTokens(tokenPair());
+  let presenceReads = 0, catalogReads = 0;
+  h.overrides.presence = () => ++presenceReads === 1 ? olderPresence.promise : { online: false, visible: false };
+  h.overrides.catalog = () => {
+    const first = ++catalogReads === 1;
+    if (first === olderFails) throw new h.ApiError(first ? 'Older catalog failure' : 'Current catalog failure', 502);
+    return { gifts: [], packs: [], paymentsAvailable: false };
+  };
+  const summaries = () => h.posts.filter(post => post.type === 'data.error' || post.type === 'data.loaded');
+  try {
+    h.bridge.handle({ type: 'data.reload', data: {} }); await settle();
+    assert.equal(h.find('data.loading').filter(event => event.data.resource === 'catalog' && event.data.loading === false).length, 1,
+      'The older catalog result is already recorded while presence is still pending');
+    assert.equal(summaries().length, 0);
+    h.bridge.handle({ type: 'data.reload', data: {} }); await settle();
+    const expected = olderFails ? [{ type: 'data.loaded', data: {} }] : [{ type: 'data.error', data: { message: 'Current catalog failure' } }];
+    assert.deepEqual(plain(summaries()), expected, 'The newest reload owns the global result');
+    olderPresence.resolve({ online: true, visible: true }); await settle();
+    assert.deepEqual(plain(summaries()), expected, 'A completed older batch cannot replace the newest banner state');
+    assert.deepEqual(plain(h.find('presence.saved').map(event => event.data)), [{ online: false, visible: false }],
+      'An older aggregate cannot replay its saved presence either');
+  } finally { h.bridge.close(); }
+});
+
+test('data reload retires aggregate results and saved presence with its session or document', async () => {
+  for (const retirement of ['session', 'document']) for (const failed of [false, true]) {
+    const h = harness(), presence = deferred();
+    await h.session.setSessionTokens(tokenPair());
+    h.overrides.presence = () => presence.promise;
+    if (failed) h.overrides.catalog = () => { throw new h.ApiError('Retired catalog failure', 502); };
+    try {
+      h.bridge.handle({ type: 'data.reload', data: {} }); await settle();
+      if (retirement === 'session') await h.session.setSessionTokens(tokenPair('bob'));
+      else h.bridge.documentLoading();
+      presence.resolve({ online: true, visible: true }); await settle();
+      assert.equal(h.find('data.error').length + h.find('data.loaded').length + h.find('presence.saved').length, 0,
+        `${retirement}/${failed ? 'failure' : 'success'} cannot publish into a replacement owner or document`);
+    } finally { h.bridge.close(); }
+  }
+});
+
 test('login and session restoration never post access or refresh credentials to the WebView', async () => {
   const h = harness();
   h.overrides.verifyOtp = () => ({ ...account(), tokens: tokenPair(), isNew: true, token: 'legacy-secret', refreshToken: 'loose-secret' });

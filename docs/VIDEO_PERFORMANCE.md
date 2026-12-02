@@ -14,6 +14,22 @@ Android builds containing `BinzoMedia` use native WebRTC and the Facebetter Andr
 
 ## Call setup and recovery
 
+- Offer/answer signaling proceeds immediately after the local SDP is installed.
+  Optional encoder settings run independently on the existing serialized track
+  queue; a slow camera flip, effect-track replacement or `setParameters` must
+  not delay the peer's ICE/DTLS handshake. The callee sends its answer before
+  draining buffered ICE candidates, which still apply in order. Capture
+  permissions still complete before acceptance, and adaptive quality ceilings
+  and recovery behavior are unchanged.
+- `npm run test:call-startup` runs the actual native TypeScript controller and
+  browser media controller with real Chromium WebRTC peers and synthetic media.
+  Native/native, browser/browser and native/browser pairs must decode video in
+  both directions while encoder configuration is deliberately held, then apply
+  their expected quality ceilings after it is released and release capture on
+  hangup. On 2 December 2026 the local runs decoded first video in 376–401 ms.
+  This is regression evidence for the blocked handshake, not an Android camera,
+  Facebetter, TURN or two-phone carrier latency measurement. No physical phone
+  was connected for this revision.
 - Incoming native Answer accepts taps and upward swipes through the same guarded
   handoff. A verified answer proceeds without a second Answer tap; server balance,
   role and call-status checks still apply. Connected hosts keep the existing

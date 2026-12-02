@@ -1697,6 +1697,17 @@ function appNotice(message){
  notice.textContent=message||"That action could not be completed. Please try again.";
  clearTimeout(appNoticeTimer);appNoticeTimer=setTimeout(()=>notice.remove(),7000);
 }
+function appNetworkMessage(){return S.loggedIn&&!['call','voice','hcall'].includes(S.v)?S.dataError||S.realtimeError||'':''}
+function appNetworkNote(){const message=appNetworkMessage();return message?`<div id="app-network-note" class="app-network-note" role="status"><span>${esc(message)}</span>${S.dataError?'<button onclick="Native.send(\'data.reload\')">Retry</button>':''}</div>`:''}
+function paintAppNetworkNote(){
+ const message=appNetworkMessage(),note=document.getElementById('app-network-note');
+ if(!message){note?.remove();return}
+ if(!note){document.getElementById('screen')?.insertAdjacentHTML('afterbegin',appNetworkNote());return}
+ const text=note.querySelector('span');if(text.textContent!==message)text.textContent=message;
+ const retry=note.querySelector('button');
+ if(S.dataError&&!retry)note.insertAdjacentHTML('beforeend','<button onclick="Native.send(\'data.reload\')">Retry</button>');
+ else if(!S.dataError)retry?.remove();
+}
 /* Private calls and chats can't be screenshotted or recorded; the app is told only when that changes, and once on load. */
 let zimiSecured=null;
 function zimiSecureScreen(){const on=["call","voice","hcall","chats","thread","support-chat","official-chat","payout-kyc"].includes(S.v)||!!document.getElementById("zv-call")||!!S.bgCall;if(on!==zimiSecured){zimiSecured=on;Native.send("screen.secure",{on})}}
@@ -1716,7 +1727,7 @@ function r(){
  const el=document.getElementById("screen");
  let html={home:vHome,host:vHost,setup:vSetup,call:vCall,voice:vVoice,chats:vChats,search:vSearch,post:vPost,user:vUser,coins:vCoins,profile:vProfile,settings:vSettings,wallet:vWallet,transactions:vTransactions,calls:vCalls,blocked:vBlocked,safety:vSafety,help:vHelp,editprofile:vEditProfile,'create-post':()=>ZimiPostCreate.render(),
   welcome:vWelcome,login:vLogin,precall:vPrecall,dial:vDial,waiting:vWaiting,dialback:vDial,ring:vRing,incoming:vMemberRing,hcall:vHostCall,summary:vSummary,kyc:vKyc,payout:vPayout,awards:vAwards,...(window.ZimiHome?window.ZimiHome.views:{})}[S.v]();
- if(S.loggedIn&&!['call','voice','hcall'].includes(S.v)&&(S.dataError||S.realtimeError))html=`<div id="app-network-note" class="app-network-note" role="status"><span>${esc(S.dataError||S.realtimeError)}</span>${S.dataError?'<button onclick="Native.send(\'data.reload\')">Retry</button>':""}</div>`+html;
+ html=appNetworkNote()+html;
  if(S.v==='home'&&window.ZimiHomeRender)window.ZimiHomeRender.render(el,html);
  else if(window.ZimiMedia)window.ZimiMedia.render(el,html);else el.innerHTML=html;
  el.style.overflowY=["call","voice","thread","setup","post","precall","dial","dialback","waiting","ring","hcall"].includes(S.v)?"hidden":"auto";
@@ -1793,9 +1804,11 @@ Native.on("auth.ok",d=>{
 });
 Native.on("auth.error",obAuthError);
 Native.on("profile.account",d=>{if(d.user?.id!==S.user?.id)return;obApplyAccount(d,true);if(S.v!=='editprofile')refresh()});
-Native.on("data.error",d=>{S.dataError=d.message;refresh()});
-Native.on("data.loaded",()=>{S.dataError="";refresh()});
-Native.on("realtime.status",d=>{S.realtimeError=d.connected?"":d.message||"Live updates are reconnecting…";refresh()});
+// These events only change the notice. Patch it even on Settings/details, which
+// are outside LIST_VIEWS, without rebuilding forms or moving playing media.
+Native.on("data.error",d=>{S.dataError=d.message;paintAppNetworkNote()});
+Native.on("data.loaded",()=>{S.dataError="";paintAppNetworkNote()});
+Native.on("realtime.status",d=>{S.realtimeError=d.connected?"":d.message||"Live updates are reconnecting…";paintAppNetworkNote()});
 Native.on("operation.error",d=>{if(String(d.action||'').startsWith('support.'))return;if(d.code==='INSUFFICIENT_COINS')window.ZimiCoins?.requireRecharge();else appNotice(d.message);if(d.action==="presence.set")refresh()});
 Native.on("profile.saved",d=>{if(d.onboarding||(d.requestId!==undefined&&d.requestId!==S.profileRequestId))return;S.profileSaving=false;S.mediaError="";S.mediaDirty={};if(d.account)obApplyAccount(d.account);if(S.v==='editprofile')go(S.editBack||"profile");else refresh();appNotice("Profile saved.");obHaptic("success")});
 Native.on("profile.error",d=>{if(d.onboarding||(d.requestId!==undefined&&d.requestId!==S.profileRequestId))return;S.profileSaving=false;S.mediaError=d.message||"Your changes could not be saved. Please try again.";r();obHaptic("error")});

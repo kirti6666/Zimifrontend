@@ -444,18 +444,23 @@ export function messagesFrom(value: unknown, userId: string): { messages: Messag
 }
 const CALL_STATUSES = ["ringing", "accepted", "ended", "declined", "missed"] as const;
 export function callsFrom(value: unknown, userId: string): { calls: CallRecord[] } {
-  return { calls: items(value).map(record).map(call => {
+  return { calls: items(value).map(record).flatMap((call): CallRecord[] => {
     const seconds = finite(call.durationSeconds) ?? 0, outgoing = idOf(call.callerId) === userId;
+    const peer = outgoing ? call.calleeId : call.callerId;
+    // Populated references become null when an account is purged, while its
+    // historical call remains. There is no profile/callback target to display.
+    // Missing or malformed peer data still goes through strict host validation.
+    if (peer === null) return [];
     const status = CALL_STATUSES.find(known => known === call.status);
-    return {
-      user: hostFrom(outgoing ? call.calleeId : call.callerId), time: timeOf(call.createdAt), at: string(call.createdAt) || undefined,
+    return [{
+      user: hostFrom(peer), time: timeOf(call.createdAt), at: string(call.createdAt) || undefined,
       duration: `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`, coins: finite(call.coins),
       kind: call.kind === "audio" ? "voice" : "video", direction: outgoing ? "outgoing" : "incoming", ...(status ? { status } : {}),
-    };
+    }];
   }) };
 }
 export function missedFrom(value: unknown, userId: string): { calls: MissedCall[] } {
-  return { calls: items(value).map(record).filter(call => idOf(call.calleeId) === userId && call.status === "missed").map(call => ({ user: hostFrom(call.callerId), when: timeOf(call.createdAt), at: string(call.createdAt) || undefined, kind: call.kind === "audio" ? "voice" : "video" })) };
+  return { calls: items(value).map(record).filter(call => idOf(call.calleeId) === userId && call.status === "missed" && call.callerId !== null).map(call => ({ user: hostFrom(call.callerId), when: timeOf(call.createdAt), at: string(call.createdAt) || undefined, kind: call.kind === "audio" ? "voice" : "video" })) };
 }
 const positiveInteger = (value: unknown) => Number.isSafeInteger(value) && Number(value) > 0;
 const financialVersion = (data: Record<string, unknown>) => {

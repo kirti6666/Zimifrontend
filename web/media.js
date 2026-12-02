@@ -820,10 +820,12 @@
       const description = await peer.pc.createOffer();
       if (active !== session) return;
       await peer.pc.setLocalDescription(description);
-      if (session.kind === 'call') await tuneVideo(peer, peer.videoLevel);
       if (active !== session || peers.get(id) !== peer) return;
       rememberDescription(peer);
       resendDescription(session, peer);
+      // Optional encoder tuning shares the track-replacement queue with beauty
+      // and camera changes. Let ICE/DTLS proceed while that work completes.
+      if (session.kind === 'call') void tuneVideo(peer, peer.videoLevel).catch(() => {});
     });
   }
   function receive(kind, data) {
@@ -856,17 +858,19 @@
         }
         await peer.pc.setRemoteDescription(description);
         if (description.type === 'answer') peer.remoteAnswer = description.sdp;
-        while (peer.pending.length) await addCandidate(session, peer, peer.pending.shift());
         if (description.type === 'offer') {
           peer.remoteOffer = description.sdp;
           if (session.kind === 'call') peer.candidates.length = 0;
           const answer = await peer.pc.createAnswer();
           await peer.pc.setLocalDescription(answer);
-          if (session.kind === 'call') await tuneVideo(peer, peer.videoLevel);
           if (active !== session || peers.get(from) !== peer) return;
           rememberDescription(peer);
           resendDescription(session, peer);
+          if (session.kind === 'call') void tuneVideo(peer, peer.videoLevel).catch(() => {});
         }
+        // Candidates gathered before SDP are still applied in order, but their
+        // processing must not delay the answer needed by the other peer.
+        while (peer.pending.length && active === session && peers.get(from) === peer) await addCandidate(session, peer, peer.pending.shift());
       }
       if (data.candidate) {
         if (peer.pc.remoteDescription) await addCandidate(session, peer, data.candidate);

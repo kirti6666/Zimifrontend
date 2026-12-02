@@ -132,10 +132,36 @@ const receive = (page, type, data) => page.evaluate(({ type, data }) => { if(typ
     assert.equal(await pages.host.evaluate(() => tracks.every(track => track.readyState === 'ended')), true, 'Navigation stops broadcast capture');
     assert.equal(await pages.viewer.evaluate(() => document.querySelector('[data-zimi-remote]').srcObject), null);
 
-    await Promise.all(Object.values(pages).map(page => page.evaluate(async () => { S.v='precall'; S.cam=1; S.mic=1; await ZimiMedia.prepare(true); S.v='call'; })));
+    await Promise.all(Object.values(pages).map(page => page.evaluate(async () => {
+      S.v='precall'; S.cam=1; S.mic=1; await ZimiMedia.prepare(true); S.v='call';
+      // Slow optional encoder acknowledgments must not hold up SDP or playback.
+      const setParameters=RTCRtpSender.prototype.setParameters;
+      window.restoreStartupParameters=()=>{RTCRtpSender.prototype.setParameters=setParameters};
+      RTCRtpSender.prototype.setParameters=async function(...args){
+        await setParameters.apply(this,args);
+        if(this.track?.kind==='video'&&!window.releaseStartupParameters){
+          await new Promise(resolve=>{window.releaseStartupParameters=resolve});
+        }
+      };
+    })));
+    await pages.viewer.evaluate(() => {
+      const addIceCandidate=RTCPeerConnection.prototype.addIceCandidate;
+      window.restoreStartupCandidate=()=>{RTCPeerConnection.prototype.addIceCandidate=addIceCandidate};
+      RTCPeerConnection.prototype.addIceCandidate=async function(...args){
+        await addIceCandidate.apply(this,args);
+        if(!window.releaseStartupCandidate)await new Promise(resolve=>{window.releaseStartupCandidate=resolve});
+      };
+    });
     await receive(pages.viewer, 'call.connected', { callId: 'call-one', initiator: false, peerId: 'host', voice: false });
     await receive(pages.host, 'call.connected', { callId: 'call-one', initiator: true, peerId: 'viewer', voice: false });
+    await pages.host.waitForFunction(() => !!window.releaseStartupParameters);
+    await pages.viewer.waitForFunction(() => window.lastCallOffer==='call-one', null, { timeout: 5000 });
+    assert.ok(messages.some(message=>message.data.callId==='call-one'&&message.data.description?.type==='offer'),'The offer is signaled while encoder setup is still pending');
+    await pages.viewer.waitForFunction(() => !!window.releaseStartupCandidate && !!window.releaseStartupParameters);
+    assert.ok(messages.some(message=>message.data.callId==='call-one'&&message.data.description?.type==='answer'),'The answer is signaled before queued ICE processing and encoder setup finish');
+    await pages.viewer.evaluate(() => { releaseStartupCandidate();restoreStartupCandidate(); });
     await Promise.all(Object.values(pages).map(page => page.waitForFunction(() => document.querySelector('[data-zimi-remote]').readyState >= 2, { timeout: 15000 })));
+    await Promise.all(Object.values(pages).map(page => page.evaluate(() => { releaseStartupParameters();restoreStartupParameters(); })));
     const reused = await pages.host.evaluate(() => {
       const container=document.getElementById('screen'),video=container.querySelector('[data-zimi-remote]'),stream=video.srcObject,captures=captureCount;
       for(let i=0;i<25;i++){ZimiMedia.render(container,'<video data-zimi-local autoplay muted playsinline></video><video data-zimi-remote autoplay playsinline></video><div data-zimi-network hidden><span>Poor connection</span></div>');ZimiMedia.attach()}
@@ -468,7 +494,7 @@ const receive = (page, type, data) => page.evaluate(({ type, data }) => { if(typ
     assert.equal(await pages.viewer.evaluate(()=>tracks.every(track=>track.readyState==='ended')),true,'A timed-out negotiation releases the microphone');
 
     assert.deepEqual(errors, [], 'The browser has no uncaught errors');
-    console.log('Home media: real two-peer video/voice transport, lost initial offer and answer recovery, continuous reduced-resolution playback, measured encoder/pacer adaptation and recovery, preference fallback, media-only attachments, ICE-only restart, handoff, camera flip/rollback, playback reuse, capture cleanup and permission errors passed.');
+    console.log('Home media: real two-peer video/voice transport, immediate SDP and decoded video during slow encoder/ICE acknowledgments, lost initial offer and answer recovery, continuous reduced-resolution playback, measured encoder/pacer adaptation and recovery, preference fallback, media-only attachments, ICE-only restart, handoff, camera flip/rollback, playback reuse, capture cleanup and permission errors passed.');
   } finally {
     if (browser) await browser.close();
     await new Promise(resolve => server.close(resolve));

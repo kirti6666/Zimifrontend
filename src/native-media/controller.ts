@@ -435,7 +435,10 @@ export function createNativeMedia(
       const description = await pc.createOffer(restart ? { iceRestart: true } : undefined);
       if (!valid(current)) return;
       await pc.setLocalDescription(description);
-      await tune(current, current.level);
+      // Camera flips and native encoder updates share a mutation queue. Neither
+      // optional quality configuration nor a slow camera driver may hold SDP:
+      // the remote peer needs it now to start ICE/DTLS and decode the first frame.
+      void tune(current, current.level).catch(() => {});
       if (valid(current) && pc.localDescription?.type === "offer") {
         current.sentDescription = { type: "offer", sdp: pc.localDescription.sdp };
       }
@@ -650,18 +653,24 @@ export function createNativeMedia(
         if (!valid(current)) return;
         if (data.description.type === "answer") current.remoteAnswer = data.description.sdp;
         const waiting = current.pending.splice(0);
-        for (const pending of waiting) if (pending.candidate) { await addCandidate(pc, pending.candidate); if (!valid(current)) return; }
         if (data.description.type === "offer") {
           current.remoteOffer = data.description.sdp;
           current.candidates = [];
           const answer = await pc.createAnswer();
           if (!valid(current)) return;
           await pc.setLocalDescription(answer);
-          await tune(current, current.level);
+          void tune(current, current.level).catch(() => {});
           if (valid(current) && pc.localDescription?.type === "answer") {
             current.sentDescription = { type: "answer", sdp: pc.localDescription.sdp };
             resend(current);
           }
+        }
+        // Send the answer before validating the buffered trickle candidates.
+        // A batch of native addIceCandidate calls must not serialize the peers'
+        // handshake; all candidates still enter the same ordered signal queue.
+        for (const pending of waiting) if (pending.candidate) {
+          if (!valid(current)) return;
+          await addCandidate(pc, pending.candidate);
         }
       }
       if (data.candidate && valid(current)) {
