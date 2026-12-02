@@ -1,5 +1,5 @@
 /* One currency mark and one purchase/gift workflow across all app surfaces. */
-const CoinUI={giftId:'',giftScroll:0,topup:false,giftError:'',paymentError:'',verifyBusy:false,focus:null,packSnapshot:null,checkoutPrompt:null,rechargePrompt:null,orders:new Map(),dismissedOrders:new Set(),dismissedAttempts:new Set(),returnedOrders:new Set(),receipts:new Map(),confirmed:new Set()};
+const CoinUI={giftId:'',giftScroll:0,giftBrowser:null,topup:false,giftError:'',paymentError:'',verifyBusy:false,focus:null,packSnapshot:null,checkoutPrompt:null,rechargePrompt:null,orders:new Map(),dismissedOrders:new Set(),dismissedAttempts:new Set(),returnedOrders:new Set(),receipts:new Map(),confirmed:new Set()};
 /* One refusal prompt for paid actions, including an authoritative server refusal
    after a locally sufficient balance. Opening it never spends or retries coins. */
 function coinRequireRecharge(proceed=null){
@@ -32,7 +32,7 @@ function coinRechargeContinue(){
  }
  Home.giftTo=null;CoinUI.topup=false;S.tray=0;S.sh=0;go('coins');
 }
-function coinPaint(){const catalog=document.querySelector('.zw-sheet .zg-catalog');if(catalog)CoinUI.giftScroll=catalog.scrollTop;if(Home.giftTo||S.v==='coins')r();else if(S.v==='thread')window.zcUpdateSendControls?.()}
+function coinPaint(){if(coinPaintGiftBrowser())return;const catalog=document.querySelector('.zw-sheet .zg-catalog');if(catalog)CoinUI.giftScroll=catalog.scrollTop;if(Home.giftTo||S.v==='coins')r();else if(S.v==='thread')window.zcUpdateSendControls?.()}
 function coinWalletReady(){return !isHostWallet()&&(DEMO||(!contentPending('wallet')&&!ContentLoading.wallet.error))}
 function coinHasPendingPayment(){return coinPendingPayment()||Array.from(CoinUI.orders.values()).some(p=>p.status==='PENDING'&&!CoinUI.dismissedOrders.has(p.merchantOrderId))}
 function coinPendingPayment(){return !!Home.checkout&&!CoinUI.dismissedOrders.has(Home.checkout.merchantOrderId)&&!['SUCCESS','FAILED','REVERTED'].includes(Home.checkout.status)}
@@ -342,6 +342,7 @@ function coinAcceptPayment(d,checkout=false){
 }
 function homeGifts(id,selectedGiftId=''){
  if(isHostWallet()){appNotice('Gifts are sent from user accounts. Hosts receive diamonds.');return}
+ coinRetireGiftBrowser();
  if(!id)return;CoinUI.focus={label:document.activeElement?.getAttribute('aria-label'),id:document.activeElement?.id};
  if(Home.giftTo!==id){CoinUI.giftId=Home.giftAttempt?.to===id?Home.giftAttempt.gift:'';CoinUI.giftError='';CoinUI.giftScroll=0}
  if(selectedGiftId&&!Home.giftBusy&&Home.gifts.some(gift=>gift.id===selectedGiftId))CoinUI.giftId=selectedGiftId;
@@ -350,19 +351,48 @@ function homeGifts(id,selectedGiftId=''){
  r();
  coinWarmGift(CoinUI.giftId);
 }
-function coinWarmGift(id){const gift=Home.gifts.find(item=>item.id===id);if(gift)window.ZimiGiftPlayback?.preload(giftMotionUrl(gift.name,gift.mediaUrl))}
-function homeSelectGift(id){if(Home.giftBusy)return;CoinUI.giftId=id;CoinUI.giftError='';coinWarmGift(id);coinPaint()}
+/* Host browsing shares the picker artwork and navigation, never its selection,
+   wallet or send state. Its lifetime belongs to this account and conversation. */
+function coinGiftBrowserValid(){const browse=CoinUI.giftBrowser;return !!browse&&!!coinCheckoutOwner()&&browse.owner===coinCheckoutOwner()&&(DEMO||!!S.loggedIn)&&S.v==='thread'&&S.h===browse.peer&&Home.giftTo===browse.peer&&zcCanBrowseGifts(zcThreadPerson())}
+function coinRetireGiftBrowser(){const browse=CoinUI.giftBrowser;if(!browse)return;CoinUI.giftBrowser=null;if(Home.giftTo===browse.peer)Home.giftTo=null;CoinUI.topup=false;CoinUI.giftScroll=0;document.getElementById('zc-gift-browser')?.remove()}
+function homeBrowseGifts(id){
+ if(!id||S.v!=='thread'||S.h!==id||!coinCheckoutOwner()||!DEMO&&!S.loggedIn||!zcCanBrowseGifts(zcThreadPerson()))return;
+ coinRetireGiftBrowser();
+ CoinUI.focus={label:document.activeElement?.getAttribute('aria-label'),id:document.activeElement?.id};
+ CoinUI.giftBrowser={owner:coinCheckoutOwner(),peer:id};Home.giftTo=id;CoinUI.topup=false;CoinUI.giftScroll=0;
+ if(!DEMO)contentStart('catalog');
+ zcPaintThreadGifts();coinPaintGiftBrowser();
+ if(!DEMO)Native.send('catalog.load');
+}
+function coinGiftBrowserCatalog(){
+ const surface=DEMO?null:contentPending('catalog')?contentSkeleton('gifts','Loading gifts',12):ContentLoading.catalog.error?contentError('catalog'):null;
+ return surface??(Home.gifts.length?`<div class="zh-gifts zw-gifts" role="list" aria-label="Gifts members can send">${homeGiftDisplayOrder().map(gift=>giftPickerTile(gift,{readOnly:true})).join('')}</div>`:'<p class="zw-empty">No gifts are available right now.</p>');
+}
+function coinGiftBrowserSheet(){return `<div id="zc-gift-browser" class="zh-sheet-backdrop zw-backdrop zg-reference-backdrop" onclick="homeCloseGifts(event)"><section class="zh-sheet zw-sheet zg-reference zg-browse" role="dialog" aria-modal="true" aria-label="All gifts"><header class="zg-heading"><div class="zg-heading-copy"><h2>All gifts</h2><p>Gifts members can send you</p></div><button type="button" class="zg-close" aria-label="Close gifts" onclick="homeCloseGifts()">${hi('close',19)}</button></header><div class="zg-catalog" role="region" tabindex="0" aria-label="Gift catalog">${coinGiftBrowserCatalog()}</div></section></div>`}
+function coinPaintGiftBrowser(){
+ if(!CoinUI.giftBrowser)return false;
+ if(!coinGiftBrowserValid()){coinRetireGiftBrowser();return true}
+ let root=document.getElementById('zc-gift-browser');
+ if(!root){const screen=document.getElementById('screen');if(!screen)return true;screen.insertAdjacentHTML('beforeend',coinGiftBrowserSheet());root=document.getElementById('zc-gift-browser');root.querySelector('.zg-close')?.focus({preventScroll:true})}
+ else{const catalog=root.querySelector('.zg-catalog'),focused=root.contains(document.activeElement),scroll=catalog.scrollTop;catalog.innerHTML=coinGiftBrowserCatalog();catalog.scrollTop=scroll;if(focused&&!root.contains(document.activeElement))root.querySelector('.zg-close')?.focus({preventScroll:true})}
+ const catalog=root.querySelector('.zg-catalog');catalog.onscroll=()=>{if(catalog.isConnected)CoinUI.giftScroll=catalog.scrollTop};
+ return true;
+}
+function coinWarmGift(id){if(isHostWallet()||CoinUI.giftBrowser)return;const gift=Home.gifts.find(item=>item.id===id);if(gift)window.ZimiGiftPlayback?.preload(giftMotionUrl(gift.name,gift.mediaUrl))}
+function homeSelectGift(id){if(isHostWallet()||CoinUI.giftBrowser||Home.giftBusy)return;CoinUI.giftId=id;CoinUI.giftError='';coinWarmGift(id);coinPaint()}
 function homeGiftUrl(raw){try{const u=new URL(raw);return u.protocol==='https:'&&!u.username&&!u.password&&!/[<>"'`\s]/.test(raw)?esc(u.href):''}catch{return ''}}
-function homeGiftTopup(){if(isHostWallet())return;CoinUI.topup=true;CoinUI.paymentError='';coinPaint()}
+function homeGiftTopup(){if(isHostWallet()||CoinUI.giftBrowser)return;CoinUI.topup=true;CoinUI.paymentError='';coinPaint()}
 function homeGiftDisplayOrder(gifts=Home.gifts){
  const names=['rosewaterfall','rose','kiss','berry','bear','cheers','party','tulip','bunny','blossom','bouquet','hibiscus'];
  const rank=name=>{const index=names.indexOf(String(name).toLowerCase().replace(/[^a-z0-9]/g,''));return index<0?names.length:index};
  return [...gifts].sort((a,b)=>rank(a.name)-rank(b.name));
 }
-function giftPickerTile(gift,{selected,action,label,focusKey,disabled=false}){
+function giftPickerTile(gift,{selected,action,label,focusKey,disabled=false,readOnly=false}){
  const id=domId(gift.id);
  const artwork=giftStillUrl(gift.name,gift.mediaUrl,gift.coverUrl);
- return `<button type="button" data-gift-id="${id}" aria-pressed="${selected}" aria-label="${esc(label||gift.name+', '+giftPriceLabel(gift))}" class="zg-gift ${selected?'selected':''}" onclick="${action}('${id}')" ${focusKey?`data-hs-focus="${esc(focusKey)}"`:''} ${disabled?'disabled':''}><span class="zg-art">${artwork?`<img src="${artwork}" alt="" loading="lazy" decoding="async">`:`<span class="zg-emoji" aria-hidden="true">${esc(gift.emoji||'🎁')}</span>`}</span><b>${esc(gift.name)}</b><small class="zg-price">${giftIsFree(gift)?'Free':coinIcon(14)+'<span>'+n(gift.coins)+'</span>'}</small></button>`;
+ const art=`<span class="zg-art">${artwork?`<img src="${artwork}" alt="" loading="lazy" decoding="async">`:`<span class="zg-emoji" aria-hidden="true">${esc(gift.emoji||'🎁')}</span>`}</span><b>${esc(gift.name)}</b><small class="zg-price">${giftIsFree(gift)?'Free':coinIcon(14)+'<span>'+n(gift.coins)+'</span>'}</small>`;
+ if(readOnly)return `<div role="listitem" data-gift-id="${id}" aria-label="${esc(label||gift.name+', '+giftPriceLabel(gift))}" class="zg-gift">${art}</div>`;
+ return `<button type="button" data-gift-id="${id}" aria-pressed="${selected}" aria-label="${esc(label||gift.name+', '+giftPriceLabel(gift))}" class="zg-gift ${selected?'selected':''}" onclick="${action}('${id}')" ${focusKey?`data-hs-focus="${esc(focusKey)}"`:''} ${disabled?'disabled':''}>${art}</button>`;
 }
 function homeGiftTile(gift){
  return giftPickerTile(gift,{selected:gift.id===CoinUI.giftId,action:'homeSelectGift',disabled:Home.giftBusy});
@@ -376,15 +406,16 @@ function coinGiftFooter({recover,gift,ready,short,catalogUnavailable}=coinGiftWa
 }
 function coinGiftWalletError(ready=coinGiftWalletState().ready){return !ready&&!contentPending('wallet')?'<p class="zw-error" data-coin-wallet-error role="alert">Refresh your balance before sending. <button onclick="coinRefresh()">Retry</button></p>':''}
 function homeGiftSheet(){
+ if(CoinUI.giftBrowser){if(coinGiftBrowserValid())return coinGiftBrowserSheet();coinRetireGiftBrowser();return ''}
  if(isHostWallet())return '';
  if(!Home.giftTo)return '';
  if(CoinUI.topup)return `<div class="zh-sheet-backdrop zw-backdrop" onclick="homeCloseGifts(event)"><section class="zh-sheet zw-sheet zw-topup" role="dialog" aria-modal="true" aria-label="Add coins"><div class="zw-topup-heading">${backButton('coinLeaveTopup()',{label:'Back to gifts'})}<h2>Add coins</h2><button class="zw-icon-button" aria-label="Close gifts" onclick="homeCloseGifts()">${hi('close',20)}</button></div>${homeCoins(true)}</section></div>`;
  const state=coinGiftWalletState(),{ready}=state,surface=DEMO?null:contentPending('catalog')?contentSkeleton('gifts','Loading gifts',12):ContentLoading.catalog.error?contentError('catalog'):null,footer=coinGiftFooter(state);
  return `<div class="zh-sheet-backdrop zw-backdrop zg-reference-backdrop" onclick="homeCloseGifts(event)"><section class="zh-sheet zw-sheet zg-reference" role="dialog" aria-modal="true" aria-label="Send a gift"><header class="zg-heading"><div class="zg-heading-copy"><h2>Send a gift</h2><p>Hosts earn diamonds from gifts</p></div><button type="button" class="zg-balance" aria-label="Add coins" onclick="homeGiftTopup()">${coinIcon(17)}<span>${contentBalance()}</span>${hi('plus',13)}</button><button type="button" class="zg-close" aria-label="Close gifts" onclick="homeCloseGifts()">${hi('close',19)}</button></header><div class="zg-catalog">${surface??(Home.gifts.length?`<div class="zh-gifts zw-gifts" role="group" aria-label="Choose a gift">${homeGiftDisplayOrder().map(homeGiftTile).join('')}</div>`:'<p class="zw-empty">No gifts are available right now.</p>')}${Home.giftAttempt&&!Home.giftBusy?`<div class="zw-recovery"><p>Your previous gift is awaiting confirmation. Check its delivery before sending another.</p><button class="zh-soft" onclick="homeRetryGift()">Check previous gift</button></div>`:''}${CoinUI.giftError?`<p class="zw-error" role="alert">${esc(CoinUI.giftError)}</p>`:''}${coinGiftWalletError(ready)}</div>${footer}</section></div>`;
 }
-function homeCloseGifts(e){if(e&&e.target!==e.currentTarget)return;if(CoinUI.topup)coinClosePurchase();Home.giftTo=null;S.tray=0;if(S.sh==='gift')S.sh=0;CoinUI.topup=false;r();const saved=CoinUI.focus;if(saved){const target=saved.id?document.getElementById(saved.id):Array.from(document.querySelectorAll('button[aria-label]')).find(x=>x.getAttribute('aria-label')===saved.label);target?.focus({preventScroll:true})}}
+function homeCloseGifts(e){if(e&&e.target!==e.currentTarget)return;const browsing=!!CoinUI.giftBrowser;if(CoinUI.topup)coinClosePurchase();coinRetireGiftBrowser();Home.giftTo=null;S.tray=0;if(S.sh==='gift')S.sh=0;CoinUI.topup=false;if(!browsing)r();const saved=CoinUI.focus;if(saved){const target=saved.id?document.getElementById(saved.id):Array.from(document.querySelectorAll('button[aria-label]')).find(x=>x.getAttribute('aria-label')===saved.label);target?.focus({preventScroll:true})}}
 function homeSendGift(id=CoinUI.giftId,recipient=Home.giftTo){
- if(isHostWallet())return;
+ if(isHostWallet()||CoinUI.giftBrowser)return;
  if(Home.giftAttempt&&Home.giftAttempt.to===recipient&&Home.giftAttempt.gift===id)return homeRetryGift();
  const gift=Home.gifts.find(x=>x.id===id),to=recipient;
  if(!to||!gift||Home.giftBusy||(!giftIsFree(gift)&&!coinWalletReady())||window.ZimiOffline?.isOffline()||(!DEMO&&(contentPending('catalog')||ContentLoading.catalog.error)))return;
@@ -402,7 +433,7 @@ function homeSendGift(id=CoinUI.giftId,recipient=Home.giftTo){
  else window.ZimiChatGifts?.preview(to,gift,attempt);
  Native.send('gift.send',{...attempt});
 }
-function homeRetryGift(){if(isHostWallet()||!Home.giftAttempt||Home.giftBusy||window.ZimiOffline?.isOffline())return;Home.giftBusy=true;CoinUI.giftError='';Native.send('gift.send',{...Home.giftAttempt});coinPaint()}
+function homeRetryGift(){if(isHostWallet()||CoinUI.giftBrowser||!Home.giftAttempt||Home.giftBusy||window.ZimiOffline?.isOffline())return;Home.giftBusy=true;CoinUI.giftError='';Native.send('gift.send',{...Home.giftAttempt});coinPaint()}
 function coinGiftMatches(d){const a=Home.giftAttempt;return !!a&&d.idempotencyKey===a.idempotencyKey&&(!d.to||d.to===a.to)&&(!d.gift||d.gift===a.gift)}
 function coinCallGiftFeedback(d){
  const saved=CoinUI.receipts.get(d.idempotencyKey),gift=d.giftDetails?{...saved,...d.giftDetails,_callId:d.callId||saved?._callId}:saved;if(!gift?._callId)return;
@@ -478,7 +509,8 @@ Native.on('operation.error',d=>{
  if(d.action==='wallet.verify'&&Home.checkout?.merchantOrderId===d.merchantOrderId){CoinUI.verifyBusy=false;CoinUI.paymentError=d.message;coinPaint()}
 });
 Native.on('call.failed',d=>{if(d.code==='INSUFFICIENT_COINS'&&!isHost()&&!(S.answering&&(!d.callId||S.answering.callId===d.callId)))coinRequireRecharge()});
-window.addEventListener('zimi:host-access',()=>{if(isHostWallet()){coinCloseRecharge(false);coinCloseCheckoutPrompt(false);Home.giftTo=null;CoinUI.topup=false;if(S.loggedIn&&['coins','refer'].includes(S.v))go('wallet')}});
-document.addEventListener('aurora:navigate',()=>{coinCloseRecharge(false);if(S.v!=='coins'&&!(Home.giftTo&&CoinUI.topup))coinClosePurchase();if(!DEMO&&['wallet','transactions'].includes(S.v)){contentStart('transactions');Native.send('transactions.load');r()}});
+window.addEventListener('zimi:host-access',()=>{coinRetireGiftBrowser();if(isHostWallet()){coinCloseRecharge(false);coinCloseCheckoutPrompt(false);Home.giftTo=null;CoinUI.topup=false;if(S.loggedIn&&['coins','refer'].includes(S.v))go('wallet')}});
+for(const type of ['session','auth.ok'])Native.on(type,()=>{if(CoinUI.giftBrowser&&!coinGiftBrowserValid())coinRetireGiftBrowser()});
+document.addEventListener('aurora:navigate',()=>{coinRetireGiftBrowser();coinCloseRecharge(false);if(S.v!=='coins'&&!(Home.giftTo&&CoinUI.topup))coinClosePurchase();if(!DEMO&&['wallet','transactions'].includes(S.v)){contentStart('transactions');Native.send('transactions.load');r()}});
 document.addEventListener('keydown',e=>{if(CoinUI.rechargePrompt){if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();coinCloseRecharge()}return}if(CoinUI.checkoutPrompt){if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();coinCloseCheckoutPrompt()}return}if(!Home.giftTo)return;const sheet=document.querySelector('.zw-sheet');if(!sheet)return;if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();homeCloseGifts();return}if(e.key==='Tab'){const items=Array.from(sheet.querySelectorAll('button:not(:disabled),select:not(:disabled),[tabindex="0"]'));if(!items.length)return;const first=items[0],last=items.at(-1);if(e.shiftKey&&(document.activeElement===first||!sheet.contains(document.activeElement))){e.preventDefault();last.focus()}else if(!e.shiftKey&&(document.activeElement===last||!sheet.contains(document.activeElement))){e.preventDefault();first.focus()}}},true);
-window.ZimiCoins={requireRecharge:coinRequireRecharge,giftReceipt:d=>CoinUI.receipts.get(d.idempotencyKey),reset:()=>{coinCloseRecharge(false);coinCloseCheckoutPrompt(false);Object.assign(CoinUI,{giftId:'',giftScroll:0,topup:false,giftError:'',paymentError:'',verifyBusy:false,focus:null,packSnapshot:null});CoinUI.orders.clear();CoinUI.dismissedOrders.clear();CoinUI.dismissedAttempts.clear();CoinUI.returnedOrders.clear();CoinUI.receipts.clear();CoinUI.confirmed.clear()},afterRender:()=>{coinPaintCheckoutPrompt();const catalog=document.querySelector('.zw-sheet .zg-catalog');if(catalog){catalog.scrollTop=CoinUI.giftScroll;catalog.onscroll=()=>{if(catalog.isConnected)CoinUI.giftScroll=catalog.scrollTop}}const sheet=document.querySelector('.zw-sheet');if(sheet&&!CoinUI.checkoutPrompt&&!CoinUI.rechargePrompt&&!sheet.contains(document.activeElement))sheet.querySelector('[aria-pressed="true"],button:not(:disabled)')?.focus({preventScroll:true})}};
+window.ZimiCoins={requireRecharge:coinRequireRecharge,paintGiftBrowser:coinPaintGiftBrowser,giftReceipt:d=>CoinUI.receipts.get(d.idempotencyKey),reset:()=>{coinRetireGiftBrowser();coinCloseRecharge(false);coinCloseCheckoutPrompt(false);Object.assign(CoinUI,{giftId:'',giftScroll:0,topup:false,giftError:'',paymentError:'',verifyBusy:false,focus:null,packSnapshot:null});CoinUI.orders.clear();CoinUI.dismissedOrders.clear();CoinUI.dismissedAttempts.clear();CoinUI.returnedOrders.clear();CoinUI.receipts.clear();CoinUI.confirmed.clear()},afterRender:()=>{if(CoinUI.giftBrowser&&!coinGiftBrowserValid())coinRetireGiftBrowser();coinPaintCheckoutPrompt();const catalog=document.querySelector('.zw-sheet .zg-catalog');if(catalog){catalog.scrollTop=CoinUI.giftScroll;catalog.onscroll=()=>{if(catalog.isConnected)CoinUI.giftScroll=catalog.scrollTop}}const sheet=document.querySelector('.zw-sheet');if(sheet&&!CoinUI.checkoutPrompt&&!CoinUI.rechargePrompt&&!sheet.contains(document.activeElement))sheet.querySelector('[aria-pressed="true"],button:not(:disabled)')?.focus({preventScroll:true})}};

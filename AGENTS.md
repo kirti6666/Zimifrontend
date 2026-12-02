@@ -350,6 +350,11 @@ keeps it identical to the original Next.js version.
   Chat's unboxed quick-gift row is the exception: tapping a displayed gift
   sends it directly through the shared guarded send flow. Keep its price visible,
   block repeated taps while pending, and retain balance checks and retry identity.
+  In approved-host chats with members, show the complete active gift catalog in
+  the horizontally scrolling shelf and an All gifts composer button. Its catalog
+  sheet is read-only, with real artwork, names and Coin prices; opening it refreshes
+  the catalog. It must not expose sending, Coin purchases or animation previews.
+  Keep drafts, received animations and host financial permissions unchanged.
   The chat reference supplied on 2026-12-01 replaces bordered gift receipts with
   standalone still artwork, the gift's name and coins, an optional quantity, and
   a compact Sent/Received and timestamp footer. Keep the complete receipt in its

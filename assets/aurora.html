@@ -6179,6 +6179,7 @@ html:root[data-theme-id] :is(.zh-sheet.zw-sheet,.hs-sheet).zg-reference{
 }
 html:root .zg-reference::before{content:"";position:absolute;z-index:-1;top:-90px;left:50%;transform:translateX(-50%);width:340px;height:200px;pointer-events:none;background:radial-gradient(closest-side,#ff2e9399,#5b5bf038 52%,transparent 74%);border-radius:50%!important}
 .zg-reference .zg-heading{display:grid;grid-template-columns:minmax(0,1fr) auto 28px;align-items:center;gap:9px;flex:none;padding:14px 16px 10px}
+.zg-reference.zg-browse .zg-heading{grid-template-columns:minmax(0,1fr) 28px}
 .zg-reference .zg-heading-copy{min-width:0}
 html:root .zg-reference .zg-heading h2{margin:0;color:#fff;font-size:16px;font-weight:700;line-height:1.3;letter-spacing:-.01em}
 .zg-reference .zg-heading p{margin:3px 0 0;color:#ffffff9e;font-size:11.5px;line-height:1.4}
@@ -6210,6 +6211,8 @@ html:root .zg-reference .zw-send{min-height:42px;background:linear-gradient(135d
 .zg-reference .zw-error{color:#ffb4d0;background:#ff2e931a}
 .zg-reference .zh-skeleton-shape{background:#ffffff16}
 .zg-reference button:focus-visible{outline:2px solid #ff9dcc;outline-offset:2px}
+.zg-browse .zg-catalog:focus-visible{outline:2px solid #ff9dcc;outline-offset:-2px}
+.zc-gift-strip[tabindex]:focus-visible{outline:2px solid var(--accent-ink);outline-offset:-2px}
 @media(min-width:560px){html:root[data-theme-id] :is(.zh-sheet.zw-sheet,.hs-sheet).zg-reference{border-radius:22px!important;margin-bottom:20px}}
 @media(max-width:350px){.zg-reference .zg-heading{padding-inline:12px;gap:6px}.zg-reference .zg-heading p{font-size:10.5px}.zg-reference .zg-balance{padding-inline:9px;font-size:12px}.zg-reference .zg-catalog{padding-inline:5px}.zg-reference .zg-art>img{width:48px;height:48px}.zg-reference .zw-gifts{column-gap:3px}}
 @media(prefers-reduced-motion:reduce){.zg-reference,.zg-reference button{animation:none!important;transition:none!important}}
@@ -6374,7 +6377,7 @@ html video[data-zimi-native-video] { color: transparent; object-fit: contain !im
 <!-- Loaded as a classic script so its inline onclick handlers keep resolving globals. -->
 <script>
 window.ZIMI_DEMO = false;
-window.ZIMI_APP_VERSION = "1.3.3-test.9";
+window.ZIMI_APP_VERSION = "1.3.3";
 //---------------------------------------------------------------------
 //
 // QR Code Generator for JavaScript
@@ -12256,6 +12259,7 @@ function contentBeforeNavigate(view){
 }
 function contentRender(key){
   if(key==='thread'){if(S.v==='thread')paint();return}
+  if(['catalog','wallet'].includes(key)&&window.ZimiCoins?.paintGiftBrowser?.()){if(key==='catalog'&&S.v==='thread')zcPaintThreadGifts();return}
   if(key==='catalog'&&S.v==='thread'&&!Home.giftTo&&typeof zcPaintThreadGifts==='function'){zcPaintThreadGifts();return}
   // Billing refreshes the wallet during a call. Patch its small surfaces rather
   // than rebuilding the screen and moving the playing camera elements.
@@ -12972,7 +12976,7 @@ Native.on('data.home',d=>{
 Native.on('data.notifications',d=>window.ZimiNotifications.receive(d));
 Native.on('data.hosts',()=>{homeValidatePreparingPeer();if(S.v==='precall')r()});
 Native.on('data.search',d=>{if(d.q!==(S.sq||'').trim()||d.filter!==Home.searchFilter)return;Home.searchLoading=false;Home.searchMore=false;Home.searchError='';Home.searchQuery=d.q;Home.searchResultFilter=d.filter;Home.searchPage=d.page;Home.searchTotal=d.total;const rows=(d.hosts||[]).map(homeCreator);Home.searchRows=d.page>1?[...(Home.searchRows||[]),...rows.filter(h=>!Home.searchRows?.some(x=>x.id===h.id))]:rows;profileSearchRefreshRecent(rows);homePaintSearch()});
-Native.on('data.catalog',d=>{Home.gifts=d.gifts||[];Home.packs=d.packs||[];Home.paymentsAvailable=!!d.paymentsAvailable;if(S.v==='thread'&&!Home.giftTo&&typeof zcPaintThreadGifts==='function')zcPaintThreadGifts();else if(S.v==='coins'||S.v==='thread'||Home.giftTo)r()});
+Native.on('data.catalog',d=>{Home.gifts=d.gifts||[];Home.packs=d.packs||[];Home.paymentsAvailable=!!d.paymentsAvailable;const browsing=window.ZimiCoins?.paintGiftBrowser?.();if(S.v==='thread'&&(!Home.giftTo||browsing)&&typeof zcPaintThreadGifts==='function')zcPaintThreadGifts();else if(S.v==='coins'||S.v==='thread'||Home.giftTo)r()});
 Native.on('call.matched',d=>{Home.matching=false;const h=homeRemember(d.host);homeCall(h.id)});
 Native.on('awards.claimed',d=>{Home.claiming=false;if(Home.bonus?.id===d.task)Home.bonus.claimed=true;appNotice('Reward added to your wallet.');r()});
 Native.on('presence.saved',d=>{const changed=Home.presenceBusy,knownHost=isApprovedHost()||window.ZimiHostAccess?.checking()&&S.role==='host';Home.presenceBusy=false;S.online=knownHost&&d.online?1:0;S.vis=knownHost&&d.visible?1:0;if(changed){go(d.online?'waiting':'home');homeLoad()}else if(['home','waiting'].includes(S.v))r()});
@@ -13554,7 +13558,7 @@ window.ZimiAgency={open:zagOpen,linked:zagLinked,header:zagHeader,render:zagView
 ZimiHome.views.agency=zagView;
 
 /* One currency mark and one purchase/gift workflow across all app surfaces. */
-const CoinUI={giftId:'',giftScroll:0,topup:false,giftError:'',paymentError:'',verifyBusy:false,focus:null,packSnapshot:null,checkoutPrompt:null,rechargePrompt:null,orders:new Map(),dismissedOrders:new Set(),dismissedAttempts:new Set(),returnedOrders:new Set(),receipts:new Map(),confirmed:new Set()};
+const CoinUI={giftId:'',giftScroll:0,giftBrowser:null,topup:false,giftError:'',paymentError:'',verifyBusy:false,focus:null,packSnapshot:null,checkoutPrompt:null,rechargePrompt:null,orders:new Map(),dismissedOrders:new Set(),dismissedAttempts:new Set(),returnedOrders:new Set(),receipts:new Map(),confirmed:new Set()};
 /* One refusal prompt for paid actions, including an authoritative server refusal
    after a locally sufficient balance. Opening it never spends or retries coins. */
 function coinRequireRecharge(proceed=null){
@@ -13587,7 +13591,7 @@ function coinRechargeContinue(){
  }
  Home.giftTo=null;CoinUI.topup=false;S.tray=0;S.sh=0;go('coins');
 }
-function coinPaint(){const catalog=document.querySelector('.zw-sheet .zg-catalog');if(catalog)CoinUI.giftScroll=catalog.scrollTop;if(Home.giftTo||S.v==='coins')r();else if(S.v==='thread')window.zcUpdateSendControls?.()}
+function coinPaint(){if(coinPaintGiftBrowser())return;const catalog=document.querySelector('.zw-sheet .zg-catalog');if(catalog)CoinUI.giftScroll=catalog.scrollTop;if(Home.giftTo||S.v==='coins')r();else if(S.v==='thread')window.zcUpdateSendControls?.()}
 function coinWalletReady(){return !isHostWallet()&&(DEMO||(!contentPending('wallet')&&!ContentLoading.wallet.error))}
 function coinHasPendingPayment(){return coinPendingPayment()||Array.from(CoinUI.orders.values()).some(p=>p.status==='PENDING'&&!CoinUI.dismissedOrders.has(p.merchantOrderId))}
 function coinPendingPayment(){return !!Home.checkout&&!CoinUI.dismissedOrders.has(Home.checkout.merchantOrderId)&&!['SUCCESS','FAILED','REVERTED'].includes(Home.checkout.status)}
@@ -13897,6 +13901,7 @@ function coinAcceptPayment(d,checkout=false){
 }
 function homeGifts(id,selectedGiftId=''){
  if(isHostWallet()){appNotice('Gifts are sent from user accounts. Hosts receive diamonds.');return}
+ coinRetireGiftBrowser();
  if(!id)return;CoinUI.focus={label:document.activeElement?.getAttribute('aria-label'),id:document.activeElement?.id};
  if(Home.giftTo!==id){CoinUI.giftId=Home.giftAttempt?.to===id?Home.giftAttempt.gift:'';CoinUI.giftError='';CoinUI.giftScroll=0}
  if(selectedGiftId&&!Home.giftBusy&&Home.gifts.some(gift=>gift.id===selectedGiftId))CoinUI.giftId=selectedGiftId;
@@ -13905,19 +13910,48 @@ function homeGifts(id,selectedGiftId=''){
  r();
  coinWarmGift(CoinUI.giftId);
 }
-function coinWarmGift(id){const gift=Home.gifts.find(item=>item.id===id);if(gift)window.ZimiGiftPlayback?.preload(giftMotionUrl(gift.name,gift.mediaUrl))}
-function homeSelectGift(id){if(Home.giftBusy)return;CoinUI.giftId=id;CoinUI.giftError='';coinWarmGift(id);coinPaint()}
+/* Host browsing shares the picker artwork and navigation, never its selection,
+   wallet or send state. Its lifetime belongs to this account and conversation. */
+function coinGiftBrowserValid(){const browse=CoinUI.giftBrowser;return !!browse&&!!coinCheckoutOwner()&&browse.owner===coinCheckoutOwner()&&(DEMO||!!S.loggedIn)&&S.v==='thread'&&S.h===browse.peer&&Home.giftTo===browse.peer&&zcCanBrowseGifts(zcThreadPerson())}
+function coinRetireGiftBrowser(){const browse=CoinUI.giftBrowser;if(!browse)return;CoinUI.giftBrowser=null;if(Home.giftTo===browse.peer)Home.giftTo=null;CoinUI.topup=false;CoinUI.giftScroll=0;document.getElementById('zc-gift-browser')?.remove()}
+function homeBrowseGifts(id){
+ if(!id||S.v!=='thread'||S.h!==id||!coinCheckoutOwner()||!DEMO&&!S.loggedIn||!zcCanBrowseGifts(zcThreadPerson()))return;
+ coinRetireGiftBrowser();
+ CoinUI.focus={label:document.activeElement?.getAttribute('aria-label'),id:document.activeElement?.id};
+ CoinUI.giftBrowser={owner:coinCheckoutOwner(),peer:id};Home.giftTo=id;CoinUI.topup=false;CoinUI.giftScroll=0;
+ if(!DEMO)contentStart('catalog');
+ zcPaintThreadGifts();coinPaintGiftBrowser();
+ if(!DEMO)Native.send('catalog.load');
+}
+function coinGiftBrowserCatalog(){
+ const surface=DEMO?null:contentPending('catalog')?contentSkeleton('gifts','Loading gifts',12):ContentLoading.catalog.error?contentError('catalog'):null;
+ return surface??(Home.gifts.length?`<div class="zh-gifts zw-gifts" role="list" aria-label="Gifts members can send">${homeGiftDisplayOrder().map(gift=>giftPickerTile(gift,{readOnly:true})).join('')}</div>`:'<p class="zw-empty">No gifts are available right now.</p>');
+}
+function coinGiftBrowserSheet(){return `<div id="zc-gift-browser" class="zh-sheet-backdrop zw-backdrop zg-reference-backdrop" onclick="homeCloseGifts(event)"><section class="zh-sheet zw-sheet zg-reference zg-browse" role="dialog" aria-modal="true" aria-label="All gifts"><header class="zg-heading"><div class="zg-heading-copy"><h2>All gifts</h2><p>Gifts members can send you</p></div><button type="button" class="zg-close" aria-label="Close gifts" onclick="homeCloseGifts()">${hi('close',19)}</button></header><div class="zg-catalog" role="region" tabindex="0" aria-label="Gift catalog">${coinGiftBrowserCatalog()}</div></section></div>`}
+function coinPaintGiftBrowser(){
+ if(!CoinUI.giftBrowser)return false;
+ if(!coinGiftBrowserValid()){coinRetireGiftBrowser();return true}
+ let root=document.getElementById('zc-gift-browser');
+ if(!root){const screen=document.getElementById('screen');if(!screen)return true;screen.insertAdjacentHTML('beforeend',coinGiftBrowserSheet());root=document.getElementById('zc-gift-browser');root.querySelector('.zg-close')?.focus({preventScroll:true})}
+ else{const catalog=root.querySelector('.zg-catalog'),focused=root.contains(document.activeElement),scroll=catalog.scrollTop;catalog.innerHTML=coinGiftBrowserCatalog();catalog.scrollTop=scroll;if(focused&&!root.contains(document.activeElement))root.querySelector('.zg-close')?.focus({preventScroll:true})}
+ const catalog=root.querySelector('.zg-catalog');catalog.onscroll=()=>{if(catalog.isConnected)CoinUI.giftScroll=catalog.scrollTop};
+ return true;
+}
+function coinWarmGift(id){if(isHostWallet()||CoinUI.giftBrowser)return;const gift=Home.gifts.find(item=>item.id===id);if(gift)window.ZimiGiftPlayback?.preload(giftMotionUrl(gift.name,gift.mediaUrl))}
+function homeSelectGift(id){if(isHostWallet()||CoinUI.giftBrowser||Home.giftBusy)return;CoinUI.giftId=id;CoinUI.giftError='';coinWarmGift(id);coinPaint()}
 function homeGiftUrl(raw){try{const u=new URL(raw);return u.protocol==='https:'&&!u.username&&!u.password&&!/[<>"'`\s]/.test(raw)?esc(u.href):''}catch{return ''}}
-function homeGiftTopup(){if(isHostWallet())return;CoinUI.topup=true;CoinUI.paymentError='';coinPaint()}
+function homeGiftTopup(){if(isHostWallet()||CoinUI.giftBrowser)return;CoinUI.topup=true;CoinUI.paymentError='';coinPaint()}
 function homeGiftDisplayOrder(gifts=Home.gifts){
  const names=['rosewaterfall','rose','kiss','berry','bear','cheers','party','tulip','bunny','blossom','bouquet','hibiscus'];
  const rank=name=>{const index=names.indexOf(String(name).toLowerCase().replace(/[^a-z0-9]/g,''));return index<0?names.length:index};
  return [...gifts].sort((a,b)=>rank(a.name)-rank(b.name));
 }
-function giftPickerTile(gift,{selected,action,label,focusKey,disabled=false}){
+function giftPickerTile(gift,{selected,action,label,focusKey,disabled=false,readOnly=false}){
  const id=domId(gift.id);
  const artwork=giftStillUrl(gift.name,gift.mediaUrl,gift.coverUrl);
- return `<button type="button" data-gift-id="${id}" aria-pressed="${selected}" aria-label="${esc(label||gift.name+', '+giftPriceLabel(gift))}" class="zg-gift ${selected?'selected':''}" onclick="${action}('${id}')" ${focusKey?`data-hs-focus="${esc(focusKey)}"`:''} ${disabled?'disabled':''}><span class="zg-art">${artwork?`<img src="${artwork}" alt="" loading="lazy" decoding="async">`:`<span class="zg-emoji" aria-hidden="true">${esc(gift.emoji||'🎁')}</span>`}</span><b>${esc(gift.name)}</b><small class="zg-price">${giftIsFree(gift)?'Free':coinIcon(14)+'<span>'+n(gift.coins)+'</span>'}</small></button>`;
+ const art=`<span class="zg-art">${artwork?`<img src="${artwork}" alt="" loading="lazy" decoding="async">`:`<span class="zg-emoji" aria-hidden="true">${esc(gift.emoji||'🎁')}</span>`}</span><b>${esc(gift.name)}</b><small class="zg-price">${giftIsFree(gift)?'Free':coinIcon(14)+'<span>'+n(gift.coins)+'</span>'}</small>`;
+ if(readOnly)return `<div role="listitem" data-gift-id="${id}" aria-label="${esc(label||gift.name+', '+giftPriceLabel(gift))}" class="zg-gift">${art}</div>`;
+ return `<button type="button" data-gift-id="${id}" aria-pressed="${selected}" aria-label="${esc(label||gift.name+', '+giftPriceLabel(gift))}" class="zg-gift ${selected?'selected':''}" onclick="${action}('${id}')" ${focusKey?`data-hs-focus="${esc(focusKey)}"`:''} ${disabled?'disabled':''}>${art}</button>`;
 }
 function homeGiftTile(gift){
  return giftPickerTile(gift,{selected:gift.id===CoinUI.giftId,action:'homeSelectGift',disabled:Home.giftBusy});
@@ -13931,15 +13965,16 @@ function coinGiftFooter({recover,gift,ready,short,catalogUnavailable}=coinGiftWa
 }
 function coinGiftWalletError(ready=coinGiftWalletState().ready){return !ready&&!contentPending('wallet')?'<p class="zw-error" data-coin-wallet-error role="alert">Refresh your balance before sending. <button onclick="coinRefresh()">Retry</button></p>':''}
 function homeGiftSheet(){
+ if(CoinUI.giftBrowser){if(coinGiftBrowserValid())return coinGiftBrowserSheet();coinRetireGiftBrowser();return ''}
  if(isHostWallet())return '';
  if(!Home.giftTo)return '';
  if(CoinUI.topup)return `<div class="zh-sheet-backdrop zw-backdrop" onclick="homeCloseGifts(event)"><section class="zh-sheet zw-sheet zw-topup" role="dialog" aria-modal="true" aria-label="Add coins"><div class="zw-topup-heading">${backButton('coinLeaveTopup()',{label:'Back to gifts'})}<h2>Add coins</h2><button class="zw-icon-button" aria-label="Close gifts" onclick="homeCloseGifts()">${hi('close',20)}</button></div>${homeCoins(true)}</section></div>`;
  const state=coinGiftWalletState(),{ready}=state,surface=DEMO?null:contentPending('catalog')?contentSkeleton('gifts','Loading gifts',12):ContentLoading.catalog.error?contentError('catalog'):null,footer=coinGiftFooter(state);
  return `<div class="zh-sheet-backdrop zw-backdrop zg-reference-backdrop" onclick="homeCloseGifts(event)"><section class="zh-sheet zw-sheet zg-reference" role="dialog" aria-modal="true" aria-label="Send a gift"><header class="zg-heading"><div class="zg-heading-copy"><h2>Send a gift</h2><p>Hosts earn diamonds from gifts</p></div><button type="button" class="zg-balance" aria-label="Add coins" onclick="homeGiftTopup()">${coinIcon(17)}<span>${contentBalance()}</span>${hi('plus',13)}</button><button type="button" class="zg-close" aria-label="Close gifts" onclick="homeCloseGifts()">${hi('close',19)}</button></header><div class="zg-catalog">${surface??(Home.gifts.length?`<div class="zh-gifts zw-gifts" role="group" aria-label="Choose a gift">${homeGiftDisplayOrder().map(homeGiftTile).join('')}</div>`:'<p class="zw-empty">No gifts are available right now.</p>')}${Home.giftAttempt&&!Home.giftBusy?`<div class="zw-recovery"><p>Your previous gift is awaiting confirmation. Check its delivery before sending another.</p><button class="zh-soft" onclick="homeRetryGift()">Check previous gift</button></div>`:''}${CoinUI.giftError?`<p class="zw-error" role="alert">${esc(CoinUI.giftError)}</p>`:''}${coinGiftWalletError(ready)}</div>${footer}</section></div>`;
 }
-function homeCloseGifts(e){if(e&&e.target!==e.currentTarget)return;if(CoinUI.topup)coinClosePurchase();Home.giftTo=null;S.tray=0;if(S.sh==='gift')S.sh=0;CoinUI.topup=false;r();const saved=CoinUI.focus;if(saved){const target=saved.id?document.getElementById(saved.id):Array.from(document.querySelectorAll('button[aria-label]')).find(x=>x.getAttribute('aria-label')===saved.label);target?.focus({preventScroll:true})}}
+function homeCloseGifts(e){if(e&&e.target!==e.currentTarget)return;const browsing=!!CoinUI.giftBrowser;if(CoinUI.topup)coinClosePurchase();coinRetireGiftBrowser();Home.giftTo=null;S.tray=0;if(S.sh==='gift')S.sh=0;CoinUI.topup=false;if(!browsing)r();const saved=CoinUI.focus;if(saved){const target=saved.id?document.getElementById(saved.id):Array.from(document.querySelectorAll('button[aria-label]')).find(x=>x.getAttribute('aria-label')===saved.label);target?.focus({preventScroll:true})}}
 function homeSendGift(id=CoinUI.giftId,recipient=Home.giftTo){
- if(isHostWallet())return;
+ if(isHostWallet()||CoinUI.giftBrowser)return;
  if(Home.giftAttempt&&Home.giftAttempt.to===recipient&&Home.giftAttempt.gift===id)return homeRetryGift();
  const gift=Home.gifts.find(x=>x.id===id),to=recipient;
  if(!to||!gift||Home.giftBusy||(!giftIsFree(gift)&&!coinWalletReady())||window.ZimiOffline?.isOffline()||(!DEMO&&(contentPending('catalog')||ContentLoading.catalog.error)))return;
@@ -13957,7 +13992,7 @@ function homeSendGift(id=CoinUI.giftId,recipient=Home.giftTo){
  else window.ZimiChatGifts?.preview(to,gift,attempt);
  Native.send('gift.send',{...attempt});
 }
-function homeRetryGift(){if(isHostWallet()||!Home.giftAttempt||Home.giftBusy||window.ZimiOffline?.isOffline())return;Home.giftBusy=true;CoinUI.giftError='';Native.send('gift.send',{...Home.giftAttempt});coinPaint()}
+function homeRetryGift(){if(isHostWallet()||CoinUI.giftBrowser||!Home.giftAttempt||Home.giftBusy||window.ZimiOffline?.isOffline())return;Home.giftBusy=true;CoinUI.giftError='';Native.send('gift.send',{...Home.giftAttempt});coinPaint()}
 function coinGiftMatches(d){const a=Home.giftAttempt;return !!a&&d.idempotencyKey===a.idempotencyKey&&(!d.to||d.to===a.to)&&(!d.gift||d.gift===a.gift)}
 function coinCallGiftFeedback(d){
  const saved=CoinUI.receipts.get(d.idempotencyKey),gift=d.giftDetails?{...saved,...d.giftDetails,_callId:d.callId||saved?._callId}:saved;if(!gift?._callId)return;
@@ -14033,10 +14068,11 @@ Native.on('operation.error',d=>{
  if(d.action==='wallet.verify'&&Home.checkout?.merchantOrderId===d.merchantOrderId){CoinUI.verifyBusy=false;CoinUI.paymentError=d.message;coinPaint()}
 });
 Native.on('call.failed',d=>{if(d.code==='INSUFFICIENT_COINS'&&!isHost()&&!(S.answering&&(!d.callId||S.answering.callId===d.callId)))coinRequireRecharge()});
-window.addEventListener('zimi:host-access',()=>{if(isHostWallet()){coinCloseRecharge(false);coinCloseCheckoutPrompt(false);Home.giftTo=null;CoinUI.topup=false;if(S.loggedIn&&['coins','refer'].includes(S.v))go('wallet')}});
-document.addEventListener('aurora:navigate',()=>{coinCloseRecharge(false);if(S.v!=='coins'&&!(Home.giftTo&&CoinUI.topup))coinClosePurchase();if(!DEMO&&['wallet','transactions'].includes(S.v)){contentStart('transactions');Native.send('transactions.load');r()}});
+window.addEventListener('zimi:host-access',()=>{coinRetireGiftBrowser();if(isHostWallet()){coinCloseRecharge(false);coinCloseCheckoutPrompt(false);Home.giftTo=null;CoinUI.topup=false;if(S.loggedIn&&['coins','refer'].includes(S.v))go('wallet')}});
+for(const type of ['session','auth.ok'])Native.on(type,()=>{if(CoinUI.giftBrowser&&!coinGiftBrowserValid())coinRetireGiftBrowser()});
+document.addEventListener('aurora:navigate',()=>{coinRetireGiftBrowser();coinCloseRecharge(false);if(S.v!=='coins'&&!(Home.giftTo&&CoinUI.topup))coinClosePurchase();if(!DEMO&&['wallet','transactions'].includes(S.v)){contentStart('transactions');Native.send('transactions.load');r()}});
 document.addEventListener('keydown',e=>{if(CoinUI.rechargePrompt){if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();coinCloseRecharge()}return}if(CoinUI.checkoutPrompt){if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();coinCloseCheckoutPrompt()}return}if(!Home.giftTo)return;const sheet=document.querySelector('.zw-sheet');if(!sheet)return;if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();homeCloseGifts();return}if(e.key==='Tab'){const items=Array.from(sheet.querySelectorAll('button:not(:disabled),select:not(:disabled),[tabindex="0"]'));if(!items.length)return;const first=items[0],last=items.at(-1);if(e.shiftKey&&(document.activeElement===first||!sheet.contains(document.activeElement))){e.preventDefault();last.focus()}else if(!e.shiftKey&&(document.activeElement===last||!sheet.contains(document.activeElement))){e.preventDefault();first.focus()}}},true);
-window.ZimiCoins={requireRecharge:coinRequireRecharge,giftReceipt:d=>CoinUI.receipts.get(d.idempotencyKey),reset:()=>{coinCloseRecharge(false);coinCloseCheckoutPrompt(false);Object.assign(CoinUI,{giftId:'',giftScroll:0,topup:false,giftError:'',paymentError:'',verifyBusy:false,focus:null,packSnapshot:null});CoinUI.orders.clear();CoinUI.dismissedOrders.clear();CoinUI.dismissedAttempts.clear();CoinUI.returnedOrders.clear();CoinUI.receipts.clear();CoinUI.confirmed.clear()},afterRender:()=>{coinPaintCheckoutPrompt();const catalog=document.querySelector('.zw-sheet .zg-catalog');if(catalog){catalog.scrollTop=CoinUI.giftScroll;catalog.onscroll=()=>{if(catalog.isConnected)CoinUI.giftScroll=catalog.scrollTop}}const sheet=document.querySelector('.zw-sheet');if(sheet&&!CoinUI.checkoutPrompt&&!CoinUI.rechargePrompt&&!sheet.contains(document.activeElement))sheet.querySelector('[aria-pressed="true"],button:not(:disabled)')?.focus({preventScroll:true})}};
+window.ZimiCoins={requireRecharge:coinRequireRecharge,paintGiftBrowser:coinPaintGiftBrowser,giftReceipt:d=>CoinUI.receipts.get(d.idempotencyKey),reset:()=>{coinRetireGiftBrowser();coinCloseRecharge(false);coinCloseCheckoutPrompt(false);Object.assign(CoinUI,{giftId:'',giftScroll:0,topup:false,giftError:'',paymentError:'',verifyBusy:false,focus:null,packSnapshot:null});CoinUI.orders.clear();CoinUI.dismissedOrders.clear();CoinUI.dismissedAttempts.clear();CoinUI.returnedOrders.clear();CoinUI.receipts.clear();CoinUI.confirmed.clear()},afterRender:()=>{if(CoinUI.giftBrowser&&!coinGiftBrowserValid())coinRetireGiftBrowser();coinPaintCheckoutPrompt();const catalog=document.querySelector('.zw-sheet .zg-catalog');if(catalog){catalog.scrollTop=CoinUI.giftScroll;catalog.onscroll=()=>{if(catalog.isConnected)CoinUI.giftScroll=catalog.scrollTop}}const sheet=document.querySelector('.zw-sheet');if(sheet&&!CoinUI.checkoutPrompt&&!CoinUI.rechargePrompt&&!sheet.contains(document.activeElement))sheet.querySelector('[aria-pressed="true"],button:not(:disabled)')?.focus({preventScroll:true})}};
 
 (function (global, factory) {
   typeof exports === 'object' && typeof module !== 'undefined' ? factory(exports) :
@@ -21174,14 +21210,15 @@ function zcThreadList(h){const pending=contentSurface('thread','thread','Loading
 /* Members can send quick gifts; hosts see the same catalog artwork and prices
    as a read-only shelf. Displaying a gift never grants permission to send it. */
 function zcCanGift(h){return !isHostWallet()&&(DEMO?!isHost():zcSelfRole()==='user')&&!Chats.rows.find(c=>c.user.id===h.id)?.bot}
-function zcCanShowGifts(h){return !!h&&!Chats.rows.find(c=>c.user.id===h.id)?.bot&&(zcCanGift(h)||(isApprovedHost()&&zcPeerIsMember(h)))}
+function zcCanBrowseGifts(h){return !!h&&isHostWallet()&&isApprovedHost()&&zcPeerIsMember(h)&&!Chats.rows.find(c=>c.user.id===h.id)?.bot}
+function zcCanShowGifts(h){return !!h&&!Chats.rows.find(c=>c.user.id===h.id)?.bot&&(zcCanGift(h)||zcCanBrowseGifts(h))}
 function zcThreadGifts(h){
  if(!zcCanShowGifts(h))return '';
  if(!DEMO&&contentPending('catalog'))return `<div class="zc-gift-strip zc-gift-loading" role="status" aria-label="Loading gifts" aria-busy="true">${Array.from({length:7},()=>'<span class="zc-gift-placeholder zh-skeleton"></span>').join('')}</div>`;
  if(!DEMO&&ContentLoading.catalog.error)return `<div class="zc-gift-catalog-error" role="group" aria-label="Gifts unavailable"><span role="status">Gifts couldn't load.</span><button type="button" onclick="contentRetry('catalog')">Try again</button></div>`;
- const canSend=zcCanGift(h),blocked=!!zcThreadBlocked()||Home.giftBusy,gifts=homeGiftDisplayOrder().sort((a,b)=>a.coins-b.coins).slice(0,7);
+ const canSend=zcCanGift(h),blocked=!!zcThreadBlocked()||Home.giftBusy,ordered=homeGiftDisplayOrder().sort((a,b)=>a.coins-b.coins),gifts=canSend?ordered.slice(0,7):ordered;
  if(!gifts.length)return '';
- return `<div class="zc-gift-strip" role="${canSend?'group':'list'}" aria-label="${canSend?'Quick gifts':'Gifts members can send'}">${gifts.map(x=>{
+ return `<div class="zc-gift-strip" role="${canSend?'group':'list'}" ${canSend?'':'tabindex="0"'} aria-label="${canSend?'Quick gifts':'Gifts members can send'}">${gifts.map(x=>{
   const still=giftStillUrl(x.name,x.mediaUrl,x.coverUrl),label=`${esc(x.name)}, ${giftPriceLabel(x)}`;
   const art=`<span class="zc-quick-gift-art">${still?`<img src="${still}" alt="" loading="lazy" decoding="async">`:`<span aria-hidden="true">${esc(x.emoji||String.fromCodePoint(0x1f381))}</span>`}</span><span class="zc-quick-gift-name">${esc(x.name)}</span><b>${giftPriceMarkup(x,11)}</b>`;
   return canSend?`<button type="button" class="zc-quick-gift" data-quick-gift="${domId(x.id)}" onclick="zcQuickGift('${domId(x.id)}')" aria-label="Send ${label}" ${blocked?'disabled':''}>${art}</button>`:`<div class="zc-quick-gift" role="listitem" data-gift-id="${domId(x.id)}" aria-label="${label}" title="${label}">${art}</div>`;
@@ -21194,7 +21231,7 @@ function zcPaintThreadGifts(){
  zcUpdateSendControls();
  if(atEnd)history.scrollTop=history.scrollHeight;
 }
-function zcOpenGifts(){if(!S.h||!zcCanGift(zcThreadPerson())||zcThreadBlocked())return;homeGifts(S.h)}
+function zcOpenGifts(){if(S.v!=='thread'||!S.h)return;const h=zcThreadPerson();if(zcCanBrowseGifts(h))return homeBrowseGifts(S.h);if(!zcCanGift(h)||zcThreadBlocked())return;homeGifts(S.h)}
 function zcQuickGift(id){
  if(S.v!=='thread'||!S.h||!zcCanGift(zcThreadPerson())||zcThreadBlocked()||Home.giftBusy)return;
  const gift=Home.gifts.find(item=>item.id===id);if(!gift)return;
@@ -21213,7 +21250,7 @@ function zcThreadComposer(h){
    <textarea id="ti" rows="1" placeholder="Message…" aria-label="Message ${esc(h.n)}" maxlength="2000" autocomplete="off" enterkeyhint="send" oninput="zcComposerInput()" onblur="zcTypingStop()" onkeydown="zcComposerKey(event)">
 ${esc(text)}</textarea>
    <input id="zc-photo-input" type="file" accept="image/jpeg,image/png,image/webp" hidden onchange="zcSendPhoto(this)">
-   ${zcCanGift(h)?`<button type="button" class="zc-gift-button" aria-label="Gift" aria-haspopup="dialog" onclick="zcOpenGifts()" ${zcThreadBlocked()?'disabled':''}>${hi('gift',20)}<span>Gift</span></button>`:''}
+   ${zcCanShowGifts(h)?`<button type="button" class="zc-gift-button" aria-label="${zcCanBrowseGifts(h)?'All gifts':'Gift'}" aria-haspopup="dialog" onclick="zcOpenGifts()" ${zcCanGift(h)&&zcThreadBlocked()?'disabled':''}>${hi('gift',20)}<span>Gift</span></button>`:''}
   </div>
   <button type="button" class="zc-composer-send ${send?'':'is-mic'}" data-chat-send ${zcThreadBlocked()?"disabled":""} aria-label="${send?'Send message':'Record voice message'}" onpointerdown="if(document.activeElement?.id==='ti')event.preventDefault()" onclick="zcComposerAction()">${ci(send?'send':'mic',22)}</button>
  </div>`
@@ -21239,7 +21276,7 @@ function zcUpdateComposer(){zcResizeComposer();const button=document.querySelect
 window.addEventListener('resize',()=>{if(S.v==='thread')zcResizeComposer()});
 function zcComposerAction(){if(document.getElementById('ti')?.value.trim()||Chats.editing)zcThreadSend();else{zcTypingStop();window.ZimiChatVoice?.start()}}
 function zcThread(){if(Chats.contextPeer!==S.h){Chats.reply=null;Chats.editing=null;Chats.menu='';Chats.contextPeer=S.h;zcNewMessages=0}const h=zcThreadPerson();return `<div class="zc-thread zc-thread-reference">${zcThreadHeader(h)}${zcThreadLive(h)}<div class="zc-history"><div class="zc-thread-scroll" id="tf" onscroll="zcHistoryScroll()"></div><button class="zc-jump-latest" type="button" hidden onclick="zcJumpLatest()">${ci('chev',16)}<span>New messages</span></button></div><div class="fx" id="fl"></div><div id="zc-thread-gifts" class="zc-thread-gifts">${zcThreadGifts(h)}</div>${zcThreadComposer(h)}<div id="zc-menu-root"></div></div>${homeGiftSheet()}`}
-function zcUpdateSendControls(){const reason=zcThreadBlocked();document.querySelectorAll("[data-chat-send],.zc-gift-button").forEach(button=>{button.disabled=!!reason;button.title=reason});document.querySelectorAll('.zc-gift-strip>button').forEach(button=>{const sending=!!Home.giftBusy&&Home.giftAttempt?.to===S.h&&Home.giftAttempt?.gift===button.dataset.quickGift;button.disabled=!!reason||Home.giftBusy;button.title=reason;button.classList.toggle('is-sending',sending);button.setAttribute('aria-busy',String(sending))});zcUpdateComposer();const status=document.getElementById("zc-send-status");if(status){status.hidden=!reason;status.textContent=reason}}
+function zcUpdateSendControls(){const reason=zcThreadBlocked();document.querySelectorAll("[data-chat-send],.zc-gift-button").forEach(button=>{const browse=button.classList.contains('zc-gift-button')&&zcCanBrowseGifts(zcThreadPerson());button.disabled=!browse&&!!reason;button.title=browse?'':reason});document.querySelectorAll('.zc-gift-strip>button').forEach(button=>{const sending=!!Home.giftBusy&&Home.giftAttempt?.to===S.h&&Home.giftAttempt?.gift===button.dataset.quickGift;button.disabled=!!reason||Home.giftBusy;button.title=reason;button.classList.toggle('is-sending',sending);button.setAttribute('aria-busy',String(sending))});zcUpdateComposer();const status=document.getElementById("zc-send-status");if(status){status.hidden=!reason;status.textContent=reason}}
 function zcPaintJump(){const button=document.querySelector('.zc-jump-latest');if(!button)return;button.hidden=!zcNewMessages;button.querySelector('span').textContent=zcNewMessages===1?'New message':`${zcNewMessages} new messages`}
 function zcHistoryScroll(){const history=document.getElementById('tf');if(history&&history.scrollHeight-history.scrollTop-history.clientHeight<80){zcNewMessages=0;zcPaintJump()}zcScheduleRead()}
 function zcJumpLatest(){const history=document.getElementById('tf');if(history)history.scrollTop=history.scrollHeight;zcNewMessages=0;zcPaintJump();zcScheduleRead()}

@@ -54,6 +54,7 @@ function contentBeforeNavigate(view){
 }
 function contentRender(key){
   if(key==='thread'){if(S.v==='thread')paint();return}
+  if(['catalog','wallet'].includes(key)&&window.ZimiCoins?.paintGiftBrowser?.()){if(key==='catalog'&&S.v==='thread')zcPaintThreadGifts();return}
   if(key==='catalog'&&S.v==='thread'&&!Home.giftTo&&typeof zcPaintThreadGifts==='function'){zcPaintThreadGifts();return}
   // Billing refreshes the wallet during a call. Patch its small surfaces rather
   // than rebuilding the screen and moving the playing camera elements.

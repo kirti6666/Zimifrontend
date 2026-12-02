@@ -367,7 +367,43 @@ export const api = {
     const version = Number(getAppUpdateAuth().appVersionCode);
     return request<void>("POST", "/notifications/devices", { token, platform: "android", ...(installationId ? { installationId } : {}), ...(notificationProtocol === "binzo.push.v1" ? { notificationProtocol } : {}), ...(Number.isSafeInteger(version) && version > 0 ? { appVersionCode: version } : {}) });
   },
-  async catalog() { const [gifts, packs] = await Promise.all([request("GET", "/gifts?limit=100"), request("GET", "/coins/packs")]); return catalogFrom(gifts, packs); },
+  async catalog() {
+    const version = getSessionVersion();
+    let loading = true;
+    const incomplete = () => new ApiError("The gift catalog could not be loaded completely. Try again.", 502);
+    const readGifts = async () => {
+      const gifts = new Map<string, unknown>();
+      let pageLimit = 100;
+      // The public catalog has no total. Read through its final short page;
+      // filtering malformed prices happens only after raw pagination finishes.
+      for (let page = 1; page <= 1000; page++) {
+        ensureSession(version);
+        if (!loading) throw incomplete();
+        const data = record(await request("GET", `/gifts?limit=${pageLimit}${page > 1 ? `&page=${page}` : ""}`));
+        ensureSession(version);
+        if (!loading) throw incomplete();
+        const rows = items(data), limit = data.limit === undefined ? pageLimit : data.limit;
+        if (!Number.isInteger(limit) || Number(limit) < 1 || Number(limit) > 100 || rows.length > Number(limit) ||
+            (page > 1 && limit !== pageLimit) || (data.page !== undefined && data.page !== page)) throw incomplete();
+        pageLimit = Number(limit);
+        const previousSize = gifts.size;
+        for (const row of rows) {
+          const id = idOf(record(row));
+          if (!id) throw incomplete();
+          gifts.set(id, row);
+        }
+        if (rows.length < Number(limit)) return { items: [...gifts.values()] };
+        // A stale/repeating server page must not loop or appear complete.
+        if (gifts.size === previousSize) throw incomplete();
+      }
+      throw incomplete();
+    };
+    try {
+      const [gifts, packs] = await Promise.all([readGifts(), request("GET", "/coins/packs")]);
+      ensureSession(version);
+      return catalogFrom(gifts, packs);
+    } finally { loading = false; }
+  },
   rtcConfig: () => request<RtcConfig>("GET", "/calls/ice-servers"),
   async beautyAuth(userAgent?: string) {
     const data = record(await request("POST", "/facebetter/auth", userAgent === undefined ? undefined : { userAgent }));
