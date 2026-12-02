@@ -700,11 +700,26 @@
     return pc.connectionState === 'connected' && !['disconnected', 'failed'].includes(pc.iceConnectionState);
   }
   function connectedPeer(session, peer) {
+    const recovering = !!peer.recoveryStarted || quality === 'reconnecting';
     clearTimeout(peer.recoveryTimer); peer.recoveryTimer = null; peer.recoveryStarted = 0;
     peer.wasConnected = true; peer.restarts = 0;
-    setQuality('good');
+    if (recovering) {
+      // Pre-outage packet counters and warning samples belong to the old
+      // interval. Require fresh evidence after connectivity returns.
+      peer.stats.clear(); peer.poorSamples = peer.goodSamples = peer.targetSamples = 0;
+      setQuality('good');
+    }
     status(session.kind === 'stream' && session.hosting ? 'You are live.' : 'Connected');
     if (session.kind === 'call') void tuneVideo(peer, peer.videoLevel ?? VIDEO_START_LEVEL);
+  }
+  function resumePeer(session, id, peer) {
+    if (active !== session || peers.get(id) !== peer || peerConnected(peer.pc)) return;
+    // Resume the existing handshake immediately when signaling is available;
+    // the recurring recovery timer and its original deadline still apply.
+    enqueue(session, id, async current => {
+      if (!peerConnected(current.pc)) resendDescription(session, current, true);
+    });
+    recoverPeer(session, id, peer);
   }
   function recoverPeer(session, id, peer, initial = false) {
     if (active !== session || peers.get(id) !== peer || peer.recoveryTimer) return;
@@ -922,7 +937,10 @@
   Native.on('call.incoming', data => { prefetchIceConfig(); if (!active) pendingCall = data.callId; });
   async function connectCall(data) {
     if (typeof DEMO !== 'undefined' && DEMO) return;
-    if (active && active.kind === 'call' && active.id === data.callId) return;
+    if (active && active.kind === 'call' && active.id === data.callId) {
+      peers.forEach((peer, id) => resumePeer(active, id, peer));
+      return;
+    }
     handoffCall = null;
     clearPeers();
     const session = { kind: 'call', id: data.callId, peerId: data.peerId, initiator: !!data.initiator, voice: !!data.voice, ready: false, signals: [] };
@@ -969,7 +987,7 @@
   Native.on('realtime.status', data => {
     if (active?.kind === 'call') {
       if (data.connected) peers.forEach((peer, id) => {
-        if (!peerConnected(peer.pc)) recoverPeer(active, id, peer);
+        if (!peerConnected(peer.pc)) resumePeer(active, id, peer);
       });
       return;
     }
@@ -1016,7 +1034,7 @@
     if (document.hidden) return;
     attach();
     if (active?.kind === 'call') peers.forEach((peer, id) => {
-      if (!peerConnected(peer.pc)) recoverPeer(active, id, peer);
+      if (!peerConnected(peer.pc)) resumePeer(active, id, peer);
       else void sampleQuality(active, id, peer);
     });
   }

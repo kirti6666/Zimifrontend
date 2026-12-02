@@ -1,10 +1,11 @@
 /* The inbox queries the server before paging. Read state changes only after an
    acknowledgment; personal and announcement audiences come from the API. */
-const ZNotices={q:'',status:'all',audience:'all',period:'all',sort:'newest',page:1,limit:20,total:0,totalCount:0,loaded:false,sequence:0,requestId:0,selected:new Set(),pending:null,lastMutation:null,mutationError:'',message:'',timer:null,focus:null,detail:null,accountId:'',changed:false,filtersOpen:false,selecting:false,pendingTarget:null,postTarget:null};
+const ZNotices={q:'',category:'all',status:'all',audience:'all',period:'all',sort:'newest',page:1,limit:20,total:0,totalCount:0,hasMore:false,legacyCategory:false,loaded:false,sequence:0,requestId:0,selected:new Set(),pending:null,lastMutation:null,mutationError:'',message:'',timer:null,focus:null,detail:null,accountId:'',changed:false,filtersOpen:false,selecting:false,pendingTarget:null,postTarget:null};
 function znAccepts(data){return data.requestId==null||data.requestId===ZNotices.requestId}
 function znBusy(){return !DEMO&&contentPending('notifications')}
 ZimiPullRefresh.register('notifications',{refresh:()=>znLoad(),busy:()=>znBusy()||ZNotices.pending});
-function znFiltered(){return !!(ZNotices.q.trim()||ZNotices.status!=='all'||ZNotices.audience!=='all'||ZNotices.period!=='all')}
+function znFiltered(){return !!(ZNotices.category!=='all'||ZNotices.q.trim()||ZNotices.status!=='all'||ZNotices.audience!=='all'||ZNotices.period!=='all')}
+function znCategory(item){return ['payment.completed','payment.failed','withdrawal.completed','withdrawal.rejected'].includes(item.event)?'payments':item.category||'all'}
 function znBounds(){
   if(ZNotices.period==='all')return {};
   const today=new Date();today.setHours(0,0,0,0);
@@ -20,24 +21,24 @@ function znLoad(more=false,keepMessage=false){
   clearTimeout(ZNotices.timer);ZNotices.timer=null;
   const page=more?ZNotices.page+1:1;
   if(!more){ZNotices.selected.clear();ZNotices.changed=false;if(!keepMessage)ZNotices.message=''}
-  const query={q:ZNotices.q.trim(),status:ZNotices.status,audience:ZNotices.audience,sort:ZNotices.sort,page,limit:ZNotices.limit,requestId:++ZNotices.sequence};
+  const query={q:ZNotices.q.trim(),category:ZNotices.category,status:ZNotices.status,audience:ZNotices.audience,sort:ZNotices.sort,page,limit:ZNotices.limit,requestId:++ZNotices.sequence};
   const bounds=znBounds();Object.assign(query,bounds);
   ZNotices.requestId=query.requestId;Home.notifyLoading=!DEMO;
   contentStart('notifications',{page});
   if(DEMO){
-    const all=ZNotices.demo||[],items=all.filter(item=>(query.status==='all'||item.read===(query.status==='read'))&&(query.audience==='all'||item.audience===query.audience)&&(!bounds.since||Date.parse(item.createdAt)>=Date.parse(bounds.since))&&(!bounds.before||Date.parse(item.createdAt)<Date.parse(bounds.before))&&(`${item.title} ${item.body}`).toLowerCase().includes(query.q.toLowerCase())).sort((a,b)=>(Date.parse(b.createdAt)-Date.parse(a.createdAt))*(query.sort==='oldest'?-1:1));
+    const all=ZNotices.demo||[],items=all.filter(item=>(query.category==='all'||znCategory(item)===query.category)&&(query.status==='all'||item.read===(query.status==='read'))&&(query.audience==='all'||item.audience===query.audience)&&(!bounds.since||Date.parse(item.createdAt)>=Date.parse(bounds.since))&&(!bounds.before||Date.parse(item.createdAt)<Date.parse(bounds.before))&&(`${item.title} ${item.body}`).toLowerCase().includes(query.q.toLowerCase())).sort((a,b)=>(Date.parse(b.createdAt)-Date.parse(a.createdAt))*(query.sort==='oldest'?-1:1));
     Object.assign(ContentLoading.notifications,{loading:false,error:''});
-    znReceive({...query,items:items.slice((page-1)*query.limit,page*query.limit),total:items.length,totalCount:all.length,unreadCount:all.filter(item=>!item.read).length});return;
+    znReceive({...query,filterCategory:query.category,items:items.slice((page-1)*query.limit,page*query.limit),total:items.length,totalCount:all.length,unreadCount:all.filter(item=>!item.read).length});return;
   }
   if(S.v==='notifications')r();Native.send('notifications.load',query);
 }
 function znOpen(){go('notifications');znLoad()}
 function znPreferences(){if(!DEMO&&!ZProfile.data)zpLoad();zpOpen('notifications')}
-function znToggleFilters(){ZNotices.filtersOpen=!ZNotices.filtersOpen;r();if(ZNotices.filtersOpen)document.getElementById('zn-search')?.focus({preventScroll:true})}
+function znToggleFilters(){ZNotices.filtersOpen=!ZNotices.filtersOpen;r();(ZNotices.filtersOpen?document.getElementById('zn-search'):document.querySelector('.zn-header .zn-filter-toggle'))?.focus({preventScroll:true})}
 function znToggleSelecting(){if(ZNotices.pending)return;ZNotices.selecting=!ZNotices.selecting;ZNotices.selected.clear();r()}
 function znRelative(item){const date=new Date(item.createdAt),age=Math.max(0,Date.now()-date.getTime());if(!Number.isFinite(age))return '';if(age<60000)return 'Now';if(age<3600000)return Math.floor(age/60000)+'m ago';if(age<86400000)return Math.floor(age/3600000)+'h ago';if(age<604800000)return Math.floor(age/86400000)+'d ago';return date.toLocaleDateString('en-IN',{day:'numeric',month:'short'})}
 function znFilter(key,value){
-  const values={status:['all','unread','read'],audience:['all','personal','announcements'],period:['all','today','yesterday','earlier','week','month'],sort:['newest','oldest']};
+  const values={category:['all','gifts','calls','follows','payments'],status:['all','unread','read'],audience:['all','personal','announcements'],period:['all','today','yesterday','earlier','week','month'],sort:['newest','oldest']};
   if(!values[key]?.includes(value)||ZNotices.pending)return;
   ZNotices[key]=value;ZNotices.message='';znLoad();
 }
@@ -50,7 +51,7 @@ function znSearch(value){
   znPaintResults();
   ZNotices.timer=setTimeout(()=>znLoad(),250);
 }
-function znResetFilters(){Object.assign(ZNotices,{q:'',status:'all',audience:'all',period:'all',sort:'newest',message:''});znLoad()}
+function znResetFilters(){Object.assign(ZNotices,{q:'',category:'all',status:'all',audience:'all',period:'all',sort:'newest',message:''});znLoad()}
 function znVisible(item){
   if(!item||item.category==='messages'||item.event==='message.new')return false;
   const owner=ZNotices.accountId||S.user?.id||'';
@@ -59,12 +60,15 @@ function znVisible(item){
 function znReceive(data){
   if(!znAccepts(data))return;
   Home.notifyLoading=false;
-  const received=Array.isArray(data.items)?data.items:[],items=received.filter(znVisible),hidden=received.filter(item=>!znVisible(item)),page=data.page||1;
+  const received=Array.isArray(data.items)?data.items:[],visible=received.filter(znVisible),hidden=received.filter(item=>!znVisible(item)),page=data.page||1;
+  const legacyCategory=ZNotices.category!=='all'&&data.filterCategory!==ZNotices.category;
+  const items=legacyCategory?visible.filter(item=>znCategory(item)===ZNotices.category):visible;
   const hiddenUnread=hidden.filter(item=>item?.read!==true).length;
   const byId=new Map((page>1?Home.notifications:[]).map(item=>[item.id,item]));
   for(const item of items)if(item?.id)byId.set(item.id,item);
   Home.notifications=[...byId.values()];Home.unreadCount=Math.max(0,(Number(data.unreadCount)||0)-hiddenUnread);
-  Object.assign(ZNotices,{page,total:Math.max(items.length,(Number(data.total??received.length)||0)-hidden.length),totalCount:Math.max(items.length,(Number(data.totalCount??data.total??received.length)||0)-hidden.length),loaded:true});
+  const hasMore=typeof data.hasMore==='boolean'?data.hasMore:received.length>0&&(legacyCategory?page*(data.limit||ZNotices.limit):Home.notifications.length)<Number(data.total||0);
+  Object.assign(ZNotices,{page,legacyCategory,hasMore,total:legacyCategory?Home.notifications.length:Math.max(items.length,(Number(data.total??received.length)||0)-hidden.length),totalCount:Math.max(items.length,(Number(data.totalCount??data.total??received.length)||0)-hidden.length),loaded:true});
   Object.assign(ContentLoading.notifications,{loading:false,error:'',page});
   if(['notifications','home','explore','chats','profile','settings'].includes(S.v))r();
 }
@@ -102,24 +106,39 @@ function znError(data){
 }
 function znAudience(item){return item.audience==='announcements'?'Announcements':'For you'}
 function znDate(item){const date=new Date(item.createdAt);return Number.isNaN(date.getTime())?'Date unavailable':date.toLocaleString('en-IN',{day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'})}
+function znHeader(){const active=znFiltered()||ZNotices.sort!=='newest';return `<header class="zh-subheader zn-header">${backButton("go('home')",{label:'Back to home'})}<h1>Notifications</h1><button class="zn-filter-toggle ${active?'active':''}" aria-label="Filter notifications" aria-expanded="${ZNotices.filtersOpen}" aria-controls="zn-filters" onclick="znToggleFilters()">${ci('more',20)}${active?'<i></i>':''}</button></header>`}
+function znArtwork(value){if(typeof value!=='string'||!/^https:\/\/[^\s"'<>\\]+$/.test(value))return '';try{const url=new URL(value);return url.username||url.password?'':value}catch{return ''}}
+function znActivity(item){
+  const person=znPerson(item),actor=item.actor?.id===person?item.actor:null,name=actor?.name||'',title=String(item.title||'');
+  const category=znCategory(item),gift=category==='gifts'?item.gift:null;
+  let heading=name&&title.toLocaleLowerCase().startsWith(name.toLocaleLowerCase())?`<strong>${esc(title.slice(0,name.length))}</strong>${esc(title.slice(name.length))}`:name?`<strong>${esc(name)}</strong> · ${esc(title)}`:esc(title);
+  if(name&&gift)heading=`<strong>${esc(name)}</strong> sent you ${esc(gift.name)}${gift.quantity>1?' ×'+n(gift.quantity):''} · ${n(gift.coins)} coins`;
+  const icon={gifts:'gift',calls:'vid',follows:'user',payments:'coin',likes:'heart',comments:'chat',appUpdates:'broadcast'}[category]||'bell';
+  const avatar=znArtwork(actor?.avatarUrl),initial=name?Array.from(name.trim())[0]||'':'';
+  return {heading,person,showBody:!name||(category==='gifts'&&!gift),avatar:`<span class="zn-avatar ${person?'':'zn-system-avatar'}" aria-hidden="true">${avatar?`<img src="${esc(avatar)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span hidden>${esc(initial)||hi(icon,20)}</span>`:initial?esc(initial):hi(icon,20)}</span>`};
+}
 function znRow(item){
   const id=esc(item.id),disabled=ZNotices.pending?'disabled':'',selected=ZNotices.selected.has(item.id);
+  const activity=znActivity(item),gift=znCategory(item)==='gifts'?item.gift:null,cover=znArtwork(gift?.coverUrl);
+  const giftFallback=gift?.emoji&&/\p{Extended_Pictographic}/u.test(gift.emoji)?esc(gift.emoji):hi('gift',24);
+  const giftArt=gift?`<span class="zn-gift-art" aria-label="${esc(gift.name)}${gift.quantity>1?' × '+gift.quantity:''}">${cover?`<img src="${esc(cover)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span hidden>${giftFallback}</span>`:giftFallback}</span>`:'';
   return `<article class="zh-notification ${item.read?'':'unread'} ${selected?'zn-selected':''}" data-notification-id="${id}">
     ${ZNotices.selecting?`<label class="zn-checkbox"><input type="checkbox" aria-label="Select notification: ${esc(item.title)}" ${selected?'checked':''} ${disabled} onchange="znSelection(this.closest('[data-notification-id]').dataset.notificationId,this.checked)"></label>`:''}
     <button class="zn-notice-main" onclick="znOpenNotice(this.closest('[data-notification-id]').dataset.notificationId)" aria-label="${znPerson(item)?'Open profile':'Open notification'}: ${esc(item.title)}">
-      <span class="zn-notice-icon">${hi(item.audience==='announcements'?'broadcast':'bell',18)}</span>
-      <span class="zn-notice-content"><span class="zn-notice-heading"><h3>${esc(item.title)}</h3><time datetime="${esc(item.createdAt||'')}" title="${esc(znDate(item))}">${esc(znRelative(item))}</time></span><p>${esc(item.body)}</p>${!item.read?'<span class="zn-unread-dot" aria-label="Unread"></span>':''}</span>
+      ${activity.avatar}<span class="zn-notice-content"><h3>${activity.heading}</h3>${activity.showBody&&item.body?`<p>${esc(item.body)}</p>`:''}<span class="zn-notice-meta"><time datetime="${esc(item.createdAt||'')}" title="${esc(znDate(item))}">${esc(znRelative(item))}</time>${!item.read?'<span class="zn-unread-dot" aria-label="Unread"></span>':''}</span></span>${giftArt}
     </button></article>`;
 }
+function znGroup(item){const timestamp=Date.parse(item.createdAt),now=Date.now(),today=new Date();today.setHours(0,0,0,0);const yesterday=new Date(today);yesterday.setDate(yesterday.getDate()-1);if(ZNotices.sort!=='oldest'&&!item.read&&timestamp>now-86400000&&timestamp<=now)return 'New';if(timestamp>=today.getTime())return 'Today';if(timestamp>=yesterday.getTime())return 'Yesterday';const week=new Date(today);week.setDate(week.getDate()-6);return timestamp>=week.getTime()?'This week':'Older'}
+function znGroupedRows(){const groups=new Map(),order=['New','Today','Yesterday','This week','Older'];for(const item of Home.notifications){const key=znGroup(item);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(item)}if(ZNotices.sort==='oldest')order.reverse();return order.filter(key=>groups.has(key)).map(key=>`<section class="zn-activity-group" aria-label="${key}"><h2>${key}</h2>${groups.get(key).map(znRow).join('')}</section>`).join('')}
 function znResults(){
   const state=ContentLoading.notifications,loading=znBusy(),more=state.page>1;
   if(loading&&!more)return contentSkeleton('rows','Loading notifications',4);
   if(state.error&&!more)return `<div class="zn-empty zn-load-error" role="alert"><span class="zn-empty-icon">${hi('bell',30)}</span><h3>Unable to load your updates</h3><p>${esc(state.error)}</p><button class="zn-primary" onclick="znLoad()">Retry</button></div>`;
-  let list=Home.notifications.map(znRow).join('');
-  if(!list&&!loading)list=`<div class="zn-empty"><span class="zn-empty-icon">${hi(znFiltered()?'srch':'checks',32)}</span><h3>${znFiltered()?'No matching notifications':"You're all caught up"}</h3><p>${znFiltered()?'Try another search or adjust your filters to find an update.':'New personal updates and community announcements will appear here.'}</p>${znFiltered()?'<button class="zn-primary" onclick="znResetFilters()">Reset filters</button>':''}</div>`;
+  let list=znGroupedRows();
+  if(!list&&!loading)list=`<div class="zn-empty"><span class="zn-empty-icon">${hi(znFiltered()?'srch':'checks',32)}</span><h3>${ZNotices.hasMore?'No matching updates loaded yet':znFiltered()?'No matching notifications':"You're all caught up"}</h3><p>${ZNotices.hasMore?'Load more to check earlier updates.':znFiltered()?'Try another search or adjust your filters to find an update.':'New personal updates and community announcements will appear here.'}</p>${znFiltered()&&!ZNotices.hasMore?'<button class="zn-primary" onclick="znResetFilters()">Reset filters</button>':''}</div>`;
   if(loading&&more)list+=contentSkeleton('rows','Loading more notifications',2);
   else if(state.error&&more)list+=`<div class="zn-inline-error" role="alert"><p>${esc(state.error)}</p><button onclick="znLoad(true)">Retry loading more</button></div>`;
-  else if(Home.notifications.length<ZNotices.total)list+=`<button class="zn-load-more" onclick="znLoad(true)" ${ZNotices.pending?'disabled':''}>Load more notifications ${hi('arrow',16)}</button>`;
+  else if(ZNotices.hasMore)list+=`<button class="zn-load-more" onclick="znLoad(true)" ${ZNotices.pending?'disabled':''}>Load more notifications ${hi('arrow',16)}</button>`;
   return list;
 }
 function znPaintResults(){const results=document.getElementById('zn-results');if(results)results.innerHTML=znResults();const bulk=document.getElementById('zn-bulk');if(bulk)bulk.innerHTML=znBulk()}
@@ -133,17 +152,17 @@ function znAfterRender(){
 function znView(){
   znCaptureFocus();
   const disabled=ZNotices.pending?'disabled':'',busy=znBusy(),known=ZNotices.loaded;
-  const activeFilters=!!(ZNotices.q.trim()||ZNotices.status!=='all'||ZNotices.audience!=='all'||ZNotices.sort!=='newest'||['week','month'].includes(ZNotices.period));
   return `<section class="zn-page" aria-label="Notification inbox">
-    <div class="zn-toolbar"><div class="zn-period-tabs" role="group" aria-label="Notification dates">${[['all','All'],['today','Today'],['yesterday','Yesterday'],['earlier','Earlier']].map(([key,label])=>`<button aria-pressed="${ZNotices.period===key}" class="${ZNotices.period===key?'on':''}" onclick="znFilter('period','${key}')" ${disabled}>${label}</button>`).join('')}</div><button class="zn-filter-toggle ${activeFilters?'active':''}" aria-label="Filter notifications" aria-expanded="${ZNotices.filtersOpen}" aria-controls="zn-filters" onclick="znToggleFilters()">${ci('sliders',19)}${activeFilters?'<i></i>':''}</button></div>
+    <div class="zn-categories" role="group" aria-label="Notification categories">${[['all','All'],['gifts','Gifts'],['calls','Calls'],['follows','Followers'],['payments','Payments']].map(([key,label])=>`<button id="zn-category-${key}" aria-pressed="${ZNotices.category===key}" class="${ZNotices.category===key?'on':''}" onclick="znFilter('category','${key}')" ${disabled}><span>${label}</span></button>`).join('')}</div>
     <div class="zn-controls" id="zn-filters" ${ZNotices.filtersOpen?'':'hidden'}>
       <div class="zn-search">${hi('srch',18)}<input id="zn-search" aria-label="Search notifications" maxlength="100" placeholder="Search notifications" value="${esc(ZNotices.q)}" oninput="znSearch(this.value)" ${disabled}></div>
+      <div class="zn-filter-label">Date</div><div class="zn-period-tabs" role="group" aria-label="Notification dates">${[['all','All'],['today','Today'],['yesterday','Yesterday'],['earlier','Earlier']].map(([key,label])=>`<button aria-pressed="${ZNotices.period===key}" class="${ZNotices.period===key?'on':''}" onclick="znFilter('period','${key}')" ${disabled}>${label}</button>`).join('')}</div>
       <div class="zn-filter-label">Read status</div><div class="zn-status" role="group" aria-label="Notification status">${[['all','All'],['unread','Unread'],['read','Read']].map(([key,label])=>`<button aria-pressed="${ZNotices.status===key}" class="${ZNotices.status===key?'on':''}" onclick="znFilter('status','${key}')" ${disabled}>${label}</button>`).join('')}</div>
       <div class="zn-filter-label">Updates</div><div class="zn-audience" role="group" aria-label="Notification audience">${[['all','All updates'],['personal','For you'],['announcements','Announcements']].map(([key,label])=>`<button aria-pressed="${ZNotices.audience===key}" class="${ZNotices.audience===key?'on':''}" onclick="znFilter('audience','${key}')" ${disabled}>${label}</button>`).join('')}</div>
       <div class="zn-filter-row"><label><span>Time period</span><select aria-label="Time period" id="zn-period" onchange="znFilter('period',this.value)" ${disabled}>${[['all','All time'],['today','Today'],['yesterday','Yesterday'],['earlier','Earlier'],['week','Last 7 days'],['month','Last 30 days']].map(([key,label])=>`<option value="${key}" ${ZNotices.period===key?'selected':''}>${label}</option>`).join('')}</select></label><label><span>Sort by</span><select aria-label="Sort notifications" id="zn-sort" onchange="znFilter('sort',this.value)" ${disabled}><option value="newest" ${ZNotices.sort==='newest'?'selected':''}>Newest first</option><option value="oldest" ${ZNotices.sort==='oldest'?'selected':''}>Oldest first</option></select></label></div>
       <div class="zn-filter-actions"><button aria-label="Clear notification filters" onclick="znResetFilters()" ${disabled}>Reset filters</button><button aria-label="Notification preferences" onclick="znPreferences()">${hi('set',16)}Preferences</button></div>
+      <div class="zn-summary"><span>${busy?'Loading&hellip;':known?(ZNotices.legacyCategory?`${n(Home.notifications.length)} loaded`:znFiltered()?`${n(ZNotices.total)} matching`:Home.unreadCount?`${n(Home.unreadCount)} unread`:'All caught up'):''}</span><div><button class="zn-mark-all" onclick="znUpdate(true,null,true)" ${!known||!Home.unreadCount||ZNotices.pending?'disabled':''}>Mark all read</button><button aria-label="${ZNotices.selecting?'Done selecting':'Select notifications'}" onclick="znToggleSelecting()" ${disabled}>${ZNotices.selecting?'Done':'Select'}</button></div></div>
     </div>
-    <div class="zn-summary"><span>${busy?'Loading&hellip;':known?(znFiltered()?`${n(ZNotices.total)} matching`:Home.unreadCount?`${n(Home.unreadCount)} unread`:'All caught up'):''}</span><div><button class="zn-mark-all" onclick="znUpdate(true,null,true)" ${!known||!Home.unreadCount||ZNotices.pending?'disabled':''}>Mark all read</button><button aria-label="${ZNotices.selecting?'Done selecting':'Select notifications'}" onclick="znToggleSelecting()" ${disabled}>${ZNotices.selecting?'Done':'Select'}</button></div></div>
     ${ZNotices.changed?'<div class="zn-live-update"><span>New updates available</span><button onclick="znLoad()">Show updates</button></div>':''}
     ${ZNotices.selecting?`<div class="zn-selection-heading"><span>Select updates to manage</span><button onclick="znSelectLoaded()" ${busy||ZNotices.pending?'disabled':''}>${Home.notifications.slice(0,100).length&&Home.notifications.slice(0,100).every(item=>ZNotices.selected.has(item.id))?'Deselect all':'Select all'}${Home.notifications.length>100?' (first 100)':''}</button></div>`:''}
     <div id="zn-bulk">${znBulk()}</div><div class="zn-feedback" role="status">${ZNotices.pending?'Saving&hellip;':esc(ZNotices.message)}</div>
@@ -185,7 +204,7 @@ function znPaintDetailStatus(){
   toggle.textContent=label;toggle.setAttribute('aria-label',`${label}: ${item.title}`);toggle.disabled=!!pending;
 }
 function znCloseDetail(){const dialog=document.getElementById('zn-detail');if(dialog){dialog.close();dialog.remove()}ZNotices.detail=null}
-function znReset(){clearTimeout(ZNotices.timer);znCloseDetail();Object.assign(ZNotices,{q:'',status:'all',audience:'all',period:'all',sort:'newest',page:1,total:0,totalCount:0,loaded:false,requestId:++ZNotices.sequence,selected:new Set(),pending:null,lastMutation:null,mutationError:'',message:'',timer:null,focus:null,changed:false,accountId:'',filtersOpen:false,selecting:false,pendingTarget:null,postTarget:null});Home.notifications=[];Home.unreadCount=0}
+function znReset(){clearTimeout(ZNotices.timer);znCloseDetail();Object.assign(ZNotices,{q:'',category:'all',status:'all',audience:'all',period:'all',sort:'newest',page:1,total:0,totalCount:0,hasMore:false,legacyCategory:false,loaded:false,requestId:++ZNotices.sequence,selected:new Set(),pending:null,lastMutation:null,mutationError:'',message:'',timer:null,focus:null,changed:false,accountId:'',filtersOpen:false,selecting:false,pendingTarget:null,postTarget:null});Home.notifications=[];Home.unreadCount=0}
 window.ZimiNotifications={open:znOpen,load:znLoad,receive:znReceive,accepts:znAccepts,reset:znReset};
 ZimiHome.views.notifications=znView;
 const znPreviousAfterRender=ZimiHome.afterRender;
@@ -221,8 +240,15 @@ function znOpenNotice(id){
 function znTargetBusy(){return ['live','broadcast','setup','precall','call','voice','dial','dialback','waiting','ring','incoming','hcall'].includes(S.v)||(typeof ZVerify!=='undefined'&&!!ZVerify.state)||!!S.connecting||!!S.inc||!!window.Room?.transition}
 function znRouteTarget(data={}){
   if(data.recipientId&&data.recipientId!==S.user?.id)return;
-  if(data.targetType==='call'&&data.targetId&&(S.callId===data.targetId||S.bgCall?.callId===data.targetId)){
-    if(S.bgCall)callRestore();return;
+  const person=znPerson(data);
+  if(person){
+    // A chosen Answer/switch owns its preparation. Body taps never cancel it.
+    if(S.answering||S.acceptingCall||S.connecting||window.Room?.transition||(typeof ZVerify!=='undefined'&&ZVerify.state)){
+      ZNotices.pendingTarget=data;ZNotices.changed=true;return;
+    }
+    if(!S.bgCall&&['ring','incoming','dial','dialback','call','voice','hcall'].includes(S.v))callMinimize({notification:true});
+    if(!S.bgCall&&znTargetBusy()){ZNotices.pendingTarget=data;ZNotices.changed=true;return}
+    ZNotices.pendingTarget=null;znOpenPerson(person,data.profile);return;
   }
   // Keep the connected call's media and clock in the ongoing bar while opening
   // another update. Incoming/connecting calls wait until their controls settle.
@@ -232,8 +258,6 @@ function znRouteTarget(data={}){
   if(znTargetBusy()){ZNotices.pendingTarget=data;ZNotices.changed=true;return}
   ZNotices.pendingTarget=null;
   // A message, gift, call, follow, like or comment opens that person's profile.
-  const person=znPerson(data);
-  if(person){znOpenPerson(person,data.profile);return}
   if(data.expiresAt&&Date.parse(data.expiresAt)<=Date.now()){znOpen();return}
   if(data.profile&&typeof zuRemember==='function')zuRemember(data.profile);
   const id=typeof data.targetId==='string'&&/^[a-f\d]{24}$/i.test(data.targetId)?data.targetId:'';
@@ -256,6 +280,7 @@ function znTryPostTarget(){
   ZNotices.postTarget=null;zuOpenPhoto(index);
 }
 Native.on('push.opened',znRouteTarget);
+Native.on('call.connected',()=>queueMicrotask(()=>{if(ZNotices.pendingTarget&&znPerson(ZNotices.pendingTarget)&&!S.answering&&!S.connecting&&!window.Room?.transition)znRouteTarget(ZNotices.pendingTarget)}));
 for(const type of ['data.publicProfile','data.publicPosts','data.loading'])Native.on(type,()=>queueMicrotask(znTryPostTarget));
 Native.on('notifications.changed',()=>{ZNotices.changed=true;if(S.v!=='notifications'||ZNotices.pending)return;if(ZNotices.selected.size||ZNotices.detail||document.activeElement?.id==='zn-search'||znBusy()){r();return}znLoad()});
 Native.on('session.none',znReset);Native.on('session.expired',znReset);

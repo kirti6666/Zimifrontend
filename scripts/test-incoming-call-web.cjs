@@ -58,6 +58,61 @@ const ring = (callId, options = {}) => ({ callId, from: options.fromHost ? { id:
     assert.deepEqual(await sent(page, 'call.accept'), [{ callId }], 'One explicit native answer sends exactly one accept');
   }
   try {
+    for(const when of ['before-profile','after-profile']){
+      const queued=await open(host),first='parked-first-'+when,next='parked-next-'+when;
+      await receive(queued,'call.incoming',ring(first));
+      if(when==='before-profile')await receive(queued,'call.incoming',ring(next));
+      await receive(queued,'push.opened',{targetType:'creator',targetId:memberId,category:'calls'});
+      if(when==='after-profile')await receive(queued,'call.incoming',ring(next));
+      assert.equal(await queued.evaluate(()=>S.queuedInc?.callId),next,'The next caller stays queued while viewing a profile');
+      await receive(queued,'call.ended',{callId:first});
+      assert.equal(await queued.evaluate(()=>S.bgCall?.callId),next,'The next waiting caller remains reachable after the first caller leaves');
+      assert.ok(['host','user'].includes((await state(queued)).view));
+      await receive(queued,'call.ended',{callId:next});
+      assert.equal(await queued.evaluate(()=>S.bgCall),null);
+      await receive(queued,'call.incoming',ring(first+'-owner'));
+      await receive(queued,'push.opened',{targetType:'creator',targetId:memberId,category:'calls'});
+      await receive(queued,'session',{...member,user:{...member.user,id:'507f1f77bcf86cd799439099'}});
+      assert.equal(await queued.evaluate(()=>!S.bgCall&&!S.memberRing&&!S.queuedInc&&!S.inc&&!S.caller),true,'A direct account replacement removes the prior call and caller identity');
+      assert.equal(await queued.locator('#zimi-ongoing').count(),0);
+      await queued.close();
+    }
+    for(const recipient of [host,member]){
+      const profilePage=await open(recipient),memberReceiving=recipient===member,peer=memberReceiving?hostId:memberId;
+      const profileCall=memberReceiving?'profile-member-ring':'profile-host-ring',view=memberReceiving?'incoming':'ring';
+      const incoming=ring(profileCall,{fromHost:memberReceiving});
+      await receive(profilePage,'call.incoming',incoming);
+      await receive(profilePage,'push.opened',{targetType:'creator',targetId:peer,category:'calls',recipientId:recipient.user.id});
+      assert.ok(['host','user'].includes((await state(profilePage)).view),'Body tap immediately opens a person profile during ringing');
+      assert.equal(await profilePage.evaluate(()=>S.bgCall?.ringing),true);
+      assert.equal(await profilePage.locator('#zimi-ongoing').isVisible(),true,'Return/Decline preserve the unanswered call');
+      await receive(profilePage,'call.incoming',incoming);
+      await receive(profilePage,'call.ended',{callId:'unrelated-ended-call'});
+      assert.ok(['host','user'].includes((await state(profilePage)).view),'Replay or unrelated terminal event cannot steal profile focus');
+      assert.equal((await state(profilePage)).captures,0);
+      for(const type of ['call.accept','call.decline','call.end'])assert.deepEqual(await sent(profilePage,type),[],`Profile taps never send ${type}`);
+      await profilePage.screenshot({path:path.join(artifacts,`${view}-profile-tap.png`)});
+      await receive(profilePage,'call.ended',{callId:profileCall});
+      assert.equal(await profilePage.evaluate(()=>S.bgCall),null,'A terminal parked ring leaves no stale return bar');
+      assert.ok(['host','user'].includes((await state(profilePage)).view),'Ending a parked ring leaves the profile visible');
+      const nextCall=profileCall+'-answer';
+      await receive(profilePage,'call.incoming',ring(nextCall,{fromHost:memberReceiving}));
+      await receive(profilePage,'push.opened',{targetType:'creator',targetId:peer,category:'calls'});
+      await profilePage.locator('#zimi-ongoing .zoc-return').click();
+      assert.equal((await state(profilePage)).view,view,'Return restores the original full-screen call UI');
+      await receive(profilePage,'push.opened',{targetType:'creator',targetId:peer,category:'gifts'});
+      await action(profilePage,nextCall,profileCall+'-explicit-answer');
+      await awaitAccept(profilePage,nextCall);
+      assert.equal((await state(profilePage)).view,memberReceiving?'call':'hcall','Explicit Answer restores and uses the unchanged call canvas');
+      assert.equal((await state(profilePage)).captures,1);
+      await receive(profilePage,'push.opened',{targetType:'creator',targetId:peer,category:'gifts'});
+      assert.equal(await profilePage.evaluate(()=>!!S.answering),true,'A body tap cannot retire an explicit pending answer');
+      assert.deepEqual(await sent(profilePage,'call.end'),[]);
+      await receive(profilePage,'call.connected',{callId:nextCall,peerId:peer,initiator:false,voice:false,rate:0});
+      await profilePage.waitForFunction(()=>['host','user'].includes(S.v)&&!!S.bgCall&&!S.bgCall.ringing);
+      assert.equal((await state(profilePage)).live,2,'Deferred profile navigation keeps the connected camera and microphone');
+      await profilePage.close();
+    }
     const h = await open(host), hostCall = 'native-host-video';
     await receive(h, 'call.incoming', ring(hostCall));
     assert.equal((await state(h)).view, 'ring');
@@ -100,6 +155,16 @@ const ring = (callId, options = {}) => ({ callId, from: options.fromHost ? { id:
     await receive(h, 'host.access', { approved: true, role: 'host', serverRole: 'host', hostStatus: 'approved', verified: true, checking: false });
     await receive(h, 'call.incoming', ring(hostCall));
     assert.equal(await h.evaluate(() => !!S.inc), false, 'A replay of the answered call cannot show another Accept/Switch banner');
+    await receive(h,'call.incoming',ring('waiting-profile-terminal'));
+    await receive(h,'push.opened',{targetType:'creator',targetId:memberId,category:'gifts'});
+    assert.equal(await h.evaluate(()=>S.inc?.callId),'waiting-profile-terminal');
+    await receive(h,'call.incoming',ring('waiting-profile-terminal'));
+    assert.ok(['host','user'].includes((await state(h)).view),'A replayed waiting caller cannot steal profile focus');
+    await receive(h,'call.ended',{callId:'waiting-profile-terminal'});
+    assert.equal(await h.evaluate(()=>S.inc),null,'A waiting caller ending behind a profile cannot leave stale Switch/Answer controls');
+    assert.equal(await h.evaluate(()=>S.bgCall?.callId),hostCall);
+    await h.locator('#zimi-ongoing .zoc-return').click();
+    assert.equal((await state(h)).view,'hcall');
     await h.evaluate(() => callMinimize());
     assert.equal(await h.evaluate(() => S.bgCall?.view), 'hcall');
     await receive(h, 'call.incoming', ring(hostCall));

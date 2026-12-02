@@ -75,6 +75,15 @@ function jar(group, artifact, version) {
   assert.match(activity, /override fun onNewIntent\(intent: android\.content\.Intent\) \{\n    super\.onNewIntent\(intent\)\n    BinzoIncomingCalls\.showOverLockScreen/);
   assert.throws(() => plugin.configureMainActivity('class MainActivity : ReactActivity() {}'), /onCreate/, 'An unexpected template fails the build instead of silently skipping');
   const kotlinCalls = fs.readFileSync(path.join(root, 'plugins/android/BinzoIncomingCalls.kt'), 'utf8');
+  assert.match(kotlinCalls, /createNotificationResponseIntent\(context, notification,\s*NotificationAction\(NotificationResponse\.DEFAULT_ACTION_IDENTIFIER, null, true\)\)/, 'The call card body uses Expo person navigation');
+  assert.match(kotlinCalls, /setContentIntent\(profile\)/);
+  assert.match(kotlinCalls, /setFullScreenIntent\(open, true\)/, 'The existing full-screen ringing surface remains separate');
+  const profileTap = kotlinCalls.slice(kotlinCalls.indexOf('fun openProfile('), kotlinCalls.indexOf('@JvmOverloads'));
+  assert.match(profileTap, /pending\.optString\("action"\) != "open"/);
+  assert.doesNotMatch(profileTap, /dismiss\(|decision",|queue\(/, 'A body tap neither ends the call nor chooses Answer/Decline');
+  const kotlinNotifications=fs.readFileSync(path.join(root,'plugins/android/BinzoNotifications.kt'),'utf8');
+  const responseHook=kotlinNotifications.slice(kotlinNotifications.indexOf('override fun handleNotificationResponse('),kotlinNotifications.indexOf('override fun handleNotificationsDropped()'));
+  assert.match(responseHook,/if \(response\.actionIdentifier == NotificationResponse\.DEFAULT_ACTION_IDENTIFIER\)\s*BinzoIncomingCalls\.openProfile[^\n]*\n\s*else BinzoNotifications\.closeRing/, 'A cold body tap keeps the native CallStyle Answer available without waiting for socket replay');
   assert.match(kotlinCalls, /if \(action != "decline"\) launch\.putExtra\(BinzoIncomingCalls\.OVER_LOCK, callId\)/, 'Only Answer/Open carries the unlock-verified handoff');
   assert.match(kotlinCalls, /it\.optString\("callId"\) == id &&\s*it\.optString\("actionId"\)\.isNotEmpty\(\) && valid\(activity, it, it\.optString\("action"\)\)/, 'Only the live owner-bound action queued by the ringing screen can show over the lock screen');
   assert.match(kotlinCalls, /if \(launchingAction == value\.optString\("actionId"\)\) return@synchronized null/, 'A concurrent JS pending query cannot acknowledge an action before native launch completes');
@@ -86,7 +95,7 @@ function jar(group, artifact, version) {
   assert.match(kotlinCalls, /value\.optString\("action"\) != "decline" && isLocked\(context\)/, 'Pending Answer/Open cannot leak across process recreation while locked');
   assert.match(kotlinCalls, /override fun onDismissCancelled\(\) \{ completed\(false\) \}/, 'System unlock cancellation does not accept');
   assert.match(kotlinCalls, /revision != unlockRevision/, 'Late unlock callbacks cannot operate on a newer or terminal call');
-  assert.match(kotlinCalls, /if \(!resumed \|\| unlockStarted/, 'System unlock waits until the native activity is eligible and only requests once');
+  assert.match(kotlinCalls, /if \(!resumed \|\| !hasWindowFocus\(\) \|\| unlockStarted/, 'System unlock waits for the resumed, focused native window and only requests once');
   // The direct native foreground path relies on Expo not also presenting these
   // envelopes. An Expo upgrade changing that contract needs deliberate review.
   const expoHandler = fs.readFileSync(path.join(root, 'node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/notifications/handling/NotificationsHandler.kt'), 'utf8');

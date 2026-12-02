@@ -1932,6 +1932,24 @@ test('transient verification accept failure stays retryable and permits a late a
   h.bridge.close();
 });
 
+test('nullable ICE username fragments survive DOM serialization without weakening bounded signal validation', () => {
+  const h = harness();
+  for (const type of ['rtc.signal', 'stream.signal']) {
+    const routing = type === 'rtc.signal' ? { callId: 'call-one' } : { streamId: 'stream-one', to: 'peer-one' };
+    const candidate = { candidate: 'candidate:fixture', sdpMid: '0', sdpMLineIndex: 0, usernameFragment: null };
+    const parse = changes => h.webMessages.parseWebMessage(JSON.stringify({ type, data: { ...routing, candidate: { ...candidate, ...changes } } }));
+    for (const usernameFragment of [undefined, null, 'browser-ice-generation', 'x'.repeat(256)]) {
+      const result = parse({ usernameFragment });
+      assert.ok(result, 'Valid DOM RTCIceCandidate.toJSON() payload reaches the signaling bridge');
+      assert.equal(result.data.candidate.usernameFragment, usernameFragment);
+    }
+    for (const usernameFragment of [false, 1, {}, [], '', 'x'.repeat(257)]) assert.equal(parse({ usernameFragment }), null);
+    for (const changes of [{ candidate: 'x'.repeat(4097) }, { sdpMid: 'x'.repeat(257) }, { sdpMLineIndex: -1 }, { sdpMLineIndex: 101 }, { sdpMLineIndex: .5 }]) assert.equal(parse(changes), null);
+    assert.equal(h.webMessages.parseWebMessage(JSON.stringify({ type, data: { ...routing, candidate, description: { type: 'offer', sdp: 'fixture-sdp' } } })), null, 'A signal still carries exactly one SDP or ICE payload');
+  }
+  h.bridge.close();
+});
+
 test('invalid room, payment and oversized media input never reaches privileged dispatch', async () => {
   const h = harness();
   const invalid = [
@@ -3222,6 +3240,72 @@ test('closing a correlated checkout waits for its pending POST and never opens a
   h.bridge.close();
 });
 
+test('closing an in-flight prepared payment permits a fresh attempt and retains background reconciliation', async () => {
+  const h = harness(), old = deferred();
+  h.overrides.me = () => ({ ...account(), requiresOnboarding: false });
+  await h.session.setSessionTokens(tokenPair());h.bridge.handle({ type: 'session.resume', data: {} });await settle();
+  h.overrides.checkout = () => old.promise;
+  h.bridge.handle({ type: 'wallet.checkout', data: { packId: 'old-pack', idempotencyKey: 'closed-prepare-1', prepareOnly: true } });await settle();
+  assert.equal(h.count('checkout'), 1, 'The actual old POST is pending before Close');
+  h.bridge.handle({ type: 'payments.checkout.closed', data: { kind: 'coins', idempotencyKey: 'closed-prepare-1' } });
+  h.overrides.checkout = () => ({ purchaseId: 'fresh', merchantOrderId: 'fresh_prepared', status: 'PENDING', paymentUrl: 'https://checkout.example.test/fresh' });
+  h.bridge.handle({ type: 'wallet.checkout', data: { packId: 'fresh-pack', idempotencyKey: 'fresh-prepare-1', prepareOnly: true } });await settle();
+  old.resolve({ purchaseId: 'old', merchantOrderId: 'old_prepared', status: 'PENDING', paymentUrl: 'https://checkout.example.test/old' });await settle();
+  assert.deepEqual(h.find('wallet.checkout').map(message => message.data.merchantOrderId), ['fresh_prepared'], 'The old response cannot become a visible checkout');
+  assert.equal(h.opened.length, 0);
+  const cache = h.load('src/payment-cache.ts');
+  assert.deepEqual(plain((await cache.readPendingPayments('alice')).map(payment => payment.orderId).sort()), ['fresh_prepared', 'old_prepared'], 'Both real orders remain owned and tracked');
+  h.overrides.verifyPurchase = id => ({ purchaseId: id, merchantOrderId: id, status: id === 'old_prepared' ? 'SUCCESS' : 'PENDING' });
+  h.overrides.wallet = () => ({ coins: 700, earningsPaise: 0 });
+  h.activities.forEach(listener => listener('active'));await settle();
+  assert.equal(h.find('wallet.balance').at(-1).data.coins, 700, 'Background confirmation refreshes the authoritative wallet');
+  assert.equal(h.find('wallet.payment-returned').length, 0, 'A closed prepared order has no stale return notice');
+  assert.deepEqual(plain((await cache.readPendingPayments('alice')).map(payment => payment.orderId)), ['fresh_prepared']);
+  h.bridge.close();
+});
+
+test('late terminal checkout after Close refreshes the wallet without restoring payment UI', async () => {
+  const h = harness(), checkout = deferred();
+  h.overrides.me = () => ({ ...account(), requiresOnboarding: false });
+  await h.session.setSessionTokens(tokenPair());h.bridge.handle({ type: 'session.resume', data: {} });await settle();
+  h.overrides.checkout = () => checkout.promise;
+  h.bridge.handle({ type: 'wallet.checkout', data: { packId: 'pack-id', idempotencyKey: 'closed-terminal-1', prepareOnly: true } });await settle();
+  assert.equal(h.count('checkout'), 1);
+  h.bridge.handle({ type: 'payments.checkout.closed', data: { kind: 'coins', idempotencyKey: 'closed-terminal-1' } });
+  const walletBefore = h.count('wallet');h.overrides.wallet = () => ({ coins: 875, earningsPaise: 0 });
+  checkout.resolve({ purchaseId: 'paid', merchantOrderId: 'late_paid', status: 'SUCCESS' });await settle();
+  assert.equal(h.count('wallet'), walletBefore + 1);
+  assert.equal(h.find('wallet.balance').at(-1).data.coins, 875);
+  assert.equal(h.find('wallet.checkout').length, 0);assert.equal(h.find('wallet.payment-returned').length, 0);assert.equal(h.opened.length, 0);
+  h.bridge.close();
+});
+
+test('closed and background coin verification errors retain diagnostics without stale UI errors', async () => {
+  const h = harness(), late = deferred(), diagnostics = [], stop = h.load('src/diagnostics.ts').installDiagnosticSink(event => diagnostics.push(plain(event)));
+  try {
+    h.overrides.me = () => ({ ...account(), requiresOnboarding: false });
+    await h.session.setSessionTokens(tokenPair());h.bridge.handle({ type: 'session.resume', data: {} });await settle();
+    h.overrides.checkout = packId => ({ purchaseId: packId, merchantOrderId: packId, status: 'PENDING' });
+    h.bridge.handle({ type: 'wallet.checkout', data: { packId: 'retired_verify', idempotencyKey: 'retired-verify-1', prepareOnly: true } });await settle();
+    h.overrides.verifyPurchase = () => late.promise;
+    h.bridge.handle({ type: 'wallet.verify', data: { merchantOrderId: 'retired_verify' } });await settle();
+    assert.equal(h.count('verifyPurchase'), 1);
+    h.bridge.handle({ type: 'payments.checkout.closed', data: { kind: 'coins', merchantOrderId: 'retired_verify' } });
+    h.bridge.handle({ type: 'wallet.checkout', data: { packId: 'current_verify', idempotencyKey: 'current-verify-1', prepareOnly: true } });await settle();
+    late.reject(new h.ApiError('Old verification unavailable', 503));await settle();
+    assert.equal(h.find('operation.error').filter(message => message.data.action === 'wallet.verify').length, 0, 'Closed verification cannot display a global error over the fresh purchase');
+    assert.ok(diagnostics.some(event => event.action === 'wallet.verify' && event.statusCode === 503), 'Closed verification remains observable in diagnostics');
+    h.overrides.verifyPurchase = id => { if(id === 'retired_verify')throw new h.ApiError('Background verification unavailable', 503);return {purchaseId:id,merchantOrderId:id,status:'PENDING'}; };
+    h.activities.forEach(listener => listener('active'));await settle();
+    assert.equal(h.find('operation.error').filter(message => message.data.action === 'wallet.verify').length, 0, 'Background reconciliation failures remain silent');
+    assert.equal((await h.load('src/payment-cache.ts').readPendingPayments('alice')).length, 2, 'A verification error never discards an unresolved real payment');
+    h.overrides.verifyPurchase = () => { throw new h.ApiError('Current verification unavailable', 503); };
+    h.bridge.handle({ type: 'wallet.verify', data: { merchantOrderId: 'current_verify' } });await settle();
+    assert.equal(h.find('operation.error').filter(message => message.data.action === 'wallet.verify').length, 1);
+    assert.equal(h.find('operation.error').at(-1).data.merchantOrderId, 'current_verify', 'The active checkout keeps its own error feedback');
+  } finally {stop();h.bridge.close();}
+});
+
 test('overlapping call and premium purchase defer until both finish and pending UI close retains verification', async () => {
   const h = harness(), verified = deferred(), activity = h.load('src/app-update-activity.ts'), changes = [];
   activity.onUpdateActivityChanged(busy => changes.push(busy));
@@ -3979,6 +4063,8 @@ test('profile settings and privacy messages accept only supported preferences, n
 
 test('notification filters and mutations reject malformed data before making requests', async () => {
   const h = harness(), parse = message => h.webMessages.parseWebMessage(JSON.stringify(message));
+  for (const category of ['all', 'gifts', 'calls', 'follows', 'payments']) assert.ok(parse({ type: 'notifications.load', data: { category } }));
+  for (const category of ['followers', 'messages', ['gifts'], 1, null]) assert.equal(parse({ type: 'notifications.load', data: { category } }), null);
   for (const data of [{ page: 0 }, { page: 1.5 }, { page: 10001 }, { limit: 0 }, { limit: 101 }, { q: 'x'.repeat(101) }, { status: 'archived' }, { audience: 'admin' }, { since: 'yesterday' }, { since: '2026-99-99T00:00:00Z' }, { since: '2026-02-31T00:00:00Z' }, { sort: 'random' }, { userId: 'other-user' }, { requestId: -1 }]) {
     const message = { type: 'notifications.load', data }; assert.equal(parse(message), null); h.bridge.handle(message);
   }
@@ -5021,6 +5107,104 @@ test('push registers each session only when the server can send, and settings re
   assert.equal(h.push.tokenListener, undefined);
 });
 
+test('failed FCM token rotation retires registered status and recovers silently on foreground', async () => {
+  const h = harness();
+  try {
+    h.overrides.verifyOtp = () => signedIn(); h.overrides.profileSettings = () => pushSettings(true);
+    h.bridge.handle(verifyMessage()); await settle();
+    h.overrides.registerPushDevice = () => { throw new Error('temporary network failure'); };
+    h.push.token = 'fcm:rotated-offline'; h.push.tokenListener(h.push.token); await settle();
+    assert.equal(pushCapability(h).nativePushRegistered, false, 'A failed upload cannot retain a registered badge');
+    delete h.overrides.registerPushDevice;
+    h.activities.forEach(listener => listener('background'));
+    h.activities.forEach(listener => listener('active')); await settle();
+    assert.equal(pushCapability(h).nativePushRegistered, true);
+    assert.equal(h.calls.filter(call => call.name === 'registerPushDevice').at(-1).args[0], 'fcm:rotated-offline');
+    assert.equal(h.count('registerPushDevice'), 3);
+    assert.ok(h.push.modes.every(mode => mode === 'silent'));
+  } finally { h.bridge.close(); }
+});
+
+test('transient push registration retries silently with bounded delay and retires on background or logout', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const h = harness('active', null, false, null, 'android');
+  try {
+    h.overrides.verifyOtp = () => signedIn(); h.overrides.profileSettings = () => pushSettings(true);
+    h.overrides.registerPushDevice = () => { throw new Error('offline'); };
+    h.bridge.handle(verifyMessage()); await settle();
+    assert.equal(h.count('registerPushDevice'), 1);
+    t.mock.timers.tick(4999); await settle(); assert.equal(h.count('registerPushDevice'), 1);
+    t.mock.timers.tick(1); await settle(); assert.equal(h.count('registerPushDevice'), 2);
+    t.mock.timers.tick(9999); await settle(); assert.equal(h.count('registerPushDevice'), 2);
+    delete h.overrides.registerPushDevice;
+    t.mock.timers.tick(1); await settle(); assert.equal(h.count('registerPushDevice'), 3);
+    assert.equal(pushCapability(h).nativePushRegistered, true);
+    h.overrides.registerPushDevice = () => { throw new Error('offline'); };
+    h.push.token = 'fcm:new-background-token'; h.push.tokenListener(h.push.token); await settle();
+    const attempts = h.count('registerPushDevice');
+    h.activities.forEach(listener => listener('background'));
+    t.mock.timers.tick(60000); await settle(); assert.equal(h.count('registerPushDevice'), attempts);
+    h.activities.forEach(listener => listener('active')); await settle(); assert.equal(h.count('registerPushDevice'), attempts + 1);
+    h.bridge.handle({ type: 'auth.logout', data: {} }); await settle();
+    t.mock.timers.tick(120000); await settle(); assert.equal(h.count('registerPushDevice'), attempts + 1);
+    assert.ok(h.push.modes.every(mode => mode === 'silent'));
+  } finally { h.bridge.close(); }
+});
+
+test('an older registration success cannot hide a newer failed token rotation', async () => {
+  const h = harness(), first = deferred();
+  try {
+    h.overrides.verifyOtp = () => signedIn(); h.overrides.profileSettings = () => pushSettings(true);
+    h.overrides.registerPushDevice = token => token === 'fcm:device-token' ? first.promise : Promise.reject(new Error('offline'));
+    h.bridge.handle(verifyMessage()); await settle();
+    h.push.token = 'fcm:latest-token'; h.push.tokenListener(h.push.token); await settle();
+    first.resolve(); await settle();
+    h.bridge.handle({ type: 'profile.settings.load', data: {} }); await settle();
+    assert.equal(pushCapability(h).nativePushRegistered, false);
+    delete h.overrides.registerPushDevice;
+    h.activities.forEach(listener => listener('active')); await settle();
+    assert.equal(pushCapability(h).nativePushRegistered, true);
+    assert.equal(h.calls.filter(call => call.name === 'registerPushDevice').at(-1).args[0], 'fcm:latest-token');
+  } finally { first.resolve(); h.bridge.close(); }
+});
+
+test('notification permission denial never schedules automatic registration retries', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const h = harness('active', null, false, null, 'android');
+  try {
+    h.push.status = 'denied'; h.overrides.verifyOtp = () => signedIn(); h.overrides.profileSettings = () => pushSettings(true);
+    h.bridge.handle(verifyMessage()); await settle();
+    t.mock.timers.tick(120000); await settle();
+    assert.deepEqual(h.push.modes, ['silent']); assert.equal(h.count('registerPushDevice'), 0);
+    assert.equal(pushCapability(h).nativePushStatus, 'denied');
+  } finally { h.bridge.close(); }
+});
+
+test('unsupported push platforms do not schedule unavailable-registration retries', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const h = harness('active', null, false, null, 'ios');
+  try {
+    h.push.status = 'unavailable'; h.overrides.verifyOtp = () => signedIn(); h.overrides.profileSettings = () => pushSettings(true);
+    h.bridge.handle(verifyMessage()); await settle();
+    t.mock.timers.tick(120000); await settle();
+    assert.deepEqual(h.push.modes, ['silent']); assert.equal(h.count('registerPushDevice'), 0);
+  } finally { h.bridge.close(); }
+});
+
+test('foreground reconciliation catches an FCM token rotated while JavaScript was suspended without duplicate uploads', async () => {
+  const h = harness();
+  try {
+    h.overrides.verifyOtp = () => signedIn(); h.overrides.profileSettings = () => pushSettings(true);
+    h.bridge.handle(verifyMessage()); await settle();
+    h.activities.forEach(listener => listener('background'));
+    h.push.token = 'fcm:rotation-without-js-event';
+    h.activities.forEach(listener => listener('active')); await settle();
+    assert.equal(h.count('registerPushDevice'), 2, 'A current registered flag cannot hide a different native token');
+    h.activities.forEach(listener => listener('active')); await settle();
+    assert.equal(h.count('registerPushDevice'), 2, 'An unchanged token reuses its recent successful server registration');
+  } finally { h.bridge.close(); }
+});
+
 test('denied permission is reported, retried silently in the foreground and can be asked again from settings', async () => {
   const h = harness();
   h.push.status = 'denied';
@@ -5038,7 +5222,9 @@ test('denied permission is reported, retried silently in the foreground and can 
   assert.equal(h.push.modes.at(-1), 'settings');
   assert.deepEqual([pushCapability(h).nativePushRegistered, pushCapability(h).nativePushStatus], [true, 'registered']);
   h.activities.forEach(listener => listener('active')); await settle();
-  assert.equal(h.push.modes.length, 3, 'A registered device is not re-checked on every foreground');
+  assert.equal(h.push.modes.length, 4, 'Foreground silently reconciles the native token and permission');
+  assert.equal(h.push.modes.at(-1), 'silent');
+  assert.equal(h.count('registerPushDevice'), 1, 'An unchanged recently registered token is not uploaded twice');
 
   h.overrides.saveProfileSettings = () => pushSettings(true);
   h.bridge.handle({ type: 'profile.settings.save', data: { pushNotifications: true, requestId: 4 } }); await settle();
@@ -5080,33 +5266,36 @@ test('notification navigation resolves server-owned targets, checks recipient an
   h.push.open({ targetType: 'thread', targetId: peer, recipientId: peer, category: 'messages' }); await settle();
   assert.equal(h.count('publicProfile'), 0, 'Another account cannot resolve this notification');
   h.push.open({ targetType: 'thread', targetId: peer, recipientId: self, category: 'messages' }); await settle();
-  assert.equal(h.find('push.opened').at(-1).data.profile.name, 'Verified peer');
+  assert.equal(h.find('push.opened').at(-1).data.targetId, peer);
+  assert.equal(h.count('publicProfile'), 0, 'The destination opens immediately and owns its loading skeleton');
   h.bridge.handle({ type: 'notifications.open', data: { targetType: 'post', targetId: postId, category: 'likes' } }); await settle();
   assert.equal(h.find('push.opened').at(-1).data.post.id, postId);
   assert.equal(h.find('push.opened').at(-1).data.ownerId, peer);
   for (const notificationPreferences of [{ messages: false }, { quietHours: { enabled: true, timeZone: 'Asia/Kolkata', startHour: 22, endHour: 8 } }]) assert.ok(h.webMessages.parseWebMessage(JSON.stringify({ type: 'profile.settings.save', data: { notificationPreferences, requestId: 1 } })));
   for (const notificationPreferences of [{ calls: 1 }, { quietHours: { startHour: 24 } }, { quietHours: { timeZone: 'Invalid/Time' } }, { admin: true }]) assert.equal(h.webMessages.parseWebMessage(JSON.stringify({ type: 'profile.settings.save', data: { notificationPreferences, requestId: 1 } })), null);
-  const pending = deferred(); h.overrides.publicProfile = () => pending.promise;
-  h.push.open({ targetType: 'thread', targetId: peer, recipientId: self }); await settle();
+  const pending = deferred(); h.overrides.notificationCall = () => pending.promise;
+  h.push.open({ targetType: 'call', targetId: postId, recipientId: self }); await settle();
   const opened = h.find('push.opened').length;
-  h.bridge.handle({ type: 'auth.logout', data: {} }); await settle(); pending.resolve({ id: peer, name: 'Late peer' }); await settle();
-  assert.equal(h.find('push.opened').length, opened, 'A late profile cannot navigate the replacement signed-out session'); h.bridge.close();
+  h.bridge.handle({ type: 'auth.logout', data: {} }); await settle(); pending.resolve({ callId: postId, recipientId: self, from: { id: peer, name: 'Late peer' } }); await settle();
+  assert.equal(h.find('push.opened').length, opened, 'A late legacy caller lookup cannot navigate the replacement signed-out session'); h.bridge.close();
 });
 
-test('notification call taps recheck the active incoming call and never accept automatically', async () => {
+test('notification call body taps open the caller profile even while ringing and never prepare or accept a call', async () => {
   const h = harness(), self = '507f1f77bcf86cd799439011', peer = '507f1f77bcf86cd799439012', callId = '507f1f77bcf86cd799439013';
   h.overrides.me = () => ({ ...approvedAccount(self), requiresOnboarding: false });
-  h.overrides.notificationCall = id => ({ callId: id, from: { id: peer, name: 'Caller' }, voice: true });
+  h.overrides.notificationCall = id => ({ callId: id, recipientId: self, from: { id: peer, name: 'Caller' }, voice: true });
   await h.session.setSessionTokens(tokenPair()); h.bridge.handle({ type: 'ready', data: { demo: false } }); await settle();
   h.push.open({ targetType: 'call', targetId: callId, recipientId: self, category: 'calls', expiresAt: new Date(Date.now() + 30000).toISOString() }); await settle();
-  assert.equal(h.count('notificationCall'), 1); assert.equal(h.find('call.incoming').at(-1).data.callId, callId);
+  assert.equal(h.count('notificationCall'), 1); assert.equal(h.find('call.incoming').length, 0);
+  assert.deepEqual(['targetType','targetId'].map(key => h.find('push.opened').at(-1).data[key]), ['creator',peer]);
+  assert.equal(h.find('call.nativeAction').length, 0);
   assert.equal(h.count('acceptCall'), 0); assert.equal(h.count('startCall'), 0);
   h.overrides.notificationCall = () => null;
   h.push.open({ targetType: 'call', targetId: callId, recipientId: self, category: 'calls' }); await settle();
   assert.equal(h.find('push.opened').at(-1).data.targetType, 'call', 'A finished call opens history');
   h.overrides.publicProfile = id => ({ id, name: 'Missed caller', role: 'sender' });
   h.push.open({ targetType: 'call', targetId: callId, actorId: peer, recipientId: self, category: 'calls' }); await settle();
-  assert.equal(h.find('push.opened').at(-1).data.targetType, 'creator');assert.equal(h.find('push.opened').at(-1).data.profile.name, 'Missed caller');
+  assert.equal(h.find('push.opened').at(-1).data.targetType, 'creator');assert.equal(h.find('push.opened').at(-1).data.targetId, peer);
   const count = h.count('notificationCall');
   h.push.open({ targetType: 'call', targetId: callId, recipientId: self, category: 'calls', expiresAt: new Date(0).toISOString() }); await settle();
   assert.equal(h.count('notificationCall'), count); assert.equal(h.find('push.opened').at(-1).data.targetType, 'inbox');
@@ -5114,6 +5303,27 @@ test('notification call taps recheck the active incoming call and never accept a
   assert.equal(h.count('notificationCall'), count, 'An expired ring is not re-read');
   assert.deepEqual(['targetType', 'targetId', 'expiresAt'].map(key => h.find('push.opened').at(-1).data[key]), ['creator', peer, undefined], 'An expired call opens the caller profile');
   h.bridge.close();
+});
+
+test('call body navigation retires an incidental native Open but never replaces explicit Answer or Decline', async () => {
+  for (const action of ['open', 'answer', 'decline']) {
+    const h = await nativeIncomingHarness();
+    h.incomingActions.emit(nativeHint({ action })); await settle();
+    const incomingCount = h.find('call.incoming').length, nativeCount = h.find('call.nativeAction').length;
+    h.push.open({ targetType: 'call', targetId: nativeCallId, actorId: nativePeer, recipientId: nativeRecipient, category: 'calls' }); await settle();
+    if (action === 'open') {
+      assert.equal(h.incomingActions.current, null, 'The native startup overlay leaves the profile visible');
+      assert.equal(h.find('push.opened').at(-1).data.targetId, nativePeer);
+      assert.equal(h.incomingActions.resolved.length, 0, 'Opening a profile never retires the live call');
+    } else {
+      assert.equal(h.incomingActions.current.action, action);
+      assert.equal(h.find('push.opened').length, 0, `${action} keeps priority over an incidental body tap`);
+    }
+    assert.equal(h.find('call.incoming').length, incomingCount);
+    assert.equal(h.find('call.nativeAction').length, nativeCount);
+    assert.equal(h.count('acceptCall') + h.count('declineCall') + h.count('startCall'), 0);
+    h.bridge.close();
+  }
 });
 
 test('every notification about another person opens that person profile', async () => {
@@ -5126,6 +5336,7 @@ test('every notification about another person opens that person profile', async 
   for (const target of [
     { targetType: 'thread', targetId: peer, actorId: peer, category: 'gifts' },
     { targetType: 'thread', targetId: peer, actorId: peer, category: 'messages' },
+    { targetType: 'call', targetId: postId, actorId: peer, category: 'calls' },
     { targetType: 'post', targetId: postId, actorId: peer, category: 'likes' },
     { targetType: 'post', targetId: postId, actorId: peer, category: 'comments' },
     { targetType: 'creator', targetId: peer, actorId: peer, category: 'follows' },
@@ -5134,9 +5345,11 @@ test('every notification about another person opens that person profile', async 
     const opened = h.find('push.opened').length;
     h.push.open({ ...target, recipientId: self, notificationId: '507f1f77bcf86cd799439014' }); await settle();
     assert.equal(h.find('push.opened').length, opened + 1, `${target.category} opens once`);
-    assert.deepEqual([last().targetType, last().targetId, last().profile?.name], ['creator', peer, 'Sender'], `${target.category} opens the sender profile`);
+    assert.deepEqual([last().targetType, last().targetId], ['creator', peer], `${target.category} opens the sender profile`);
   }
   assert.equal(h.count('notificationPost'), 0, 'A like or comment does not open the recipient post');
+  assert.equal(h.count('notificationCall'), 0, 'A known caller profile never waits for ringing-state validation');
+  assert.equal(h.count('publicProfile'), 0, 'Known person navigation never waits for a network prefetch');
   h.bridge.handle({ type: 'notifications.open', data: { targetType: 'thread', targetId: peer, actorId: peer, category: 'gifts' } }); await settle();
   assert.deepEqual([last().targetType, last().targetId], ['creator', peer], 'An inbox gift opens the sender profile');
   h.overrides.publicProfile = () => { throw new Error('offline'); };

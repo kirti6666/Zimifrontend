@@ -1,6 +1,6 @@
 # Android notification delivery
 
-The native implementation targets the pinned Expo Notifications 57.0.24 APIs. `plugins/with-notifications.js` registers `BinzoNotificationsPackage` and replaces Expo's notification-event **receiver**, while retaining Expo's Firebase service, notification response intents, and cold-start response queue. Expo resolves the designated receiver by intent priority rather than hard-coding its implementation class.
+The native implementation targets the pinned Expo Notifications 57.0.24 APIs. `plugins/with-notifications.js` registers `BinzoNotificationsPackage`, the `BinzoFirebaseMessagingService` subclass and the custom notification-event receiver. Incoming calls are presented within FCM's service window before Expo's asynchronous receiver dispatch. Expo's notification response intents and cold-start response queue remain in use. Expo resolves the designated receiver by intent priority rather than hard-coding its implementation class.
 
 `pushDeliveryProtocol()` reports `binzo.push.v1` only when that native module is installed. Device registration sends the capability to the backend. Older APKs continue using notification+data delivery; a JavaScript update alone does not add the native capability.
 
@@ -13,6 +13,25 @@ Before registering a device token:
 3. Register the token and protocol with the backend.
 
 Resync after preference changes. Clear ownership using `syncPushAccount(null)` on logout or session retirement. Native preferences store only the account ID, master switch and category booleans; they contain no access or refresh credentials. Recipient identity, category preferences and expiry are checked both on receipt and immediately before presentation. Admin/global `announcements` use the default channel and follow the master switch without a separate category preference. The final check/post is serialized with logout and call dismissal.
+
+Device registration is reconciled silently on foreground entry, even when the
+previous registration succeeded: FCM can rotate its token while JavaScript is
+suspended. Successful uploads are reused for the same session/token/protocol
+for up to 15 minutes; concurrent uploads of that same registration share one
+request. A failed rotation upload clears the registered status, and a late
+success for an older token cannot overwrite the newer attempt. Android retries
+temporary failures after 5 seconds with exponential backoff capped at 60 seconds
+while foregrounded. Backgrounding, logout and bridge disposal retire the timer.
+Denied notification permission does not trigger retries or automatic prompts.
+
+Native token and permission failures report the fixed diagnostic codes
+`PUSH_TOKEN_UNAVAILABLE` and `PUSH_PERMISSION_UNAVAILABLE` under
+`push.registration`, without token values or SDK error text. Device-upload
+failures use the API client's existing `post.notifications.devices` diagnostic.
+A registered device or an FCM-accepted delivery does not prove Android displayed
+the alert; notification/channel permission and manufacturer restrictions still
+apply. These registration changes require the updated APK; existing full-screen
+call presentation and explicit Answer/Decline actions are unchanged.
 
 ## Wire contract
 
@@ -47,15 +66,15 @@ The terminal control has `action: "call-ended"`, category `calls`, target type `
 
 The server sends a `call-ended` control only while the callee's phone may still be ringing (a caller cancelled or the call closed early). An answered call, the callee's own decline and the natural ring deadline are closed on the phone itself; FCM can deprioritize an app whose high-priority messages show nothing, which would delay the next incoming call. Call pushes retry after 10 s (or a longer Retry-After) only within the ring window, and a device registered during a ring receives that live call.
 
-Incoming calls use the native `incoming-calls-v2` channel with high importance, the system ringtone and ringtone audio usage. The notification uses Android 12+ `CallStyle` with Answer and Decline actions (ordinary action buttons on older Android), repeating-alert flags and the authoritative expiry timeout; Android 7 uses an exact timeout alarm. Its tap opens the private native `BinzoIncomingCallActivity`, which shows the caller and controls before React, WebView, session restoration or update checks start. Eligible lock-screen calls use a full-screen intent; Android 14+ full-screen access is checked first, with the same actionable notification retained when access is unavailable. Android still controls heads-up/lock-screen presentation, notification permission, channel settings and DND.
+Incoming calls use the native `incoming-calls-v2` channel with high importance, the system ringtone and ringtone audio usage. The notification uses Android 12+ `CallStyle` with Answer and Decline actions (ordinary action buttons on older Android), repeating-alert flags and the authoritative expiry timeout; Android 7 uses an exact timeout alarm. Its body tap uses Expo's ordinary response intent to open the caller profile. Explicit Answer/Decline and the full-screen intent retain the private native `BinzoIncomingCallActivity`, which shows the caller and controls before React, WebView, session restoration or update checks start. Eligible lock-screen calls use a full-screen intent; Android 14+ full-screen access is checked first, with the same actionable notification retained when access is unavailable. Android still controls heads-up/lock-screen presentation, notification permission, channel settings and DND.
 
 Native Answer/Open/Decline actions are persisted as bounded owner/call/expiry/action hints with an exact action ID; no credentials enter Android preferences. Answer starts the app with a native React call surface covering startup, so the version check and launch logo do not replace the call controls. Notification capture starts above the update gate. A single authenticated `GET /calls/:id/incoming` supplies the current caller, recipient, kind and locked prices; verification never accepts or charges. A short in-memory verified snapshot avoids repeating that request during handoff. Explicit Answer follows the existing camera/mic preparation path before acceptance; paid member calls retain their verified price/coin review. Decline uses authenticated terminal cleanup even while a mandatory update blocks ordinary app access.
 
-The normal mandatory update policy remains authoritative. Notifications cannot admit the WebView or bypass server minimum versions; pre-publication calls retain their existing server-owned continuation grace. Call acceptance and terminal socket events invoke `dismissIncomingCallNotification(callId)`, which also closes the native activity and publishes a matching terminal event to the startup surface. Owner changes, expiry and tombstones invalidate both screens and pending actions. Native acknowledgments do not cancel newer choices; late Open results cannot consume an explicit Answer. The React content stays mounted when the call overlay disappears.
+The normal mandatory update policy remains authoritative. A raw notification cannot admit the WebView or bypass server minimum versions. A fresh authenticated incoming snapshot with the exact native call lease defers the update screen for that live call; pre-publication calls retain their server-owned continuation grace. Call acceptance and terminal socket events invoke `dismissIncomingCallNotification(callId)`, which also closes the native activity and publishes a matching terminal event to the startup surface. Owner changes, expiry and tombstones invalidate both screens and pending actions. Native acknowledgments do not cancel newer choices; late Open results cannot consume an explicit Answer. The React content stays mounted when the call overlay disappears.
 
-A tap on any notification about another person (message, gift, call, missed call, follow, like, comment or creator online), in the tray or the Notifications inbox, opens that person's profile. The person is the server's `actorId`, else a thread/creator `targetId`, never the signed-in account (`notificationPerson` in `src/notification-target.ts`, mirrored by `znPerson` in `web/notifications.js`). Profiles do not expire, so an old or expired notice still opens one. A call that is still ringing shows its Answer/Decline stage instead. Account notices (earnings), updates, Team Chat and support keep their own screens.
+A body/list tap on any notification about another person (message, gift, call, missed call, follow, like, comment or creator online), in the tray or the Notifications inbox, opens that person's profile immediately. The person is the server's `actorId`, a compatible call `callerId`, else a thread/creator `targetId`, never the signed-in account (`notificationPerson` in `src/notification-target.ts`, mirrored by `znPerson` in `web/notifications.js`). The profile owns its loading/retry UI. Profiles do not expire, so an old or expired notice still opens one. A ringing call remains reachable through its existing native CallStyle actions and, if already shown in the app, the Return/Decline bar. Body taps neither accept nor decline, and cannot override an explicit Answer already preparing media. Account notices (earnings), updates, Team Chat and support keep their own screens. The foreground chat banner body opens the sender profile; its explicit Reply action still opens the conversation and saved draft.
 
-Expo 57 skips its JavaScript presentation handler for foreground data-only notifications, so the custom receiver directly presents validated v1 envelopes and retains Expo listener dispatch. Legacy Expo call taps are captured early as navigation-only hints. No notification behavior triggers UI click vibration.
+Expo 57 skips its JavaScript presentation handler for foreground data-only notifications, so the custom receiver directly presents validated v1 envelopes and retains Expo listener dispatch. Default Expo call responses belong only to profile navigation; they never create a competing native incoming Open. A body tap retires an incidental Open overlay while preserving the live native call card, expiry and explicit actions. No notification behavior triggers UI click vibration.
 
 The new native activity was compiled and checked on the Android 35 emulator with local notification fixtures and MainActivity intentionally blocked. The checks verified immediate activity rendering, CallStyle/actions, Answer/Decline queueing, exact acknowledgments and terminal replay suppression without server requests or account-token access. This is separate from the earlier physical FCM delivery checks below. Run `node scripts/test-native-incoming-call.cjs emulator-5554` for the optional emulator-only check; physical serials are refused.
 
@@ -63,7 +82,7 @@ The new native activity was compiled and checked on the Android 35 emulator with
 
 `npm run test:push` checks foreground message/call presentation, stale/invalid/control suppression, API contracts and notification bridge routing. `npm run test:native-push` separately checks wrapper/plugin contracts and compiles/runs the actual pure Kotlin envelope policy using the cached Android Kotlin compiler. `:app:compileDebugKotlin` checks the complete native integration. The native policy test requires dependencies cached by an Android Gradle build; the ordinary push suite does not require that cache. `npm run test:dummy-calls` builds and checks the dummy-call UI behavior with fixtures.
 
-Physical verification in this session used an OPPO CPH2689 running Android 16/API 36 and the locally installed debug build 1.1.1, version code 10. Real FCM message and incoming-call notification delivery passed in all three tested states:
+Historical physical verification used an OPPO CPH2689 running Android 16/API 36 and the locally installed debug build 1.1.1, version code 10. Real FCM message and incoming-call notification delivery passed in all three tested states below. These results do not validate the later build 72 registration/navigation changes on physical phones:
 
 | App state | Message | Incoming call |
 | --- | --- | --- |
@@ -75,7 +94,7 @@ The incoming-call tests observed the `incoming-calls-v2` channel, system rington
 
 Here, closed means a normally killed process. Android Settings **Force stop** requires a manual app reopen before FCM delivery can resume. Device notification permissions, channel settings, DND and manufacturer power management remain effective. The device checks used a local debug build; no app release was published.
 
-## Production APK candidate
+## Historical production APK candidate (build 11)
 
 Backend revision `7e0fed4` was deployed through [CI run 41202923606](https://github.com/neerajdev1/binzolive-backend/actions/runs/41202923606). Tests, image smoke checks and deployment passed. Post-deployment checks confirmed healthy API/database/cache, enabled push, successful compiled Firebase/OAuth/FCM validation, and zero observed push-processing or uncaught errors.
 

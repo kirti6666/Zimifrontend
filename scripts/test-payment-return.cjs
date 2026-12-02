@@ -5,7 +5,7 @@ const path=require('node:path');
 const {pathToFileURL}=require('node:url');
 const {chromium}=require('playwright');
 const root=path.resolve(__dirname,'..');
-const failureNotice='Your payment failed. You can try again.';
+const failureNotice='You can start a new payment.';
 const account={user:{id:'507f1f77bcf86cd799439001',name:'Payment return tester',role:'sender',serverRole:'user',hostStatus:'none',isVerifiedHost:false,isPhoneVerified:true},verification:'none',requiresOnboarding:false};
 const packs=[{id:'pack-1',name:'Starter',coins:200,pricePaise:9899},{id:'pack-2',name:'Everyday',coins:625,pricePaise:24999},{id:'pack-3',name:'More to share',coins:1125,pricePaise:49999}];
 const catalog={packs,gifts:[],paymentsAvailable:true};
@@ -128,7 +128,51 @@ async function unlocked(page,label){
     await receive(paid,'wallet.payment-returned',returned(paidAttempt,paidOrder,'SUCCESS'));
     assert.equal(await failureCount(paid),0,'A successful return is never reported as failed');
     assert.equal(await paid.locator('.zw-wallet-main h2').innerText(),'1,200');
+    await paid.evaluate(()=>go('home'));await paid.evaluate(()=>go('coins'));await settleWallet(paid,1200);
+    await receive(paid,'wallet.purchase',purchase(paidAttempt,paidOrder,'SUCCESS'));
+    await unlocked(paid,'Reopening after a confirmed payment');
     await paid.close();
+
+    for(const exit of ['close','back','provider-cancel','navigate','preparing']){
+      const page=await open(),attempt=await start(page),order='abandoned-'+exit;
+      if(exit==='provider-cancel')await openPreparedPayment(page,attempt,order);
+      else if(exit!=='preparing')await receive(page,'wallet.checkout',purchase(attempt,order));
+      if(exit==='close')await page.getByRole('button',{name:'Close payment summary',exact:true}).click();
+      else if(exit==='back')await receive(page,'app.back');
+      else if(exit==='provider-cancel')await page.getByRole('button',{name:'Cancel',exact:true}).click();
+      else await page.evaluate(()=>go('home'));
+      assert.ok((await sent(page,'payments.checkout.closed')).some(message=>message.kind==='coins'&&message.idempotencyKey===attempt.idempotencyKey),`${exit}: native retirement carries the owned attempt even before an order exists`);
+      await page.evaluate(()=>go('home'));await page.evaluate(()=>go('coins'));await settleWallet(page);
+      await unlocked(page,exit);
+      assert.deepEqual(await page.evaluate(()=>[Home.checkout,Home.checkoutAttempt,Home.checkoutBusy,CoinUI.verifyBusy,CoinUI.packSnapshot,CoinUI.paymentError]),[null,null,false,false,null,''],`${exit}: checkout session is fresh`);
+      // Both a late prepare and later provider callbacks must remain background
+      // receipts even when the user has not started another checkout yet.
+      const beforeLateNotices=await page.evaluate(()=>__notices.length);
+      await receive(page,'wallet.checkout',purchase(attempt,order,exit==='preparing'?'SUCCESS':'PENDING'));
+      await receive(page,'wallet.payment-returned',returned(attempt,order,'UNKNOWN'));
+      await receive(page,'operation.error',{action:'wallet.checkout',idempotencyKey:attempt.idempotencyKey,message:'Old preparation failed'});
+      await receive(page,'operation.error',{action:'wallet.verify',merchantOrderId:order,message:'Old verification failed'});
+      await receive(page,'operation.error',{action:'wallet.payment.open',merchantOrderId:order,message:'Old provider launch failed'});
+      await unlocked(page,exit+' late response');
+      assert.equal(await page.evaluate(()=>__notices.length),beforeLateNotices,'Retired payment errors cannot show a stale global toast');
+      assert.equal(await failureCount(page),0,'Explicit abandonment does not produce a later stale failure notice');
+      assert.doesNotMatch(await page.locator('.zw-coins').innerText(),/Old preparation|Old verification|pending|Payment confirmed/i);
+      const fresh=await start(page,packs[1]);assert.notEqual(fresh.idempotencyKey,attempt.idempotencyKey,`${exit}: retry uses a new idempotency key`);
+      await receive(page,'wallet.purchase',purchase(attempt,order,'SUCCESS'));
+      await receive(page,'wallet.balance',{coins:1200,earningsPaise:0});
+      assert.equal(await page.locator('.zw-wallet-main h2').innerText(),'1,200','Late confirmed credit still comes from the server wallet');
+      assert.equal(await page.evaluate(()=>Home.checkoutAttempt.idempotencyKey),fresh.idempotencyKey,'Old success cannot overwrite the fresh attempt');
+      assert.equal(await hosted(page).count(),0,'A previous order cannot provide payment methods for the new attempt');
+      await receive(page,'wallet.checkout',purchase(fresh,order+'-fresh'));
+      await page.evaluate(()=>homeVerifyPayment());
+      const beforeCurrentNotice=await page.evaluate(()=>__notices.length);
+      await receive(page,'operation.error',{action:'wallet.verify',merchantOrderId:order+'-fresh',message:'Current verification failed'});
+      assert.equal(await page.evaluate(()=>__notices.length),beforeCurrentNotice+1,'The current payment still explains its own verification error');
+      assert.match(await dialog(page).innerText(),/Current verification failed/);
+      await hosted(page).click();
+      assert.deepEqual(await last(page,'wallet.payment.open'),{merchantOrderId:order+'-fresh',method:'hosted'});
+      await page.close();
+    }
 
     const premium=await open();await premium.evaluate(()=>go('themes'));
     const themes=await premium.evaluate(()=>({items:[ZThemeOriginal],selectedThemeId:ZThemeOriginal.id,premium:{active:false,pricePaise:19900,currency:'INR',paymentsAvailable:true,purchaseType:'lifetime'}}));
@@ -162,6 +206,6 @@ async function unlocked(page,label){
     assert.equal(await failureCount(replaced),beforeStale+1,'Fresh account return tracking starts cleanly');
     await replaced.close();
     assert.deepEqual(errors,[],'Payment return handling has no browser errors');
-    console.log('PASS payment return: refreshed wallet/packs, one retry notice, no abandoned-order locks, explicit fresh methods/new keys, stale order isolation, authoritative late credit, successful return, premium independence and account reset');
+    console.log('PASS payment return: provider return, Close/Back/navigation/in-flight retirement, fresh methods/new keys, no stale receipts or notices, authoritative late credit, premium independence and account reset');
   }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});

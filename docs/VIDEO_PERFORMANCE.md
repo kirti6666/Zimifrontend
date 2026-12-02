@@ -35,6 +35,19 @@ Android builds containing `BinzoMedia` use native WebRTC and the Facebetter Andr
   role and call-status checks still apply. Connected hosts keep the existing
   waiting-call banner and Switch/Decline controls, including after minimizing.
   A refused switch preserves the original peer, media tracks and call ownership.
+- A cold notification Answer waits for the native ringing window to receive
+  focus before requesting Android's secure unlock. Resuming the activity alone
+  can precede its lock-screen visibility transition and cancel that request.
+  Window focus resumes the same guarded action without a fixed startup timer;
+  user cancellation, expiry and remote hangup still retire it.
+  On 2 December 2026, the rebuilt Android emulator debug build 71 passed three
+  cold notification Answer/PIN-unlock cycles with exactly one native handoff
+  each, plus swipe, cancellation, unrelated unlock and ended-during-unlock
+  checks. Its incoming Activity bytecode matches release build 71. The fixture
+  intercepts MainActivity and never accepts a real call; it does not validate
+  FCM delivery, the whole WebView startup, OEM background restrictions or
+  physical-phone video quality. Temporary credentials and test preferences
+  were cleaned up and the final run preserved SecureStore.
 - Signaling disconnect cleanup waits 45 seconds, beyond the media controller's
   30-second recovery window. Per-user Redis generations prevent an older
   disconnect timer from terminating a newer recovery attempt.
@@ -43,9 +56,26 @@ Android builds containing `BinzoMedia` use native WebRTC and the Facebetter Andr
   CPU-only receive freezes and ordinary jitter do not become network warnings.
   These changes have automated native-controller and real two-peer Chromium
   coverage. Physical background/lock-screen and two-phone carrier tests were
-  not run for this revision because no Android device was connected.
+  not run for this revision because no physical Android phone was connected.
 - Ringing (`call.created`, `call.incoming`, `verify.incoming`) loads `/calls/ice-servers` and both media paths reuse it for 30 minutes (the TURN credentials last an hour). Accepting no longer waits for that request; on Android it also loads while the camera opens. A sign-in change discards it.
 - Until media connects, every 3 seconds the caller replays an unanswered offer (the callee answers that duplicate without reapplying it) and both sides replay their ICE candidates. Nothing else is resent.
+- Socket/foreground recovery and a repeated authoritative connection event now
+  replay the existing pending SDP and ICE immediately, including a potentially
+  lost answer. They reuse the same peer and camera, leave connected media alone,
+  and do not extend the original 30-second recovery deadline or allocate an ICE
+  restart. If a callee has never received an offer, it still needs the server's
+  retained delivery or the caller's bounded replay; it cannot manufacture SDP.
+- The 2 December 2026 local startup regression also drops both first SDP messages
+  and holds the regular retry timer and optional encoder tuning. Native/native,
+  browser/browser and native/browser peers still decoded video in both directions
+  in 414–458 ms after setup/recovery events. This measures synthetic local WebRTC,
+  not Android camera startup or a carrier/TURN path.
+- Browser recovery clears pre-outage quality counters and retained impairment,
+  matching native behavior. A genuine warning requires fresh post-recovery
+  evidence; repeated connected callbacks cannot hide ongoing measured loss.
+- Web signaling accepts the standard nullable `RTCIceCandidate.usernameFragment`
+  while retaining candidate and field size bounds. A browser candidate with a
+  null fragment is no longer discarded before it reaches the signaling transport.
 - Only the caller restarts ICE, only when the transport reports `failed` or `disconnected`, at most 3 times per outage and at least 6 seconds apart. A slow first connection over the distant relay stays `checking`; restarting it threw away its relays and checks. A call that cannot connect or recover ends after 30 seconds.
 - TURN quota is per account (`user-quota` in `backend/deploy/vps/turnserver.conf`). Each restart allocates new relays, and an app killed mid-call leaves its relays alive for up to 10 minutes. When the quota was exhausted, coturn answered 486, the peer gathered no relay candidates and the call never connected.
 

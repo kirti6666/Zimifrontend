@@ -12,15 +12,15 @@ const now=Date.parse('2026-11-02T10:00:00Z');
 const hint=(extra={})=>({actionId:'native-action-one',action:'open',recipientId:'507f1f77bcf86cd799439001',callId:'507f1f77bcf86cd799439002',expiresAt:new Date(now+60000).toISOString(),callerName:'Asha',callKind:'video',...extra});
 const response=(extra={},action='DEFAULT',identifier='expo-one')=>({actionIdentifier:action,notification:{request:{identifier,content:{title:'Incoming video call',data:{category:'calls',targetType:'call',targetId:hint().callId,recipientId:hint().recipientId,expiresAt:hint().expiresAt,...extra}}}}});
 function harness(options={}){
-  const timers=new Map(),acks=[],nativeListeners=[],expoListeners=[];let clock=now,timer=0,nativeQueries=0,expoQueries=0,removedNative=0,removedExpo=0;
+  const timers=new Map(),acks=[],nativeListeners=[],expoListeners=[],stateListeners=[];let clock=now,timer=0,nativeQueries=0,expoQueries=0,removedNative=0,removedExpo=0,removedState=0;
   const pending=options.pending??Promise.resolve(null),last=options.last??Promise.resolve(null);
-  const native={protocol:'binzo.push.v1',initialCallAction:options.initial,getPendingCallAction:()=>{nativeQueries++;return pending},clearPendingCallAction:async id=>acks.push(id),addListener(){},removeListeners(){}};
+  const native={protocol:'binzo.push.v1',initialCallAction:options.initial,getPendingCallAction:()=>{nativeQueries++;return typeof options.pending==='function'?options.pending():pending},clearPendingCallAction:async id=>acks.push(id),addListener(){},removeListeners(){}};
   const emitter=class{constructor(module){assert.equal(module,native)}addListener(name,listener){assert.equal(name,'BinzoIncomingCallAction');nativeListeners.push(listener);return {remove(){removedNative++}}}};
   const notifications={DEFAULT_ACTION_IDENTIFIER:'DEFAULT',getLastNotificationResponseAsync:()=>{expoQueries++;return last},addNotificationResponseReceivedListener:listener=>{expoListeners.push(listener);return {remove(){removedExpo++}}}};
   const exports={};
-  const modules={'react-native':{Platform:{OS:options.platform??'android'},NativeModules:options.legacy?{BinzoNotifications:{protocol:'binzo.push.v1'}}:{BinzoNotifications:native},NativeEventEmitter:emitter},'expo-notifications':notifications};
+  const modules={'react-native':{AppState:{addEventListener:(event,listener)=>{assert.equal(event,'change');stateListeners.push(listener);return{remove(){removedState++}}}},Platform:{OS:options.platform??'android'},NativeModules:options.legacy?{BinzoNotifications:{protocol:'binzo.push.v1'}}:{BinzoNotifications:native},NativeEventEmitter:emitter},'expo-notifications':notifications};
   vm.runInNewContext(source,{exports,require:id=>modules[id],URL,Date:class extends Date{static now(){return clock}},setTimeout:(work,delay)=>{timers.set(++timer,{work,delay});return timer},clearTimeout:id=>timers.delete(id)});
-  return {api:exports,acks,timers,native:row=>nativeListeners.forEach(listener=>listener(row)),expo:row=>expoListeners.forEach(listener=>listener(row)),tick:ms=>{clock+=ms;for(const [id,item]of [...timers])if(item.delay<=ms){timers.delete(id);item.work()}},counts:()=>({nativeQueries,expoQueries,nativeListeners:nativeListeners.length,expoListeners:expoListeners.length,removedNative,removedExpo})};
+  return {api:exports,acks,timers,state:state=>stateListeners.forEach(listener=>listener(state)),removedState:()=>removedState,native:row=>nativeListeners.forEach(listener=>listener(row)),expo:row=>expoListeners.forEach(listener=>listener(row)),tick:ms=>{clock+=ms;for(const [id,item]of [...timers])if(item.delay<=ms){timers.delete(id);item.work()}},counts:()=>({nativeQueries,expoQueries,nativeListeners:nativeListeners.length,expoListeners:expoListeners.length,removedNative,removedExpo})};
 }
 
 test('incoming native constant is available synchronously and observers receive safe copies',()=>{
@@ -30,12 +30,12 @@ test('incoming native constant is available synchronously and observers receive 
   const received=[];const off=h.api.onIncomingCallAction(value=>received.push(plain(value)));assert.equal(received.length,1);assert.equal(received[0].action,'open');off();
 });
 
-test('incoming capture shares native/Expo listeners and deduplicates query/event delivery',async()=>{
+test('incoming capture shares only native listeners and deduplicates query/event delivery',async()=>{
   const pending=deferred(),h=harness({pending:pending.promise}),received=[];h.api.onIncomingCallAction(value=>received.push(value));
   const stopOne=h.api.startIncomingCallActions(),stopTwo=h.api.startIncomingCallActions();
-  assert.deepEqual(h.counts(),{nativeQueries:1,expoQueries:1,nativeListeners:1,expoListeners:1,removedNative:0,removedExpo:0});
+  assert.deepEqual(h.counts(),{nativeQueries:1,expoQueries:0,nativeListeners:1,expoListeners:0,removedNative:0,removedExpo:0});
   h.native(hint());pending.resolve(hint());await settle();assert.equal(received.length,2,'Only one notification follows the initial empty snapshot');
-  h.native(hint());assert.equal(received.length,2);stopOne();assert.equal(h.counts().removedNative,0);stopTwo();stopTwo();assert.equal(h.counts().removedNative,1);assert.equal(h.counts().removedExpo,1);assert.equal(h.timers.size,0);
+  h.native(hint());assert.equal(received.length,2);stopOne();assert.equal(h.counts().removedNative,0);stopTwo();stopTwo();assert.equal(h.counts().removedNative,1);assert.equal(h.counts().removedExpo,0);assert.equal(h.timers.size,0);
 });
 
 test('explicit answer/decline stays current when a late incidental open arrives',async()=>{
@@ -47,17 +47,39 @@ test('explicit answer/decline stays current when a late incidental open arrives'
   h.api.requestIncomingCallAction('native-action-one','automatic');assert.equal(h.api.getIncomingCallAction().action,'decline');assert.equal(h.acks.length,0,'Changing the requested action neither consumes it nor calls a server');stop();
 });
 
+test('foreground resume recovers a native Answer missed while JS was suspended and stops recovery after unmount',async()=>{
+  let pending=null;const h=harness({pending:()=>Promise.resolve(pending)}),stop=h.api.startIncomingCallActions();await settle();
+  assert.equal(h.api.getIncomingCallAction(),null);
+  pending=hint({action:'answer'});h.state('background');await settle();assert.equal(h.counts().nativeQueries,1);
+  h.state('active');await settle();assert.equal(h.api.getIncomingCallAction().action,'answer');assert.equal(h.counts().nativeQueries,2);
+  h.api.clearIncomingCallAction(pending.actionId);stop();assert.equal(h.removedState(),1);
+  h.state('active');await settle();assert.equal(h.counts().nativeQueries,2);assert.equal(h.api.getIncomingCallAction(),null);
+});
+
+test('a delayed native Answer outranks a same-call native Open but cannot undo a newer explicit decline',async()=>{
+  const pending=deferred(),h=harness({pending:pending.promise}),stop=h.api.startIncomingCallActions();h.native(hint({actionId:'native-open-event'}));await settle();
+  assert.equal(h.api.getIncomingCallAction().action,'open');
+  pending.resolve(hint({action:'answer'}));await settle();assert.equal(h.api.getIncomingCallAction().action,'answer');stop();
+  const late=deferred(),selected=harness({initial:hint({action:'answer'}),pending:late.promise}),off=selected.api.startIncomingCallActions();
+  selected.api.requestIncomingCallAction('native-action-one','decline');late.resolve(hint({action:'answer'}));await settle();
+  assert.equal(selected.api.getIncomingCallAction().action,'decline','A delayed same-id query cannot revive an answer after hangup');off();
+});
+
 test('incoming validation rejects malformed, expired and excessive expiry hints',()=>{
   for(const patch of [{actionId:'unsafe id'},{action:'autoanswer'},{action:['answer']},{recipientId:'other'},{callId:'bad'},{expiresAt:new Date(now).toISOString()},{expiresAt:new Date(now+180001).toISOString()},{expiresAt:'tomorrow'},{callKind:'screen'}])assert.equal(harness({initial:hint(patch)}).api.getIncomingCallAction(),null,JSON.stringify(patch));
   const h=harness({initial:hint({callerName:42,callerAvatarUrl:'javascript:alert(1)'})});assert.equal(h.api.getIncomingCallAction().callerName,'Incoming caller');assert.equal(h.api.getIncomingCallAction().callerAvatarUrl,undefined);
 });
 
-test('Expo fallback consumes only default incoming call taps and never infers answer from metadata',async()=>{
-  const h=harness({legacy:true}),stop=h.api.startIncomingCallActions();await settle();
-  for(const row of [response({},'ANSWER'),response({category:'messages'}),response({targetType:'thread'}),response({recipientId:'bad'}),response({expiresAt:new Date(now-1).toISOString()}),response({action:'call-ended'})])h.expo(row);
-  assert.equal(h.api.getIncomingCallAction(),null);
-  h.expo(response({callerName:'Mira',callKind:'audio',action:'answer'}));const accepted=h.api.getIncomingCallAction();assert.equal(accepted.action,'open');assert.equal(accepted.callKind,'audio');assert.equal(accepted.callerName,'Mira');assert.ok(accepted.actionId.startsWith('expo:'));
-  h.expo(response({callerName:'Mira',callKind:'audio'}));assert.equal(h.api.getIncomingCallAction().actionId,accepted.actionId);stop();
+test('Expo body taps remain profile navigation and cannot recreate an incoming surface or infer Answer',async()=>{
+  for(const legacy of [false,true]){
+    const h=harness({legacy,last:Promise.resolve(response())}),stop=h.api.startIncomingCallActions();await settle();
+    for(const row of [response(),response({},'ANSWER'),response({callerName:'Mira',callKind:'audio',action:'answer'}),response({action:'call-ended'})])h.expo(row);
+    assert.equal(h.api.getIncomingCallAction(),null);
+    assert.equal(h.counts().expoQueries,0,'The ordinary push listener owns cold notification bodies');
+    assert.equal(h.counts().expoListeners,0,'No competing incoming listener intercepts body taps');
+    if(!legacy){h.native(hint({action:'answer'}));assert.equal(h.api.getIncomingCallAction().action,'answer','The explicit native Answer still uses the call path')}
+    stop();
+  }
 });
 
 test('exact acknowledgments retain newer actions and reject replayed or late query items',async()=>{
@@ -142,6 +164,15 @@ test('verified cache rejects mismatched and stale snapshots and expires after te
   }
   const h=harness({initial:hint()});h.api.setVerifiedIncomingCall('native-action-one',incoming(),7);h.tick(9999);assert.ok(h.api.getVerifiedIncomingCall('native-action-one',7));h.tick(1);assert.equal(h.api.getVerifiedIncomingCall('native-action-one',7),null);
   h.api.setVerifiedIncomingCall('native-action-one',incoming({expiresAt:new Date(now+11000).toISOString()}),7);assert.ok(h.api.getVerifiedIncomingCall('native-action-one',7));h.tick(1000);assert.equal(h.api.getVerifiedIncomingCall('native-action-one',7),null);
+});
+
+test('native Open to Answer transfers only a same-call verified snapshot without renewing its age or session',async()=>{
+  const h=harness({initial:hint()}),stop=h.api.startIncomingCallActions();await settle();
+  h.api.setVerifiedIncomingCall('native-action-one',incoming(),7);h.tick(9000);
+  h.native(hint({actionId:'native-answer-two',action:'answer'}));
+  assert.equal(h.api.getVerifiedIncomingCall('native-answer-two',7).from.name,'Verified Asha');
+  assert.equal(h.api.getVerifiedIncomingCall('native-action-one',7),null);assert.equal(h.api.getVerifiedIncomingCall('native-answer-two',8),null);
+  h.tick(1000);assert.equal(h.api.getVerifiedIncomingCall('native-answer-two',7),null,'New action identity does not extend verified cache TTL');stop();
 });
 
 test('replacement incoming actions and native expiry discard previously verified snapshots',async()=>{

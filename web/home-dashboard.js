@@ -163,7 +163,22 @@ const HomeInfinite=(()=>{
 /* Search is one server-paginated directory for both public User and Host profiles.
    Availability is a filter, never a role category. */
 const PROFILE_SEARCH_FILTERS=[['all','All'],['online','Online']];
-function profileSearchFilters(){return `<div class="zh-profile-filters" role="group" aria-label="Availability">${PROFILE_SEARCH_FILTERS.map(([key,label])=>`<button type="button" data-profile-filter="${key}" aria-pressed="${Home.searchFilter===key}" onclick="profileSearchSetFilter('${key}')">${label}</button>`).join('')}</div>`}
+const PROFILE_SEARCH_RECENT_LIMIT=8;
+let profileSearchOwner='',profileSearchRecent=[];
+// Recents contain only profiles this account actually opened during this session.
+// Keep them in memory: logout/account changes retire names, photos and queries.
+function profileSearchReset(){profileSearchOwner='';profileSearchRecent=[]}
+function profileSearchScope(){
+  const owner=DEMO?'demo':String(S.user?.id||'');
+  if(owner!==profileSearchOwner){profileSearchOwner=owner;profileSearchRecent=[];clearTimeout(homeSearchTimer);S.sq='';Object.assign(Home,{searchRows:[],searchTotal:0,searchPage:1,searchQuery:'',searchFilter:'all',searchResultFilter:'all',searchError:'',searchLoading:false,searchMore:false})}
+  return owner;
+}
+function profileSearchRefreshRecent(rows){profileSearchRecent=profileSearchRecent.map(previous=>rows.find(row=>row.id===previous.id)||previous)}
+function profileSearchRecentView(){
+  profileSearchScope();if(!profileSearchRecent.length||(S.sq||'').trim()||Home.searchFilter!=='all')return '';
+  return `<section class="zh-search-section" aria-labelledby="search-recent-title"><h2 id="search-recent-title">Recent</h2>${profileSearchList(profileSearchRecent)}</section>`;
+}
+function profileSearchFilters(){return `<div class="zh-profile-filters" role="group" aria-label="Availability">${PROFILE_SEARCH_FILTERS.map(([key,label])=>`<button type="button" data-profile-filter="${key}" aria-pressed="${Home.searchFilter===key}" onclick="profileSearchSetFilter('${key}')">${key==='online'?'<i class="zh-profile-filter-dot" aria-hidden="true"></i>':''}${label}</button>`).join('')}</div>`}
 function profileSearchSetFilter(value){
   if(!PROFILE_SEARCH_FILTERS.some(([key])=>key===value)||Home.searchFilter===value)return;
   Home.searchFilter=value;Home.searchRows=[];Home.searchTotal=0;Home.searchPage=1;Home.searchQuery='';
@@ -171,15 +186,20 @@ function profileSearchSetFilter(value){
   homeSearchRequest();
 }
 function profileSearchOpen(id){
-  const profile=Home.searchRows.find(row=>row.id===id);if(!profile)return;
-  homeRemember(profile);go(profile.serverRole==='host'?'host':'user',domId(id));
+  const owner=profileSearchScope(),profile=Home.searchRows.find(row=>row.id===id)||profileSearchRecent.find(row=>row.id===id);if(!profile)return;
+  if(owner)profileSearchRecent=[{...profile},...profileSearchRecent.filter(row=>row.id!==id)].slice(0,PROFILE_SEARCH_RECENT_LIMIT);
+  // These rows are already normalized; normalizing twice loses name/presence.
+  const remembered=H.find(row=>row.id===id);if(remembered)Object.assign(remembered,profile);else H.push({...profile});
+  go(profile.serverRole==='host'?'host':'user',domId(id));
 }
 function profileSearchAvatar(profile){
   const src=imageSrc(profile.avatarUrl),initial=(first(profile.n||'')||'?').charAt(0).toUpperCase(),tone=Math.abs(profile.seed||0)%6;
-  return `<span class="zh-user-avatar is-tone-${tone}" aria-hidden="true">${src?`<img src="${src}" alt="" loading="lazy" decoding="async">`:`<span>${esc(initial)}</span>`}<i class="${profile.on?'is-online':''}"></i></span>`;
+  return `<span class="zh-user-avatar is-tone-${tone}" aria-hidden="true">${src?`<img src="${src}" alt="" loading="lazy" decoding="async">`:`<span>${esc(initial)}</span>`}${profile.on?'<i class="is-online"></i>':''}</span>`;
 }
 function profileSearchRow(profile){
   const id=domId(profile.id),name=esc(profile.n);
-  return `<article class="zh-user-row" data-user-id="${esc(profile.id)}" data-profile-role="${profile.serverRole==='host'?'host':'user'}"><button type="button" class="zh-user-person" onclick="profileSearchOpen('${id}')" aria-label="View ${name} profile">${profileSearchAvatar(profile)}<span class="zh-user-identity"><strong>${name}</strong><small>${profile.on?'Online':'Offline'}</small></span></button></article>`;
+  return `<article class="zh-user-row" data-user-id="${esc(profile.id)}" data-profile-role="${profile.serverRole==='host'?'host':'user'}"><button type="button" class="zh-user-person" onclick="profileSearchOpen('${id}')" aria-label="View ${name} profile" aria-description="ID ${esc(profile.id)} · ${profile.on?'Online':'Offline'}">${profileSearchAvatar(profile)}<span class="zh-user-identity"><strong>${name}</strong><small><span class="zh-user-id" title="${esc(profile.id)}">ID ${esc(profile.id)}</span><span class="zh-user-status"> · ${profile.on?'Online':'Offline'}</span></small></span></button></article>`;
 }
 function profileSearchList(rows){return `<div class="zh-user-list" aria-label="Users and hosts">${rows.map(profileSearchRow).join('')}</div>`}
+Native.on('session',()=>profileSearchScope());Native.on('auth.ok',()=>profileSearchScope());
+Native.on('session.none',profileSearchReset);Native.on('session.expired',profileSearchReset);

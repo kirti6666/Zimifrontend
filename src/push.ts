@@ -2,6 +2,7 @@ import * as Notifications from "expo-notifications";
 import { AppState, Linking, Platform } from "react-native";
 import { notificationTargetFrom, type NotificationTarget } from "./notification-target";
 import { queuePermissionRequest } from "./permission-requests";
+import { reportDiagnostic } from "./diagnostics";
 export { syncPushAccount, syncPushConversation, dismissIncomingCallNotification, pushDeliveryProtocol, releaseLockScreenCall } from "./native-push-notifications";
 
 /* Device push through Firebase Cloud Messaging. The backend sends notification
@@ -118,15 +119,28 @@ export function requestPushPermission(
 /** Gets this device's FCM token and hands it to `save`. Never throws. */
 export async function registerPush(save: (token: string) => Promise<void>, mode: PushMode, isCurrent: () => boolean = () => true): Promise<PushStatus> {
   const permission = await requestPushPermission(mode, isCurrent);
-  if (permission !== "granted") return permission === "unavailable" ? "unavailable" : "denied";
+  if (permission !== "granted") {
+    if (permission === "unavailable" && supported() && isCurrent()) reportDiagnostic({ category: "runtime", severity: "warning", code: "PUSH_PERMISSION_UNAVAILABLE", action: "push.registration" });
+    return permission === "unavailable" ? "unavailable" : "denied";
+  }
+  let token: string;
   try {
     if (!isCurrent()) return "unavailable";
     const { data } = await Notifications.getDevicePushTokenAsync();
     if (!isCurrent()) return "unavailable";
-    if (typeof data !== "string" || !data) return "unavailable";
-    await save(data);
+    if (typeof data !== "string" || !data) throw new Error("Device push token unavailable");
+    token = data;
+  } catch {
+    if (isCurrent()) reportDiagnostic({ category: "runtime", severity: "warning", code: "PUSH_TOKEN_UNAVAILABLE", action: "push.registration" });
+    return "unavailable";
+  }
+  try {
+    if (!isCurrent()) return "unavailable";
+    await save(token);
     return "registered";
   } catch (error) {
+    // The API client already reports upload failures with post.notifications.devices.
+    // Native failures above use fixed codes, never token values or SDK messages.
     if (DEVELOPMENT) console.warn("Push registration failed", error);
     return "unavailable";
   }

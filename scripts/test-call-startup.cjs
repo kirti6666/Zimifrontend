@@ -28,10 +28,18 @@ test('native and browser calls decode video while encoder configuration is pendi
     browser = await chromium.launch({ headless: true, args: [
       '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required',
     ], ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } : {}) });
-    for (const modes of [['native', 'native'], ['web', 'web'], ['native', 'web']]) {
-      await t.test(modes.join(' to '), async () => {
+    for (const modes of [['native', 'native'], ['web', 'web'], ['native', 'web']]) for (const reconnect of [false, true]) {
+      await t.test(modes.join(' to ') + (reconnect ? ' after signaling returns' : ''), async () => {
         const context = await browser.newContext();
         const errors = [], external = [], signals = [], pages = [await context.newPage(), await context.newPage()];
+        const dropped = new Set(reconnect ? ['offer', 'answer'] : []);
+        const waitForSignal = async kind => {
+          const deadline = Date.now() + 2500;
+          while (!signals.some(signal => signal.kind === kind)) {
+            if (Date.now() > deadline) throw Error(`Missing ${kind} before the recovery timer`);
+            await new Promise(resolve => setTimeout(resolve, 10));
+          }
+        };
         await context.route('**/*', route => {
           if (new URL(route.request().url()).origin === origin) return route.continue();
           external.push('external request'); return route.abort();
@@ -44,15 +52,22 @@ test('native and browser calls decode video while encoder configuration is pendi
               if (type === 'rtc.config') return deliver(index, type, { iceServers: [] });
               if (type !== 'rtc.signal') return;
               signals.push({ index, kind: data.description?.type || 'candidate' });
+              if (data.description && dropped.delete(data.description.type)) return;
               await deliver(1 - index, type, { ...data, from: `peer-${index}` });
             });
             await page.goto(origin);
-            await page.evaluate(mode => {
+            await page.evaluate(({ mode, reconnect }) => {
               window.S = { v: 'call', mic: 1, cam: 1 };
               window.Home = {}; window.DEMO = false;
               window.camOn = () => true; window.appNotice = () => {};
               window.tracks = []; window.peers = []; window.mediaErrors = [];
               window.tuneStarted = 0; window.tuneFinished = 0;
+              if (reconnect) {
+                // Keep the recurring three-second replay pending. Only the
+                // actual reconnect/foreground event can repair this handshake.
+                const schedule = window.setTimeout;
+                window.setTimeout = (work, delay, ...args) => schedule(work, delay === 3000 ? 60000 : delay, ...args);
+              }
               const acquire = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
               navigator.mediaDevices.getUserMedia = async constraints => {
                 const stream = await acquire(constraints); tracks.push(...stream.getTracks()); return stream;
@@ -91,7 +106,7 @@ test('native and browser calls decode video while encoder configuration is pendi
                 };
                 throw Error(`Unexpected module ${name}`);
               };
-            }, modes[index]);
+            }, { mode: modes[index], reconnect });
             await page.addScriptTag({ content: modes[index] === 'native' ? nativeSource : webSource });
             await page.evaluate(async mode => {
               if (mode === 'native') {
@@ -116,6 +131,14 @@ test('native and browser calls decode video while encoder configuration is pendi
           const started = Date.now();
           await deliver(1, 'call.connected', { callId: 'local-startup', peerId: 'peer-0', initiator: false, voice: false });
           await deliver(0, 'call.connected', { callId: 'local-startup', peerId: 'peer-1', initiator: true, voice: false });
+          if (reconnect) {
+            await waitForSignal('offer');
+            await deliver(0, 'realtime.status', { connected: false });
+            await deliver(0, 'realtime.status', { connected: true });
+            await waitForSignal('answer');
+            await deliver(1, 'app.foreground', {});
+            assert.equal(dropped.size, 0, 'Both first descriptions were deliberately lost');
+          }
           await Promise.all(pages.map(page => page.evaluate(async () => {
             const deadline = performance.now() + 10000;
             while (performance.now() < deadline) {
@@ -146,7 +169,7 @@ test('native and browser calls decode video while encoder configuration is pendi
             await page.waitForFunction(() => tracks.every(track => track.readyState === 'ended') && peers.every(peer => peer.signalingState === 'closed'));
           }
           assert.deepEqual(errors, []); assert.deepEqual(external, []);
-          t.diagnostic(`${modes.join(' to ')}: first decoded video on both sides ${firstVideoMs} ms; tuning released afterward; local synthetic media only`);
+          t.diagnostic(`${modes.join(' to ')}${reconnect ? ', lost offer/answer repaired by socket/foreground return' : ''}: first decoded video on both sides ${firstVideoMs} ms; tuning released afterward; local synthetic media only`);
         } finally { await context.close(); }
       });
     }

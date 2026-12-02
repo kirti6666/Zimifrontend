@@ -1,5 +1,4 @@
-import { NativeEventEmitter, NativeModules, Platform } from "react-native";
-import * as Notifications from "expo-notifications";
+import { AppState, NativeEventEmitter, NativeModules, Platform } from "react-native";
 import type { api } from "./api/endpoints";
 
 type VerifiedIncomingCall = NonNullable<Awaited<ReturnType<typeof api.notificationCall>>>;
@@ -49,7 +48,7 @@ function parse(value: unknown): NativeCallAction | null {
 let current = parse(native?.initialCallAction), revision = 0, references = 0, generation = 0;
 let verified: { actionId: string; sessionVersion: number; receivedAt: number; snapshot: VerifiedIncomingCall } | undefined;
 let nativeSubscription: { remove(): void } | undefined;
-let expoSubscription: { remove(): void } | undefined;
+let appStateSubscription: { remove(): void } | undefined;
 let expiryTimer: ReturnType<typeof setTimeout> | undefined;
 const listeners = new Set<(action: NativeCallAction | null) => void>();
 const retired = new Set<string>();
@@ -86,8 +85,12 @@ function receive(value: unknown, queryRevision?: number) {
   if (!incoming || retired.has(incoming.actionId)) return;
   const resolvedUntil = resolvedCalls.get(callKey(incoming.callId, incoming.recipientId));
   if (resolvedUntil !== undefined && resolvedUntil > Date.now()) { clearIncomingCallAction(incoming.actionId); return; }
-  if (queryRevision !== undefined && queryRevision !== revision && incoming.actionId !== current?.actionId) return;
   const sameCall = current?.callId === incoming.callId && current.recipientId === incoming.recipientId;
+  // A late pending query cannot undo a newer explicit choice, even when native
+  // kept its actionId. An explicit native Answer may still supersede an Open
+  // for the same call if the startup query and event arrive in opposite order.
+  if (queryRevision !== undefined && queryRevision !== revision &&
+    !(sameCall && current?.action === "open" && incoming.action !== "open")) return;
   // An incidental launch/query must never undo an explicit native/user choice.
   if (sameCall && current?.action !== "open" && incoming.action === "open") return;
   if (current?.actionId === incoming.actionId && current.action === incoming.action) return;
@@ -95,19 +98,12 @@ function receive(value: unknown, queryRevision?: number) {
     clearIncomingCallAction(incoming.actionId); return;
   }
   if (current && current.actionId !== incoming.actionId) retire(current.actionId);
-  if (!current || current.actionId !== incoming.actionId || current.callId !== incoming.callId || current.recipientId !== incoming.recipientId) verified = undefined;
+  // Native Open -> Answer has a new acknowledgment identity, not a new call.
+  // Transfer only that same recipient/call's snapshot; retain its original age
+  // and session so the existing cache guards still require a fresh lookup later.
+  if (verified && sameCall && verified.actionId === current?.actionId) verified = { ...verified, actionId: incoming.actionId };
+  else verified = undefined;
   current = incoming; revision++; scheduleExpiry(); notify();
-}
-function expoAction(response: Notifications.NotificationResponse | null): NativeCallAction | null {
-  if (!response || response.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) return null;
-  const notification = response.notification, data = notification.request.content.data;
-  if (data?.targetType !== "call" || data?.category !== "calls" || data?.action === "call-ended" || !id(data?.targetId) || !id(data?.recipientId)) return null;
-  const identifier = notification.request.identifier;
-  if (typeof identifier !== "string" || identifier.length > 256) return null;
-  let hash = 2166136261;
-  for (let index = 0; index < identifier.length; index++) hash = Math.imul(hash ^ identifier.charCodeAt(index), 16777619);
-  return parse({actionId:`expo:${hash >>> 0}:${data.targetId}`,action:"open",recipientId:data.recipientId,callId:data.targetId,expiresAt:data.expiresAt,
-    callerName:data.callerName ?? data.senderName,callKind:data.callKind === "audio" || data.callKind === "voice" ? "audio" : "video",callerAvatarUrl:data.callerAvatarUrl});
 }
 
 export function getIncomingCallAction(): NativeCallAction | null {
@@ -125,18 +121,23 @@ export function startIncomingCallActions(): () => void {
     const run = ++generation, active = () => references > 0 && run === generation;
     if (native) {
       nativeSubscription = new NativeEventEmitter(native).addListener("BinzoIncomingCallAction", value => { if (active()) receive(value); });
-      const version = revision;
-      void native.getPendingCallAction().then(value => { if (active()) receive(value, version); }).catch(() => {});
     }
-    expoSubscription = Notifications.addNotificationResponseReceivedListener(response => { if (active()) receive(expoAction(response)); });
-    const version = revision;
-    void Notifications.getLastNotificationResponseAsync().then(response => { if (active()) receive(expoAction(response), version); }).catch(() => {});
+    // Expo default responses are body taps: push.ts routes them to the person's
+    // profile. Only the native call activity owns Open/Answer/Decline choices.
+    const recover = () => {
+      const version = revision;
+      if (native) void native.getPendingCallAction().then(value => { if (active()) receive(value, version); }).catch(() => {});
+    };
+    // Native can release an Answer before the React event listener is attached,
+    // or while JS is suspended. Its persisted exact-id hint is the resume path.
+    appStateSubscription = AppState.addEventListener("change", state => { if (state === "active" && active()) recover(); });
+    recover();
     scheduleExpiry();
   }
   let stopped = false;
   return () => {
     if (stopped) return; stopped = true;
-    if (--references === 0) { generation++; nativeSubscription?.remove(); nativeSubscription = undefined; expoSubscription?.remove(); expoSubscription = undefined; clearTimeout(expiryTimer); expiryTimer = undefined; }
+    if (--references === 0) { generation++; nativeSubscription?.remove(); nativeSubscription = undefined; appStateSubscription?.remove(); appStateSubscription = undefined; clearTimeout(expiryTimer); expiryTimer = undefined; }
   };
 }
 /** Exact-id acknowledgments cannot consume a newer action arriving meanwhile. */

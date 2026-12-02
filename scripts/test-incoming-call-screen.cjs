@@ -12,7 +12,7 @@ const screenButton=(tree,label)=>nodes(tree).find(node=>node.type==='Pressable'&
 function harness(initial=hint(),status='checking',options={}){
   const values=[],effects=[],timers=new Map(),reads=[],declines=[],dismissed=[],ringing=[],released=[];
   let cursor=0,dirty=false,latest=initial,listener,cache,version=1,busy=0,output,sequence=0;
-  const update={status,installed:{versionCode:15},checking:status==='checking'};
+  const update={status,installed:options.installed===false?null:{versionCode:15},checking:status==='checking'};
   const react={useState(initial){const i=cursor++;if(!(i in values))values[i]=typeof initial==='function'?initial():initial;return[values[i],next=>{const value=typeof next==='function'?next(values[i]):next;if(value!==values[i]){values[i]=value;dirty=true}}]},useRef(initial){const i=cursor++;return values[i]??(values[i]={current:initial})},useCallback(fn){cursor++;return fn},useEffect(fn,deps){const i=cursor++,old=values[i];if(!old||deps.some((value,index)=>value!==old.deps[index])){values[i]={deps,cleanup:old?.cleanup};effects.push(()=>{old?.cleanup?.();values[i].cleanup=fn()})}}};
   class ApiError extends Error{constructor(message,status){super(message);this.status=status}}
   const actions={getIncomingCallAction:()=>latest,startIncomingCallActions:()=>()=>{},onIncomingCallAction:fn=>{listener=fn;fn(latest);return()=>{listener=null}},clearIncomingCallAction:id=>{if(latest?.actionId===id){latest=null;cache=null;listener?.(null)}},requestIncomingCallAction:(id,action)=>{if(latest?.actionId===id){latest={...latest,action};listener?.(latest)}},retryIncomingCallAction:id=>{if(latest?.actionId===id)listener?.({...latest})},getVerifiedIncomingCall:(id,session)=>cache?.id===id&&cache.session===session?cache.value:null,setVerifiedIncomingCall:(id,value,session)=>{cache={id,value,session}}};
@@ -36,6 +36,12 @@ test('incoming surface exists during update check and verification never accepts
   h.output.choose('answer');await h.flush();assert.equal(h.output.action.action,'answer');assert.equal(h.reads.length,1,'Verified server snapshot is reused while startup continues');h.close();assert.equal(h.busy,0);
   assert.ok(h.ringing.some(row=>row[0]==='start'),'Verified foreground overlay rings even before the WebView mounts');
   assert.ok(h.ringing.some(row=>row[0]==='stop'),'Answer silences the ring immediately');
+});
+
+test('incoming verification starts before native installed-build metadata is ready',async()=>{
+  const h=harness(hint('answer'),'loading',{installed:false});await h.flush();
+  assert.equal(h.reads.length,1,'Saved-session call lookup must not wait for updater metadata');
+  h.reads[0].resolve(incoming());await h.flush();assert.equal(h.output.verified.callId,callId);assert.equal(h.busy,1);h.close();
 });
 
 test('a late Open verification cannot restart ringing after an immediate Answer choice',async()=>{
@@ -95,6 +101,25 @@ test('unanswered Open retains its ring controls, while Answer keeps errors and r
   assert.match(screenText(tree),/Couldn't connect/);assert.ok(screenButton(tree,'End call'));
   const retry=screenButton(tree,'Retry call connection');assert.ok(retry);retry.props.onPress();await h.flush();
   assert.equal(h.latest.action,'answer');assert.equal(h.reads.length,2);h.close();
+});
+
+test('startup Answer accepts an upward swipe once and ignores cancelled, horizontal and multitouch gestures',async()=>{
+  const touch=(x,y,count=1,id=1)=>({nativeEvent:{pageX:x,pageY:y,identifier:id,touches:Array.from({length:count},()=>({identifier:id}))}});
+  for (const kind of ['cancel','horizontal','down','multi','wrong-pointer']) {
+    const h=harness();await h.flush();const button=screenButton(h.screen(),'Answer call');
+    assert.equal(button.props.cancelable,false,'The ring button owns its gesture instead of scrolling the startup surface');
+    button.props.onTouchStart(touch(100,400));
+    if(kind==='cancel')button.props.onTouchCancel();
+    if(kind==='multi')button.props.onTouchStart(touch(100,400,2));
+    button.props.onTouchEnd(kind==='horizontal'?touch(230,380):kind==='down'?touch(100,500):touch(100,300,0,kind==='wrong-pointer'?2:1));
+    if(kind==='multi')button.props.onPress(touch(100,300,0));
+    await h.flush();assert.equal(h.latest.action,'open',kind);h.close();
+  }
+  const h=harness();await h.flush();const button=screenButton(h.screen(),'Answer call');
+  button.props.onTouchStart(touch(100,400));button.props.onTouchEnd(touch(110,300,0));button.props.onPress(touch(110,300,0));
+  await h.flush();assert.equal(h.latest.action,'answer');assert.equal(h.ringing.filter(row=>row[0]==='stop').length,1,'Swipe and subsequent press share one explicit Answer');
+  assert.ok(screenButton(h.screen(),'End call'));assert.equal(screenButton(h.screen(),'Answer call'),undefined);h.close();
+  const tapped=harness();await tapped.flush();screenButton(tapped.screen(),'Answer call').props.onPress({nativeEvent:{}});await tapped.flush();assert.equal(tapped.latest.action,'answer','Accessibility activation remains a direct answer');tapped.close();
 });
 
 test('only the matching mounted Answer-stage handoff clears the overlay, verification poll and temporary lease',async()=>{

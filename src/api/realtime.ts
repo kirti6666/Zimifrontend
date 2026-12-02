@@ -2,7 +2,7 @@ import { io } from "socket.io-client";
 import { SOCKET_URL } from "../config";
 import { getToken, onTokenChanged } from "../session";
 import { api } from "./endpoints";
-import { callerFrom, callPrice, callTargetsFrom, chatGiftFrom, coinCount, genderOf, giftArtworkFrom, giftDurationFrom, idOf, messageFrom, record, streamChatFrom, string, verificationOf } from "./adapters";
+import { callerFrom, callPrice, callTargetsFrom, chatGiftFrom, coinCount, genderOf, giftArtworkFrom, giftDurationFrom, idOf, messageFrom, notificationsFrom, record, streamChatFrom, string, verificationOf } from "./adapters";
 import type { RtcPayload } from "./types";
 import { ApiError } from "./client";
 import { getAppUpdateAuth, notifyAppUpdate } from "../app-update-events";
@@ -262,6 +262,20 @@ export function connectRealtime(_initialToken: string, onEvent: (event: ServerEv
       const notice = record(payload);
       official = notice.targetType === "official" || notice.officialChat === true;
       chatMessage = notice.category === "messages" || notice.event === "message.new";
+      // A live social preview is separate from the inbox invalidation. Never
+      // replay history or fetch a feed just to construct an overlay.
+      const liveEvents: Record<string, string> = { follows: "profile.followed", likes: "post.liked", comments: "post.commented", gifts: "gift.received" };
+      const created = Date.parse(string(notice.createdAt)), age = Date.now() - created;
+      const recipient = idOf(notice.recipientId) || idOf(notice.userId);
+      if (appActive && userId && recipient === userId && /^[a-f\d]{24}$/i.test(recipient) &&
+        liveEvents[string(notice.category)] === notice.event && !official && notice.targetType !== "call" &&
+        /^[a-f\d]{24}$/i.test(idOf(notice)) && typeof notice.title === "string" && notice.title.length > 0 && notice.title.length <= 300 &&
+        typeof notice.body === "string" && notice.body.length <= 2000 && Number.isFinite(created) && age >= -30000 && age <= 120000 &&
+        (notice.expiresAt === undefined || Date.parse(string(notice.expiresAt)) > Date.now())) {
+        const item = notificationsFrom({ items: [notice] }, userId).items[0];
+        if (item?.audience === "personal" && item.actorId && item.actorId !== userId && item.targetType !== "inbox")
+          emit("notification.received", { ...item, ...( /^[a-f\d]{24}$/i.test(idOf(notice.sourceId)) ? { sourceId: idOf(notice.sourceId) } : {}) });
+      }
     } catch { /* The generic inbox still refreshes. */ }
     if (chatMessage) { emit("chats.updated", {}); return; }
     emit("notifications.changed", {});

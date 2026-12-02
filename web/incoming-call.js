@@ -2,6 +2,7 @@
    is delivered first; capture/accept uses the same guarded path as a screen tap. */
 Native.on('call.nativeAction', data => {
   const reply = outcome => Native.send('call.nativeResult', { callId:data.callId,actionId:data.actionId,action:data.action,outcome });
+  if(['open','answer'].includes(data.action)&&(S.bgCall?.ringing&&S.bgCall.callId===data.callId||S.bgCall?.view==='hcall'&&S.inc?.callId===data.callId))callRestore();
   if(data.action==='open'){reply('handedOff');return}
   if(data.action!=='answer'){reply('error');return}
   try {

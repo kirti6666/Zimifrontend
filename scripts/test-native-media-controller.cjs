@@ -640,6 +640,53 @@ test('initial negotiation retries a lost offer and answer without reapplying SDP
   caller.controller.close(); callee.controller.close(); await flush();
 });
 
+test('signaling return and foreground recovery immediately replay a lost handshake without replacing media', async () => {
+  for (const type of ['realtime.status', 'app.foreground', 'call.connected']) {
+    const caller = fixture(), callee = fixture();
+    const descriptions = (side, kind) => side.events.filter(event => event.type === 'rtc.signal' && event.data.description?.type === kind);
+    const callerPc = await caller.connect(), calleePc = await callee.connect({ initiator: false });
+    const resume = side => side.controller.event({ type, data: { connected: true, callId: 'call-one', peerId: 'peer-one', initiator: side === caller } });
+    const candidate = { candidate: 'candidate:fixture', sdpMid: '0', sdpMLineIndex: 0 };
+    callerPc.emit('icecandidate', { candidate: { toJSON: () => candidate } });
+    // First offer was lost. Resume without advancing the three-second timer.
+    resume(caller); await flush();
+    assert.equal(descriptions(caller, 'offer').length, 2);
+    assert.deepEqual(descriptions(caller, 'offer')[1].data.description, descriptions(caller, 'offer')[0].data.description);
+    assert.equal(caller.events.filter(event => event.type === 'rtc.signal' && event.data.candidate).length, 2, 'Local ICE is immediately replayed with SDP');
+    callee.controller.event(descriptions(caller, 'offer')[1]); await flush();
+    assert.equal(descriptions(callee, 'answer').length, 1);
+    // First answer was lost too. A callee reconnect need not wait for another offer.
+    resume(callee); await flush();
+    assert.equal(descriptions(callee, 'answer').length, 2);
+    caller.controller.event(descriptions(callee, 'answer')[1]); await flush();
+    markConnected(callerPc); markConnected(calleePc);
+    const before = [caller.events.length, callee.events.length].map((_, index) => [caller, callee][index].events.filter(event => event.type === 'rtc.signal').length);
+    resume(caller); resume(callee); await flush();
+    assert.deepEqual([caller, callee].map(side => side.events.filter(event => event.type === 'rtc.signal').length), before, 'Healthy RTP is never renegotiated on foreground/socket changes');
+    assert.deepEqual([caller.peers.length, callee.peers.length, caller.captures.length, callee.captures.length], [1, 1, 1, 1]);
+    assert.equal(caller.calls.filter(call => call[0] === 'offer').length, 1, 'Replay does not allocate another ICE generation');
+    assert.equal(callee.calls.filter(call => call[0] === 'answer').length, 1);
+    caller.controller.close(); callee.controller.close(); await flush();
+  }
+});
+
+test('repeated foreground and signaling recovery never extend the original failed-call deadline', async () => {
+  const h = fixture(); await h.connect();
+  for (let index = 0; index < 9; index++) {
+    await h.tick(3000);
+    h.controller.event({ type: 'realtime.status', data: { connected: true } });
+    h.controller.event({ type: 'app.foreground', data: {} }); await flush();
+  }
+  assert.equal(h.events.filter(event => event.type === 'call.end').length, 0);
+  await h.tick(3000);
+  assert.equal(h.events.filter(event => event.type === 'call.end').length, 1, 'The same outage still ends at30seconds');
+  assert.equal(h.peers.length, 1); assert.equal(h.captures.length, 1); assert.equal(h.timers.size, 0);
+  const sent = h.events.filter(event => event.type === 'rtc.signal').length;
+  h.controller.event({ type: 'app.foreground', data: {} }); await flush();
+  assert.equal(h.events.filter(event => event.type === 'rtc.signal').length, sent, 'Retired calls cannot be replayed');
+  h.controller.close(); await flush();
+});
+
 function qualityStats({ sample, feedback = sample, loss = 0, rtt = .1, jitter = 0, available = 4000000, delay = sample, frames = sample * 60, encode = sample * .18, reason = 'none', received = feedback * 1000, lost = 0, incoming, markers = true } = {}) {
   const values = [
     ['transport', { id: 'transport', type: 'transport', timestamp: sample * 2000, selectedCandidatePairId: 'pair' }],

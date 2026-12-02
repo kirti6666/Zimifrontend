@@ -348,6 +348,9 @@ const receive = (page, type, data) => page.evaluate(({ type, data }) => { if(typ
       peerConnections.at(-1).getSenders().find(sender=>sender.track?.kind==='video').setParameters=realParameters;
     });
     await sample(3);
+    await pages.host.evaluate(()=>{statsFixture.find(stat=>stat.id==='remote').fractionLost=.12});
+    await sample();
+    assert.equal(await pages.host.evaluate(()=>ZimiMedia.getState().connectionQuality),'good','One pre-outage loss sample is not a sustained warning');
     const offersBeforeRecovery=messages.filter(message=>message.id==='host'&&message.type==='rtc.signal'&&message.data.description?.type==='offer').length;
     await pages.host.evaluate(() => {
       const pc=peerConnections.at(-1);pc.getStats=realStats;
@@ -361,6 +364,16 @@ const receive = (page, type, data) => page.evaluate(({ type, data }) => { if(typ
     await pages.host.waitForFunction(() => peerConnections.at(-1).connectionState==='connected'&&peerConnections.at(-1).signalingState==='stable');
     assert.equal(messages.filter(message=>message.type==='call.end').length,healthyCallEnds,'ICE recovery keeps the same call alive');
     assert.equal(await pages.host.evaluate(()=>ZimiMedia.getState().connectionQuality),'good','ICE recovery clears the reconnecting banner even without a new aggregate state event');
+    await pages.host.evaluate(()=>{peerConnections.at(-1).getStats=async()=>new Map(statsFixture.map(stat=>[stat.id,{...stat}]))});
+    await sample();
+    assert.equal(await pages.host.evaluate(()=>ZimiMedia.getState().connectionQuality),'good','Pre-outage loss samples cannot combine with one new report to manufacture an immediate warning');
+    await sample();
+    assert.equal(await pages.host.evaluate(()=>ZimiMedia.getState().connectionQuality),'poor','Two fresh post-recovery loss reports still warn');
+    await pages.host.evaluate(()=>peerConnections.at(-1).onconnectionstatechange());
+    assert.equal(await pages.host.evaluate(()=>ZimiMedia.getState().connectionQuality),'poor','A duplicate connected callback cannot hide actual ongoing packet loss');
+    await pages.host.evaluate(()=>{statsFixture.find(stat=>stat.id==='remote').fractionLost=0});await sample(3);
+    assert.equal(await pages.host.evaluate(()=>ZimiMedia.getState().connectionQuality),'good');
+    await pages.host.evaluate(()=>{peerConnections.at(-1).getStats=realStats});
     await Promise.all(Object.values(pages).map(page=>page.evaluate(async()=>{
       const senders=peerConnections.at(-1).getSenders();
       window.voiceHandoff={microphone:senders.find(sender=>sender.track?.kind==='audio').track,camera:senders.find(sender=>sender.track?.kind==='video').track,captures:captureCount};

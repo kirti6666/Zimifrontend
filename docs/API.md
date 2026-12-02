@@ -556,6 +556,20 @@ installation status when the user returns, and payment still requires a tap.
 `resumeOrderId` verifies the owned order and matches its pack and idempotency key
 before restoring the summary. See [PayPlus's mobile checkout contract](https://new.payplus.live/docs/mobile-apps).
 
+Closing coin payment selection, cancelling its provider handoff, or leaving Add
+coins retires that checkout's presentation through `payments.checkout.closed`.
+This includes a preparation still waiting for its order ID: its idempotency key
+is retired, and a late response cannot restore old payment controls or notices.
+Reopening Add coins allows any current pack and creates a fresh payment identity.
+An in-place retry of an uncertain preparation still reuses the original identity.
+An incomplete external return clears the old controls and says only "You can start
+a new payment." A pending or unknown provider result is not labelled failed.
+The native owner-bound pending order cache and server ledger remain intact; late
+confirmation refreshes the authenticated balance without restoring old checkout
+cards. Confirmed transaction history remains available in Wallet & Activity.
+Verification failures for retired coin checkouts remain in diagnostics without
+showing stale error toasts; the current checkout still shows its own errors.
+
 Premium checkout discovers methods through [PayPlus's v2 routes API](https://new.payplus.live/docs/api-reference#payment-routes).
 `mode` is `SINGLE` or `ROTATION`; omitting `route` always leaves routing to PayPlus.
 Manual selection is permitted only when `routeChoice` is true, in either mode.
@@ -683,10 +697,23 @@ except earning inspiration, which requires opt-in. Quiet hours delay non-call
 pushes; expired or no-longer-relevant alerts are discarded. Android also exposes
 separate call, message, activity, update, availability and earning channels.
 
+The activity inbox queries `GET /notifications` with `category=all|gifts|calls|follows|payments`
+alongside its search, audience, read status and date filters. The API echoes
+`filterCategory` to confirm filtering occurred before pagination. Older responses
+without that field remain usable: the client checks one underlying page per
+Load more action, keeps its cursor, and only reports an empty category once all
+pages are exhausted. Loaded-match counts never substitute the unfiltered total.
+Payments includes only payment completed/failed and withdrawal completed/rejected
+events; earning inspiration does not count as a payment. Optional actor identity
+and gift snapshot metadata provide actual avatars, names and artwork; unavailable
+metadata falls back to the real notification text and category icon. New groups
+unread activity from the last 24 hours; remaining sections use local calendar dates.
+
 Payload navigation is limited to inbox, thread, call, post, creator, host and
 app-update targets. Native validates IDs, account ownership and expiry, then
-loads authenticated server state. A call tap never accepts the call; it displays
-only a still-ringing incoming call. Missed calls open the caller's profile.
+loads authenticated server state. Notification body/list taps open the associated
+person's profile, including calls that are still ringing; they never accept or
+decline a call. Explicit Answer/Decline retains the separate native call flow.
 Updates invoke the existing native update-policy check. Connected calls can be
 minimized before navigation without losing their media or timer.
 
@@ -726,8 +753,6 @@ This feature requires the matching backend and dashboard changes plus the update
 
 ## Not covered yet
 
-- A full-screen native incoming-call screen while the app is closed. Android
-  currently shows a notification; tapping it opens the verified call in the app.
 - Coin purchases use PayPlus checkout. Coins are credited only by the server,
   after `POST /coins/purchase/verify` or the signed PayPlus webhook. Google
   Play's payments policy may require Play Billing (or its alternative billing

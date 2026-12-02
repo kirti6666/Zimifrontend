@@ -195,8 +195,8 @@ function go(v,id,{returnRoute}={}){
   if(['dial','dialback'].includes(v)&&!S.allowPreparedCall)return homePrepareCall(v,id);
  }
  /* A minimized call keeps its clock running behind other screens. */
- if(S.t&&!S.bgCall){clearInterval(S.t);S.t=null}if(S.rt){clearTimeout(S.rt);S.rt=null}
- clearTimeout(S.wt);clearTimeout(S.it);clearTimeout(S.ct);S.inc=null;S.connecting=null;S.cmp=0;S.sh=0;
+ if(S.t&&!S.bgCall){clearInterval(S.t);S.t=null}if(S.rt&&!S.bgCall?.preserveIncoming){clearTimeout(S.rt);S.rt=null}
+ if(!S.bgCall?.preserveIncoming){clearTimeout(S.wt);clearTimeout(S.it);clearTimeout(S.ct);S.inc=null;S.connecting=null}S.cmp=0;S.sh=0;
  if(v==="setup"&&isHost()&&A().kyc!=="verified")v="kyc";
  if(v==="kyc"){S.kerr=0;S.creatorSetup=true}
  /* Opening a call setup never changes a minimized call's camera or kind. */
@@ -1809,7 +1809,7 @@ Native.on("profile.account",d=>{if(d.user?.id!==S.user?.id)return;obApplyAccount
 Native.on("data.error",d=>{S.dataError=d.message;paintAppNetworkNote()});
 Native.on("data.loaded",()=>{S.dataError="";paintAppNetworkNote()});
 Native.on("realtime.status",d=>{S.realtimeError=d.connected?"":d.message||"Live updates are reconnecting…";paintAppNetworkNote()});
-Native.on("operation.error",d=>{if(String(d.action||'').startsWith('support.'))return;if(d.code==='INSUFFICIENT_COINS')window.ZimiCoins?.requireRecharge();else appNotice(d.message);if(d.action==="presence.set")refresh()});
+Native.on("operation.error",d=>{if(String(d.action||'').startsWith('support.')||typeof coinOwnsPaymentError==='function'&&!coinOwnsPaymentError(d))return;if(d.code==='INSUFFICIENT_COINS')window.ZimiCoins?.requireRecharge();else appNotice(d.message);if(d.action==="presence.set")refresh()});
 Native.on("profile.saved",d=>{if(d.onboarding||(d.requestId!==undefined&&d.requestId!==S.profileRequestId))return;S.profileSaving=false;S.mediaError="";S.mediaDirty={};if(d.account)obApplyAccount(d.account);if(S.v==='editprofile')go(S.editBack||"profile");else refresh();appNotice("Profile saved.");obHaptic("success")});
 Native.on("profile.error",d=>{if(d.onboarding||(d.requestId!==undefined&&d.requestId!==S.profileRequestId))return;S.profileSaving=false;S.mediaError=d.message||"Your changes could not be saved. Please try again.";r();obHaptic("error")});
 Native.on("profile.progress",d=>{if(!S.profileSaving||d.requestId!==S.profileRequestId)return;S.profileProgress=d.done<d.total?`Uploading photo ${d.done+1} of ${d.total}…`:"Saving profile…";if(S.v==="editprofile")r()});
@@ -1871,7 +1871,8 @@ Native.on("call.incoming",d=>{
  if(window.ZimiHome&&S.v==='live'&&Home.hosting){Native.send('call.decline',{callId:d.callId});appNotice('Finish your live session before accepting a private call.');return}
  c.voice=!!d.voice;c.rate=d.rate||0;c.fee=d.entryFee||0;c.hold=d.feeHoldSeconds||0;
  /* A minimized host call comes back to show the banner; other minimized calls ignore it, as on screen. */
- if(S.bgCall?.view==="hcall"){callRestore();return ringIncoming(c)}
+ if(S.bgCall?.view==="hcall"){if(S.inc?.callId===c.callId)return;callRestore();return ringIncoming(c)}
+ if(S.bgCall?.view==='ring'){if(S.bgCall.callId!==c.callId)S.queuedInc=c;return}
  if(S.bgCall)return;
  if(S.answering){S.queuedInc=c;return}
  /* Already in a call: the new caller rings as a banner, never a busy signal. */
@@ -1887,6 +1888,7 @@ function ringQueued(){const q=S.queuedInc;if(!q)return;S.queuedInc=null;
 /* the other side hung up, or a ringing call was given up */
 Native.on("call.ended",d=>{const id=d.callId;
  if(S.answering&&S.answering.callId===id)return cancelIncomingAnswer(true);
+ if(typeof finishParkedIncoming==='function'&&finishParkedIncoming(id))return;
  /* A minimized call ends as it would on screen: a summary, or the unanswered notice. */
  if(ongoingMatches(id))callRestore(false);
  /* The server's charge replaces the summary's estimate once it arrives. */

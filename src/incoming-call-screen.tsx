@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, ActivityIndicator, Animated, BackHandler, Easing, Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { AccessibilityInfo, ActivityIndicator, Animated, BackHandler, Easing, Image, Pressable, ScrollView, StyleSheet, Text, View, type GestureResponderEvent } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import * as SplashScreen from "expo-splash-screen";
@@ -16,9 +16,9 @@ import { clearIncomingCallAction, getIncomingCallAction, getVerifiedIncomingCall
 type Incoming = NonNullable<Awaited<ReturnType<typeof api.notificationCall>>>;
 type NativeResult = { callId: string; actionId: string; action: "open" | "answer"; outcome: "handedOff" | "error" };
 
-/** The ring surface verifies its recipient above the update gate. The normal
- * bridge accepts the call after authenticated update recovery admits it. */
-export function useIncomingCall(state: UpdateState) {
+/** Verify the signed-in recipient immediately above the update gate. Native
+ * build metadata is unrelated to this lookup; the bridge owns acceptance. */
+export function useIncomingCall(_state: UpdateState) {
   const [action, setAction] = useState<NativeCallAction | null>(getIncomingCallAction());
   const [verified, setVerified] = useState<Incoming | null>(null);
   const [error, setError] = useState("");
@@ -37,7 +37,7 @@ export function useIncomingCall(state: UpdateState) {
   useEffect(() => {
     if (!action || lease.current?.callId !== action.callId) { lease.current?.finish(); lease.current = null; }
     setVerified(null); setError("");
-    if (!action || !state.installed) return;
+    if (!action) return;
     const selected = action, session = getSessionVersion();
     let active = true, timer: ReturnType<typeof setTimeout> | undefined;
     const applicable = () => active && getIncomingCallAction()?.actionId === selected.actionId &&
@@ -73,7 +73,7 @@ export function useIncomingCall(state: UpdateState) {
     };
     void check();
     return () => { active = false; clearTimeout(timer); };
-  }, [action, state.installed?.versionCode, retry]);
+  }, [action, retry]);
   const onEvent = useCallback((message: { type: string; data?: Record<string, unknown> }) => {
     const selected = getIncomingCallAction();
     if (!selected) return;
@@ -111,7 +111,25 @@ export function IncomingCallScreen({ action, verified, error, allowed, choose, r
   const avatar = verified?.from.avatarUrl || action.callerAvatarUrl;
   const [failedAvatar, setFailedAvatar] = useState<string | undefined>();
   const answered = useRef<string | null>(null);
+  const swipe = useRef<{ id: string; x: number; y: number } | null>(null);
+  const cancelledSwipe = useRef(false);
   if (connecting) answered.current = action.actionId;
+  const answerOnce = () => {
+    if (action.action !== "open" || answered.current === action.actionId) return;
+    answered.current = action.actionId; choose("answer");
+  };
+  const beginSwipe = (event: GestureResponderEvent) => {
+    const point = event.nativeEvent;
+    if (point.touches.length !== 1) { swipe.current = null; cancelledSwipe.current = true; return; }
+    cancelledSwipe.current = false;
+    swipe.current = { id: point.identifier, x: point.pageX, y: point.pageY };
+  };
+  const endSwipe = (event: GestureResponderEvent) => {
+    const start = swipe.current, point = event.nativeEvent; swipe.current = null;
+    if (!start || cancelledSwipe.current || point.identifier !== start.id) return;
+    const rise = start.y - point.pageY;
+    if (rise >= 40 && rise > Math.abs(point.pageX - start.x)) answerOnce();
+  };
   const busy = (connecting || declining) && !error;
   const status = error || (declining ? "Declining call…" : connecting ? allowed ? voice ? "Preparing your microphone…" : "Preparing your camera and microphone…" : "Getting your call ready…" : "Only you and your caller can join");
   // Cold startup can precede the bundled call stage. Keep its first frame a
@@ -155,7 +173,10 @@ export function IncomingCallScreen({ action, verified, error, allowed, choose, r
       </View>
       <View style={styles.actions}>
         <View style={styles.action}><Pressable accessibilityRole="button" accessibilityLabel="Decline call" accessibilityState={{ disabled: declining && !error, busy: declining && !error }} onPress={() => { if (!declining || error) choose("decline"); }} disabled={declining && !error} style={({ pressed }) => [styles.circle, styles.decline, declining && !error && styles.disabled, pressed && styles.pressed]}><CallGlyph decline /></Pressable><Text style={[styles.caption, { color: ink }]}>{declining ? "Declining…" : "Decline"}</Text></View>
-        {!declining && <View style={styles.action}>{!connecting && <Ripple color="#16a34a" size={80} delay={0} fill duration={1600} />}<Pressable accessibilityRole="button" accessibilityLabel="Answer call" accessibilityState={{ disabled: connecting && !error, busy: connecting && !error }} onPress={() => { if (connecting) { if (error) retry(); } else choose("answer"); }} disabled={connecting && !error} style={({ pressed }) => [styles.circle, styles.answer, connecting && !error && styles.disabled, pressed && styles.pressed]}><CallGlyph video={!voice} /></Pressable><Text style={[styles.caption, { color: ink }]}>{connecting ? error ? "Try again" : "Connecting…" : "Answer"}</Text></View>}
+        {!declining && <View style={styles.action}>{!connecting && <Ripple color="#16a34a" size={80} delay={0} fill duration={1600} />}<Pressable accessibilityRole="button" accessibilityLabel="Answer call" accessibilityHint="Tap or swipe up to answer" accessibilityState={{ disabled: connecting && !error, busy: connecting && !error }} cancelable={false}
+          onTouchStart={beginSwipe} onTouchEnd={endSwipe} onTouchCancel={() => { swipe.current = null; cancelledSwipe.current = true; }}
+          onTouchMove={event => { if (event.nativeEvent.touches.length > 1) { swipe.current = null; cancelledSwipe.current = true; } }}
+          onPress={event => { if (connecting) { if (error) retry(); } else if (!cancelledSwipe.current || !event.nativeEvent.touches) answerOnce(); }} disabled={connecting && !error} style={({ pressed }) => [styles.circle, styles.answer, connecting && !error && styles.disabled, pressed && styles.pressed]}><CallGlyph video={!voice} /></Pressable><Text style={[styles.caption, { color: ink }]}>{connecting ? error ? "Try again" : "Connecting…" : "Answer"}</Text></View>}
       </View>
       {!!error && <Pressable accessibilityRole="button" accessibilityLabel="Back to app" onPress={close} style={styles.back}><Text style={[styles.status, { color: muted }]}>Back to app</Text></Pressable>}
     </ScrollView>

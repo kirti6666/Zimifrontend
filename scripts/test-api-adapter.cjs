@@ -1108,7 +1108,22 @@ const voice = 'data:audio/webm;codecs=opus;base64,' + voiceBytes.toString('base6
     total: 21, unreadCount: 25, totalCount: 40, page: 2, limit: 20,
   });
   const filteredNotes = await api.notifications({ page: 2, q: 'event & music', status: 'unread', audience: 'personal', since: noteSince, sort: 'oldest' });
-  assert.deepEqual(plain(filteredNotes), { items: [{ id: 'personal-note', title: 'Event', body: 'A personal update', read: false, createdAt: noteSince, audience: 'personal', recipientId: 'member-id' }], total: 21, unreadCount: 25, totalCount: 40, page: 2, limit: 20 });
+  assert.deepEqual(plain(filteredNotes), { items: [{ id: 'personal-note', title: 'Event', body: 'A personal update', read: false, createdAt: noteSince, audience: 'personal', recipientId: 'member-id' }], total: 21, unreadCount: 25, totalCount: 40, page: 2, limit: 20, hasMore: false });
+  const noticeActorId = '507f1f77bcf86cd799439091';
+  const richNotice = { _id: 'rich-note', userId: 'member-id', category: 'gifts', event: 'gift.received', targetType: 'thread', targetId: noticeActorId, actorId: noticeActorId,
+    actor: { id: noticeActorId, name: 'Asha', avatarUrl: 'https://cdn.example.test/asha.jpg' }, gift: { name: 'Rose', coverUrl: 'https://cdn.example.test/rose.png', emoji: '🌹', quantity: 2, coins: 50 } };
+  expect('GET', '/notifications?limit=20&category=gifts', { items: [richNotice], total: 1, page: 1, limit: 20, filterCategory: 'gifts' });
+  const richNotes = await api.notifications({ category: 'gifts' });
+  assert.equal(richNotes.filterCategory, 'gifts'); assert.equal(richNotes.hasMore, false);
+  assert.deepEqual(plain(richNotes.items[0].actor), richNotice.actor); assert.deepEqual(plain(richNotes.items[0].gift), richNotice.gift);
+  assert.equal(richNotes.items[0].event, 'gift.received');
+  const unsafeNote = adapters.notificationsFrom({ items: [{ ...richNotice, actor: { ...richNotice.actor, avatarUrl: 'javascript:alert(1)' }, gift: { ...richNotice.gift, coverUrl: 'https://user:pass@example.test/image' } }] }).items[0];
+  assert.equal(unsafeNote.actor.avatarUrl, ''); assert.equal(unsafeNote.gift.coverUrl, '', 'Unsafe image metadata never reaches the WebView');
+  const foreignActorNote = adapters.notificationsFrom({ items: [{ ...richNotice, actor: { ...richNotice.actor, id: '507f1f77bcf86cd799439099' }, gift: { ...richNotice.gift, quantity: -1 } }] }).items[0];
+  assert.equal(foreignActorNote.actor, undefined); assert.equal(foreignActorNote.gift, undefined, 'Malformed optional presentation metadata does not remove the real notice');
+  const hiddenPage = adapters.notificationsFrom({ items: [{ _id: 'hidden-note', userId: 'other-id', category: 'gifts' }], total: 21, page: 1, limit: 20 }, 'member-id');
+  assert.equal(hiddenPage.items.length, 0); assert.equal(hiddenPage.hasMore, true, 'A discarded page preserves its server pagination cursor');
+  assert.equal(hiddenPage.filterCategory, undefined, 'Legacy API responses do not claim category filtering support');
   assert.equal(adapters.notificationsFrom({ items: [{ _id: 'global-note', userId: null }] }).items[0].audience, 'announcements');
   const guardedNotes = adapters.notificationsFrom({ items: [
     { _id: 'own-like', userId: 'member-id', recipientId: 'member-id', category: 'likes', title: 'Liked', read: false },
@@ -1608,6 +1623,28 @@ const voice = 'data:audio/webm;codecs=opus;base64,' + voiceBytes.toString('base6
   socket.connected = true; socket.emitServer('connect');
   assert.deepEqual(socket.emitted, [{ name: 'app:activity', data: { active: false } }], 'A session opened in background never starts a welcome schedule');
   backgroundStop();
+  const popupOwner='000000000000000000000001',popupActor='000000000000000000000014',popupEvents=[];
+  const popupStop=connectRealtime(token,event=>popupEvents.push(event),popupOwner);
+  const popupNotice={_id:'000000000000000000000301',userId:popupOwner,recipientId:popupOwner,actorId:popupActor,targetType:'creator',targetId:popupActor,category:'follows',event:'profile.followed',title:'Mira followed you',body:'Open their profile to see who connected with you.',createdAt:new Date().toISOString(),expiresAt:new Date(Date.now()+60000).toISOString()};
+  const popupCount=()=>popupEvents.filter(event=>event.type==='notification.received').length;
+  const beforePopupRequests=requests.length;
+  socket.emitServer('notification:new',popupNotice);
+  assert.equal(popupCount(),1,'A current owned live follow provides a foreground preview');
+  const livePopup=popupEvents.find(event=>event.type==='notification.received').data;
+  assert.equal(livePopup.actorId,popupActor);assert.equal(livePopup.recipientId,popupOwner);assert.equal(livePopup.title,popupNotice.title);
+  assert.equal(livePopup.actor,undefined,'Missing actor identity is not fabricated from notice title');
+  for(const patch of [{recipientId:'000000000000000000000002'},{userId:'000000000000000000000002'},{userId:undefined,recipientId:undefined},{category:'calls',event:'call.incoming',targetType:'call'},{category:'messages',event:'message.new',targetType:'thread'},{event:'profile.unrelated'},{targetType:'official',officialChat:true},{createdAt:new Date(Date.now()-125000).toISOString()},{createdAt:new Date(Date.now()+60000).toISOString()},{expiresAt:new Date(Date.now()-1000).toISOString()},{createdAt:'invalid'},{actorId:undefined},{title:'x'.repeat(301)}]){
+    socket.emitServer('notification:new',{...popupNotice,...patch});assert.equal(popupCount(),1,'Foreign, malformed, stale, broadcast, unknown-event and call notices cannot become a live popup');
+  }
+  for(const [category,event,targetType]of[['likes','post.liked','post'],['comments','post.commented','post'],['gifts','gift.received','thread']]){
+    socket.emitServer('notification:new',{...popupNotice,category,event,targetType,sourceId:'000000000000000000000401'});
+    assert.equal(popupEvents.filter(value=>value.type==='notification.received').at(-1).data.category,category);
+  }
+  assert.equal(popupEvents.filter(value=>value.type==='notification.received').at(-1).data.sourceId,'000000000000000000000401','Gift transfer identity reaches cross-channel presentation dedupe');
+  popupStop.setActive(false);const beforeBackgroundPopup=popupCount();socket.emitServer('notification:new',popupNotice);assert.equal(popupCount(),beforeBackgroundPopup,'Background socket notices never queue a popup');
+  popupStop.setActive(true);assert.equal(popupCount(),beforeBackgroundPopup,'Foregrounding does not replay the previous background event');
+  popupStop();socket.emitServer('notification:new',popupNotice);assert.equal(popupCount(),beforeBackgroundPopup,'A retired account connection cannot emit a popup');
+  assert.equal(requests.length,beforePopupRequests,'Realtime previews never fetch notification history or a profile');
   expect('POST', '/notifications/devices', undefined, body => assert.deepEqual(plain(body), { token: 'legacy-device', platform: 'android' }));
   await api.registerPushDevice('legacy-device');
   installationId='5ee7ef02-1d49-4bd9-a280-f25996f77111';expect('POST','/notifications/devices',undefined,body=>assert.deepEqual(plain(body),{token:'known-installation-device',platform:'android',installationId}));await api.registerPushDevice('known-installation-device');installationId=undefined;

@@ -107,17 +107,17 @@ keeps it identical to the original Next.js version.
   Home, where the reference has its LIVE button. Use the selected theme's
   colors. Filter hosts on the server before pagination.
 - Approved hosts use the same Following, Explore, For You and New Home feeds as
-  members. Their Search screen retains the separate Members and Active Hosts
-  directories. Members has name/public ID search and paginated rows with Chat,
-  Voice and Video actions. Active Hosts uses `hosts.active.load`/`data.activeHosts`
-  and the server's strict `mode=active` feed for connected, approved,
-  privacy-visible hosts; show profile and Chat actions without adding host-to-host
-  calls. Keep directory tab queries/pages separate and refresh stale Active Hosts
-  when returning after 30 seconds. Use `users.load`/`data.users`, current approved
-  host authority, real privacy-aware member presence and existing call/chat guards.
-  Include offline members, and filter blocked, inactive and undiscoverable accounts
-  on the server. Never normalize directory members into creator identities.
-- Every host list (Home grid, All Creators, Search) uses the square photo card
+  members. Search is the shared, server-paginated public profile directory for
+  both account roles. Its reference layout uses a bare Back chevron, filled search
+  field, All/Online pills, and unboxed avatar rows with name, actual account ID
+  and presence. Recent contains only profiles this account opened from Search
+  during the current session, is bounded to eight entries, and clears on logout
+  or account change. Hide it while searching or filtering Online. Never seed
+  recent identities or invent numeric public IDs. Include offline profiles in
+  All; retain server privacy/block filtering and distinguish member and host
+  identities when opening profiles. Search field, pills and Back are scoped
+  geometry exceptions; keep light/dark and account themes.
+- Host discovery lists (Home grid and All Creators) use the square photo card
   `homeTile` in `web/home.js`, matching the user's reference: an Online tag in
   the photo's top-left corner, then the name with the country flag (India as a
   rectangular CSS flag, other countries as the system flag emoji, never a
@@ -204,12 +204,31 @@ keeps it identical to the original Next.js version.
   Do not infer online status from a welcome: approved offline hosts participate.
   Never show/replay these previews in the matching open conversation, during a
   call, after backgrounding or across account changes. Banners never mark read.
+  The updated popup reference uses a compact 64px card with a 42px avatar,
+  name/time, preview and optional real gift artwork. Its 18px corners are a
+  scoped exception. Live, authenticated follow/like/comment/gift events may
+  share the popup; never fetch/replay notification history to create one.
+  Deduplicate a gift's notice, transfer and chat copies by transfer ID, respect
+  saved notification preferences, and never duplicate incoming-call UI.
+- The Notifications reference uses a centered heading, category pills
+  (All/Gifts/Calls/Followers/Payments), and New/Today/Yesterday/This week/Older
+  activity groups with real avatars and gift snapshots when supplied. Keep
+  search, date/read filters and bulk actions in the secondary controls.
+  Category filtering belongs before server pagination. For older servers that
+  omit `filterCategory`, retain the server cursor, filter each fetched page,
+  and offer Load more until exhausted; never label a partial scan as empty or
+  show an unfiltered total as a category count. Payments includes actual
+  transaction events only, never creator earnings reminders. Do not fabricate
+  Follow back or Call back actions from incomplete availability/relationship data.
 - Tapping a notification about another person (message, gift, call, follow,
   like, comment, creator online), in the tray or the Notifications inbox, opens
   that person's profile (`notificationPerson` in `src/notification-target.ts`,
-  `znPerson` in `web/notifications.js`). Only a still-ringing call shows its
-  incoming stage instead; account, update, Team Chat and support notices keep
-  their own screens. The in-app chat banner still opens the conversation.
+  `znPerson` in `web/notifications.js`), including a still-ringing call. The body
+  of an in-app message preview also opens the sender's profile. Explicit Answer,
+  Decline and Reply controls retain their respective call or chat actions;
+  keep the full-screen call UI unchanged. Account, update, Team Chat and support
+  notices without an associated person keep their own screens. Opening a
+  profile must preserve a ringing or connected call without accepting or ending it.
 - Private-chat history loads use `markRead=0`; acknowledge only visible incoming
   message IDs through `chat.read` while that conversation is in the foreground.
   Scrolling away, backgrounding or switching peers must not mark unseen messages.
@@ -360,10 +379,12 @@ keeps it identical to the original Next.js version.
   label includes the selected quantity and price. Get Coins opens payment-method
   selection before creating a new checkout. Use only server-supported routes,
   retain uncertain-request route/idempotency recovery, and leave premium checkout
-  separate. On return from an incomplete external coin payment, refresh the
-  balance/catalog, dismiss its pending and saved-method cards, show
-  "Your payment failed. You can try again." and allow any package with a fresh
-  method/checkout. Native order tracking continues for late server confirmation;
+  separate. Closing/cancelling a checkout or leaving recharge retires its visible
+  attempt, including a request whose order ID has not arrived yet. On return,
+  show fresh purchase choices without previous pending messages or old checkout
+  records. Refresh the balance/catalog after an external payment return; never
+  label an unknown or pending result as failed. Native order tracking and ledger
+  history remain available for late server confirmation;
   old callbacks must not restore a dismissed checkout or replace a newer attempt.
   Errors and recovery controls must remain scrollable and visible.
 - Wallet uses a compact balance card and recent activity. Approved creators see

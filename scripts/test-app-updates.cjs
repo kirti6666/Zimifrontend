@@ -58,6 +58,7 @@ function controllerHarness(overrides = {}, globals = {}) {
     receipt: id => controls.receipt ? controls.receipt(id) : Promise.resolve(receipts.get(id) ?? null),
     install: id => { calls.installs.push(id); return controls.install ? controls.install(id) : Promise.resolve({ status: 'installer_opened' }); },
     cancel: (id, discard) => { calls.cancels.push({ id, discard }); return Promise.resolve(); },
+    verifiedIncoming: () => controls.verifiedIncoming?.() === true,
     ...(Object.hasOwn(controls, 'grace') ? { grace: (identity, candidate) => { calls.graces.push({ identity: plain(identity), release: plain(candidate) }); return controls.grace(identity, candidate); } } : {}),
   };
   const controller = new AppUpdateController(deps, state => frames.push(plain(state)));
@@ -275,6 +276,98 @@ test('verified incoming refresh retries transient grace failures and coalesces c
     assert.equal(h.calls.graces.length,2);assert.equal(h.controller.state.status,'allowed');
     h.controller.setBusy(false);assert.equal(h.controller.state.status,'required');
   } finally {h.controller.close();}
+});
+
+test('fresh verified incoming call mounts before slow cached policy and relocks after its lease ends', async () => {
+  const identity = deferred(), cache = deferred(), lookup = deferred();
+  let proof = true;
+  const h = controllerHarness({ installed: () => identity.promise, load: () => cache.promise, check: () => lookup.promise, verifiedIncoming: () => proof });
+  try {
+    h.controller.setBusy(true); h.controller.resumeIncomingCall();
+    const start = h.controller.start(); await settle();
+    assert.equal(h.controller.state.status, 'checking');
+    identity.resolve(installed()); await settle();
+    assert.equal(h.controller.state.status, 'allowed', 'Authenticated call does not wait for cached or public update policy');
+    assert.equal(h.controller.state.deferred, true);
+    cache.resolve(policy()); await settle();
+    assert.equal(h.controller.state.status, 'allowed', 'A late required cache cannot cover the verified call');
+    assert.equal(h.controller.state.release.versionCode, 7);
+    proof = false; h.controller.setBusy(false);
+    assert.equal(h.controller.state.status, 'required', 'Finishing the actual lease immediately restores the known gate');
+    lookup.reject(new Error('Offline')); await start;
+    assert.equal(h.controller.state.status, 'required');
+    assert.equal(h.calls.downloads.length, 0); assert.equal(h.calls.installs.length, 0);
+  } finally { h.controller.close(); }
+});
+
+test('verified incoming call needs no duplicate grace request and defers the newest release only for its lifetime', async () => {
+  const h = controllerHarness({ policy: policy(release(6)), verifiedIncoming: () => true, grace: async () => { throw new Error('Call was already authenticated'); } });
+  try {
+    await h.controller.start(); h.controls.policy = policy(); await h.controller.check();
+    assert.equal(h.controller.state.status, 'required');
+    h.controller.resumeIncomingCall();
+    assert.equal(h.controller.state.status, 'required', 'A verified snapshot alone cannot replace its live native lease');
+    h.controller.setBusy(true); h.controller.resumeIncomingCall(); h.controller.resumeIncomingCall();
+    assert.equal(h.controller.state.status, 'allowed'); assert.equal(h.controller.state.deferred, true);
+    assert.equal(h.calls.graces.length, 0, 'No second authenticated network lookup sits before Answer');
+    h.controls.policy = policy(release(8)); await h.controller.check(true);
+    assert.equal(h.controller.state.status, 'allowed'); assert.equal(h.controller.state.release.versionCode, 8);
+    await h.controller.update(); assert.equal(h.calls.downloads.length, 0); assert.equal(h.calls.installs.length, 0);
+    h.controller.setBusy(false); assert.equal(h.controller.state.status, 'required'); assert.equal(h.controller.state.release.versionCode, 8);
+  } finally { h.controller.close(); }
+});
+
+test('a retired incoming proof while native identity loads cannot later admit a new unrelated activity', async () => {
+  const identity = deferred(); let proof = true;
+  const h = controllerHarness({ installed: () => identity.promise, load: async () => policy(), verifiedIncoming: () => proof });
+  try {
+    h.controller.setBusy(true); h.controller.resumeIncomingCall(); const start = h.controller.start();
+    proof = false; h.controller.setBusy(false); h.controller.setBusy(true);
+    identity.resolve(installed()); await start;
+    assert.equal(h.controller.state.status, 'required');
+    assert.ok(!h.frames.some(frame => frame.status === 'allowed'));
+  } finally { h.controller.close(); }
+});
+
+test('verified fast admission retires an older bootstrap grace response before or after its call ends', async () => {
+  for (const timing of ['during-call', 'after-call']) {
+    const time = clock(), proof = deferred();
+    const h = controllerHarness({ load: async () => policy(), verifiedIncoming: () => true, grace: () => proof.promise }, time.globals);
+    try {
+      const started = h.controller.start(); await settle();
+      assert.equal(h.calls.graces.length, 1);
+      h.controller.setBusy(true); h.controller.resumeIncomingCall();
+      assert.equal(h.controller.state.status, 'allowed');
+      if (timing === 'after-call') h.controller.setBusy(false);
+      proof.resolve({ deferUntil: new Date(time.now() + 60000).toISOString(), activities: ['call'] });
+      await started;
+      if (timing === 'during-call') {
+        assert.equal(h.controller.state.status, 'allowed');
+        h.controller.setBusy(false);
+      }
+      assert.equal(h.controller.state.status, 'required', timing);
+      assert.equal(h.controller.state.deferred, false);
+      time.advance(60000);
+      assert.equal(h.controller.state.status, 'required');
+    } finally { h.controller.close(); }
+  }
+});
+
+test('fast admission retires older incoming grace even when another activity starts after the call ends', async () => {
+  const time = clock(), grace = deferred(); let proof = false;
+  const h = controllerHarness({ policy: policy(release(6)), verifiedIncoming: () => proof, grace: () => grace.promise }, time.globals);
+  try {
+    await h.controller.start(); h.controls.policy = policy(); await h.controller.check();
+    h.controller.setBusy(true); h.controller.resumeIncomingCall(); await settle();
+    assert.equal(h.calls.graces.length, 1);
+    proof = true; h.controller.resumeIncomingCall();
+    assert.equal(h.controller.state.status, 'allowed');
+    proof = false; h.controller.setBusy(false); h.controller.setBusy(true);
+    grace.resolve({ deferUntil: new Date(time.now() + 60000).toISOString(), activities: ['call'] });
+    await settle();
+    assert.equal(h.controller.state.status, 'required', 'An obsolete recovery cannot attach itself to a different activity');
+    assert.equal(h.controller.state.deferred, false);
+  } finally { h.controller.close(); }
 });
 
 test('cached allowed policy mounts immediately while a fresh check is pending or fails', async () => {
@@ -685,6 +778,7 @@ test('foreground and realtime events check policy while background polling stays
     'expo-secure-store': { WHEN_UNLOCKED_THIS_DEVICE_ONLY: 7, getItemAsync: async () => null, setItemAsync: async () => {} },
     './config': { API_URL: 'https://api.binzolive.com/api/v1' },
     './session': { getToken: async () => null },
+    './incoming-call-actions': { getIncomingCallAction: () => null },
     './api/client': { request: async () => { throw new Error('Signed-out policy checks do not need authenticated recovery'); } },
     './app-update-policy': { fetchUpdatePolicy: async () => { checks++; return noRelease(); } },
     './native-apk-updater': { getInstalledApp: async () => installed(), addDownloadProgressListener: () => () => { progressStopped = true; }, getVerifiedRelease: async () => null, cancelDownload: async () => {} },
@@ -698,6 +792,36 @@ test('foreground and realtime events check policy while background polling stays
   cleanup(); assert.equal(progressStopped, true); assert.equal(activityStopped, true); assert.equal(intervals[0].stopped, true);
 });
 
+test('incoming update fast path requires a current action, session-bound verification and the exact call lease', async () => {
+  for (const scenario of ['valid', 'no-action', 'decline', 'stale-session', 'purchase-only', 'different-call']) {
+    const effects = [], frames = []; let sessionVersion = 4, graceRequests = 0;
+    const action = { actionId: 'incoming-action', callId: 'call-one', action: scenario === 'decline' ? 'decline' : 'answer' };
+    const h = modules({
+      react: { useState: initial => [initial, state => frames.push(plain(state))], useMemo: work => work(), useCallback: callback => callback, useEffect: work => effects.push(work) },
+      'react-native': { Platform: { OS: 'android' }, AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } },
+      'expo-secure-store': { WHEN_UNLOCKED_THIS_DEVICE_ONLY: 7, getItemAsync: async () => JSON.stringify(policy()), setItemAsync: async () => {} },
+      './config': { API_URL: 'https://api.binzolive.com/api/v1' },
+      './app-update-policy': { parseUpdatePolicy: value => value, fetchUpdatePolicy: async () => policy() },
+      './session': { getToken: async () => 'restored-token', getSessionVersion: () => sessionVersion },
+      './incoming-call-actions': {
+        getIncomingCallAction: () => scenario === 'no-action' ? null : action,
+        getVerifiedIncomingCall: (id, session) => id === action.actionId && session === 4 ? { callId: action.callId } : null,
+      },
+      './api/client': { request: async () => { graceRequests++; return { deferUntil: null, activities: [] }; } },
+      './native-apk-updater': { getInstalledApp: async () => installed(), addDownloadProgressListener: () => () => {}, getVerifiedRelease: async () => null, cancelDownload: async () => {} },
+    }, { setInterval: () => 1, clearInterval: () => {} });
+    const updates = h.load('src/app-update.ts').useAppUpdates(), cleanup = effects[0]();
+    await settle(); assert.equal(frames.at(-1).status, 'required');
+    const activity = h.load('src/app-update-activity.ts');
+    const finish = activity.beginUpdateActivity(scenario === 'purchase-only' ? 'purchase' : 'call', scenario === 'different-call' ? 'call-two' : action.callId);
+    if (scenario === 'stale-session') sessionVersion++;
+    const before = graceRequests; updates.resumeIncomingCall(); await settle();
+    assert.equal(frames.at(-1).status, scenario === 'valid' ? 'allowed' : 'required', scenario);
+    if (scenario === 'valid') assert.equal(graceRequests, before, 'Already verified incoming call does not repeat authenticated recovery');
+    finish(); assert.equal(frames.at(-1).status, 'required'); cleanup();
+  }
+});
+
 test('cold payment recovery requests fresh authenticated grace while the public policy check remains account-free', async () => {
   for (const token of [null, 'restored-native-account-token']) {
     const time = clock(), proof = deferred(), effects = [], frames = [], publicChecks = [], authenticatedChecks = [], saved = [];
@@ -708,6 +832,7 @@ test('cold payment recovery requests fresh authenticated grace while the public 
       './config': { API_URL: 'https://api.binzolive.com/api/v1' },
       './app-update-policy': { fetchUpdatePolicy: async (...args) => { publicChecks.push(plain(args)); return policy(); } },
       './session': { getToken: async () => token },
+      './incoming-call-actions': { getIncomingCallAction: () => null },
       './api/client': { request: (...args) => { authenticatedChecks.push(plain(args)); return proof.promise; } },
       './native-apk-updater': { getInstalledApp: async () => installed(), addDownloadProgressListener: () => () => {}, getVerifiedRelease: async () => null, cancelDownload: async () => {} },
     }, { ...time.globals, setInterval: () => 1, clearInterval: () => {} });

@@ -1,5 +1,5 @@
 /* One currency mark and one purchase/gift workflow across all app surfaces. */
-const CoinUI={giftId:'',giftScroll:0,topup:false,giftError:'',paymentError:'',verifyBusy:false,focus:null,packSnapshot:null,checkoutPrompt:null,rechargePrompt:null,orders:new Map(),dismissedOrders:new Set(),returnedOrders:new Set(),receipts:new Map(),confirmed:new Set()};
+const CoinUI={giftId:'',giftScroll:0,topup:false,giftError:'',paymentError:'',verifyBusy:false,focus:null,packSnapshot:null,checkoutPrompt:null,rechargePrompt:null,orders:new Map(),dismissedOrders:new Set(),dismissedAttempts:new Set(),returnedOrders:new Set(),receipts:new Map(),confirmed:new Set()};
 /* One refusal prompt for paid actions, including an authoritative server refusal
    after a locally sufficient balance. Opening it never spends or retries coins. */
 function coinRequireRecharge(proceed=null){
@@ -54,6 +54,11 @@ function coinPackBonus(pack){return Number.isSafeInteger(pack.bonusPercent)&&pac
 function coinPackArtwork(){return `<svg class="zw-pack-art" width="76" height="66" viewBox="0 0 88 76" fill="none" aria-hidden="true">${[[25,49,21],[63,49,21],[44,28,23]].map(([x,y,r])=>`<g transform="translate(${x} ${y})"><circle cy="2" r="${r}" fill="#c48700"/><circle r="${r}" fill="#f6ae00"/><circle r="${r-3}" fill="#ffdb31" stroke="#ffe867" stroke-width="1.5"/><path d="M${-r+6} -4a${r-7} ${r-7} 0 0 1 ${r-8} ${-r+11}" stroke="#fff29b" stroke-width="2.5" stroke-linecap="round"/><path d="m0-10 3 6.5 7 .9-5.2 4.9 1.4 7L0 6l-6.2 3.3 1.4-7L-10-2.6l7-.9z" fill="#fff6ac"/></g>`).join('')}</svg>`}
 function coinPackView(pack,selected,pending){const bonus=coinPackBonus(pack),badge=['hot','popular'].includes(pack.badge)?pack.badge:'',subtitle=bonus?bonus+'% More':pack.name||'Coin pack';return `<button class="${selected?.id===pack.id?'selected':''}" aria-label="${esc((pack.name||'Coin pack')+', '+n(pack.coins)+' coins, '+coinPrice(pack.pricePaise)+(bonus?', '+bonus+'% more':''))}" aria-pressed="${selected?.id===pack.id}" onclick="coinSelectPack('${domId(pack.id)}')" ${Home.checkoutBusy||pending||Home.checkoutAttempt?'disabled':''}>${badge?`<span class="zw-pack-badge">${badge==='hot'?'🔥 Hot':'★ Popular'}</span>`:''}<span class="zw-pack-amount">${coinIcon(17)}<strong>${n(pack.coins)}</strong></span><span class="zw-pack-name">${esc(subtitle)}</span>${coinPackArtwork()}<b>${coinPrice(pack.pricePaise)}</b></button>`}
 function coinCheckoutOwner(){return DEMO?'preview':S.user?.id||''}
+function coinOwnsPaymentError(data){
+ if(data.action==='wallet.checkout')return !!data.idempotencyKey&&Home.checkoutAttempt?.idempotencyKey===data.idempotencyKey;
+ if(['wallet.verify','wallet.payment.open'].includes(data.action))return !!data.merchantOrderId&&Home.checkout?.merchantOrderId===data.merchantOrderId&&!CoinUI.dismissedOrders.has(data.merchantOrderId);
+ return true;
+}
 const coinUPIApps=[
  {method:'phonepe',label:'PhonePe'},
  {method:'gpay',label:'Google Pay'},
@@ -161,6 +166,7 @@ function coinHostedRow(label,disabled,preferred){
 function coinCheckoutPrice(paise){return '₹'+(Number(paise||0)/100).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}
 function coinCloseCheckoutPrompt(restore=true){
  const prompt=CoinUI.checkoutPrompt,dialog=document.getElementById('zw-checkout-dialog');CoinUI.checkoutPrompt=null;
+ if(restore&&prompt)coinRetirePurchase();
  clearTimeout(prompt?.expiryTimer);
  if(dialog){dialog.close();dialog.remove()}
  if(restore&&prompt){
@@ -173,11 +179,8 @@ function coinChangeCheckoutPack(){
  const prompt=CoinUI.checkoutPrompt;if(!prompt||Home.checkoutBusy||CoinUI.verifyBusy||prompt.action)return;
  // A provisioned but unopened order stays tracked for late confirmation. An
  // uncertain prepare has no order ID yet and must keep its original attempt.
- if(Home.checkoutAttempt&&!Home.checkout?.merchantOrderId){coinCloseCheckoutPrompt();return}
- if(coinPendingPayment())CoinUI.dismissedOrders.add(Home.checkout.merchantOrderId);
- if(Home.checkoutAttempt)Native.send('payments.checkout.closed',{kind:'coins',idempotencyKey:Home.checkoutAttempt.idempotencyKey});
- Home.checkout=null;Home.checkoutAttempt=null;CoinUI.packSnapshot=null;CoinUI.paymentError='';
- coinCloseCheckoutPrompt(false);coinPaint();
+ if(Home.checkoutAttempt&&!Home.checkout?.merchantOrderId)return;
+ coinClosePurchase();coinPaint();
  document.querySelector('.zw-packs>button[aria-pressed="true"]')?.focus({preventScroll:true});
 }
 function coinOpenCheckoutPrompt(pack){
@@ -266,15 +269,23 @@ function homeVerifyPayment(){
  if(CoinUI.checkoutPrompt)CoinUI.checkoutPrompt.manualStatus='';
  CoinUI.verifyBusy=true;CoinUI.paymentError='';Native.send('wallet.verify',{merchantOrderId:Home.checkout.merchantOrderId});coinPaint();
 }
-function coinClosePurchase(){
- if(DEMO)return;
- if(Home.checkoutAttempt?.idempotencyKey)Native.send('payments.checkout.closed',{kind:'coins',idempotencyKey:Home.checkoutAttempt.idempotencyKey});
- for(const payment of [Home.checkout,...CoinUI.orders.values()])if(payment?.status==='PENDING'&&payment.merchantOrderId)Native.send('payments.checkout.closed',{kind:'coins',merchantOrderId:payment.merchantOrderId});
- Home.checkoutBusy=false;
+function coinRetirePurchase(){
+ // Leaving checkout retires its presentation, never the server payment. Keep
+ // the attempt identity too: a prepare response can arrive after the user left
+ // before there was an order ID to dismiss. Native tracking still reconciles it.
+ const key=Home.checkoutAttempt?.idempotencyKey;
+ if(key){CoinUI.dismissedAttempts.add(key);if(!DEMO)Native.send('payments.checkout.closed',{kind:'coins',idempotencyKey:key})}
+ for(const payment of [Home.checkout,...CoinUI.orders.values()])if(payment?.merchantOrderId&&!CoinUI.dismissedOrders.has(payment.merchantOrderId)){
+  CoinUI.dismissedOrders.add(payment.merchantOrderId);
+  if(!DEMO&&payment.status==='PENDING')Native.send('payments.checkout.closed',{kind:'coins',merchantOrderId:payment.merchantOrderId});
+ }
+ Home.checkout=null;Home.checkoutAttempt=null;Home.checkoutBusy=false;
+ CoinUI.verifyBusy=false;CoinUI.packSnapshot=null;CoinUI.paymentError='';
 }
+function coinClosePurchase(){coinRetirePurchase();coinCloseCheckoutPrompt(false)}
 function coinLeaveTopup(){coinClosePurchase();CoinUI.topup=false;coinPaint()}
 function coinPaymentReturned(d){
- if(!S.loggedIn||!d.merchantOrderId||CoinUI.returnedOrders.has(d.merchantOrderId))return;
+ if(!S.loggedIn||!d.merchantOrderId||CoinUI.returnedOrders.has(d.merchantOrderId)||CoinUI.dismissedOrders.has(d.merchantOrderId))return;
  const known=CoinUI.orders.get(d.merchantOrderId);
  if(!known||d.status==='SUCCESS'||known.status==='SUCCESS')return;
  // Dismiss the abandoned checkout, while the native shell continues tracking
@@ -287,7 +298,7 @@ function coinPaymentReturned(d){
  coinCloseCheckoutPrompt(false);
  if(!DEMO){contentStart('wallet');contentStart('catalog');Native.send('wallet.load');Native.send('catalog.load')}
  coinPaint();if(S.v==='coins')window.zimiScrollTo?.(0);
- appNotice('Your payment failed. You can try again.');
+ appNotice('You can start a new payment.');
 }
 function coinAcceptPayment(d,checkout=false){
  if(d.kind&&d.kind!=='coins')return;
@@ -300,9 +311,10 @@ function coinAcceptPayment(d,checkout=false){
  // Keep the order and the device platform, but never reuse omitted links.
  if(!checkout)for(const key of ['upiIntent','upiIntentRouting','isIntentSupported','paymentUrl'])if(!Object.hasOwn(d,key))delete snapshot[key];
  if(d.merchantOrderId)CoinUI.orders.set(d.merchantOrderId,snapshot);
- // A restored order is history, not the checkout the user is starting now.
- // Keep it for reconciliation without interrupting a fresh package/method.
- if(d.status==='PENDING'&&Home.checkout?.merchantOrderId!==d.merchantOrderId&&(!d.idempotencyKey||Home.checkoutAttempt?.idempotencyKey!==d.idempotencyKey))CoinUI.dismissedOrders.add(d.merchantOrderId);
+ // Only the current checkout may own this screen. Restored or abandoned
+ // receipts (including terminal ones) remain available for reconciliation,
+ // while the authoritative wallet/ledger updates independently.
+ if(CoinUI.dismissedAttempts.has(d.idempotencyKey)||Home.checkout?.merchantOrderId!==d.merchantOrderId&&(!d.idempotencyKey||Home.checkoutAttempt?.idempotencyKey!==d.idempotencyKey))CoinUI.dismissedOrders.add(d.merchantOrderId);
  // Old provider callbacks may arrive after the user starts a different pack.
  // Retain the receipt without restoring the abandoned order or its method.
  if(CoinUI.dismissedOrders.has(d.merchantOrderId))return;
@@ -469,4 +481,4 @@ Native.on('call.failed',d=>{if(d.code==='INSUFFICIENT_COINS'&&!isHost()&&!(S.ans
 window.addEventListener('zimi:host-access',()=>{if(isHostWallet()){coinCloseRecharge(false);coinCloseCheckoutPrompt(false);Home.giftTo=null;CoinUI.topup=false;if(S.loggedIn&&['coins','refer'].includes(S.v))go('wallet')}});
 document.addEventListener('aurora:navigate',()=>{coinCloseRecharge(false);if(S.v!=='coins'&&!(Home.giftTo&&CoinUI.topup))coinClosePurchase();if(!DEMO&&['wallet','transactions'].includes(S.v)){contentStart('transactions');Native.send('transactions.load');r()}});
 document.addEventListener('keydown',e=>{if(CoinUI.rechargePrompt){if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();coinCloseRecharge()}return}if(CoinUI.checkoutPrompt){if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();coinCloseCheckoutPrompt()}return}if(!Home.giftTo)return;const sheet=document.querySelector('.zw-sheet');if(!sheet)return;if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();homeCloseGifts();return}if(e.key==='Tab'){const items=Array.from(sheet.querySelectorAll('button:not(:disabled),select:not(:disabled),[tabindex="0"]'));if(!items.length)return;const first=items[0],last=items.at(-1);if(e.shiftKey&&(document.activeElement===first||!sheet.contains(document.activeElement))){e.preventDefault();last.focus()}else if(!e.shiftKey&&(document.activeElement===last||!sheet.contains(document.activeElement))){e.preventDefault();first.focus()}}},true);
-window.ZimiCoins={requireRecharge:coinRequireRecharge,giftReceipt:d=>CoinUI.receipts.get(d.idempotencyKey),reset:()=>{coinCloseRecharge(false);coinCloseCheckoutPrompt(false);Object.assign(CoinUI,{giftId:'',giftScroll:0,topup:false,giftError:'',paymentError:'',verifyBusy:false,focus:null,packSnapshot:null});CoinUI.orders.clear();CoinUI.dismissedOrders.clear();CoinUI.returnedOrders.clear();CoinUI.receipts.clear();CoinUI.confirmed.clear()},afterRender:()=>{coinPaintCheckoutPrompt();const catalog=document.querySelector('.zw-sheet .zg-catalog');if(catalog){catalog.scrollTop=CoinUI.giftScroll;catalog.onscroll=()=>{if(catalog.isConnected)CoinUI.giftScroll=catalog.scrollTop}}const sheet=document.querySelector('.zw-sheet');if(sheet&&!CoinUI.checkoutPrompt&&!CoinUI.rechargePrompt&&!sheet.contains(document.activeElement))sheet.querySelector('[aria-pressed="true"],button:not(:disabled)')?.focus({preventScroll:true})}};
+window.ZimiCoins={requireRecharge:coinRequireRecharge,giftReceipt:d=>CoinUI.receipts.get(d.idempotencyKey),reset:()=>{coinCloseRecharge(false);coinCloseCheckoutPrompt(false);Object.assign(CoinUI,{giftId:'',giftScroll:0,topup:false,giftError:'',paymentError:'',verifyBusy:false,focus:null,packSnapshot:null});CoinUI.orders.clear();CoinUI.dismissedOrders.clear();CoinUI.dismissedAttempts.clear();CoinUI.returnedOrders.clear();CoinUI.receipts.clear();CoinUI.confirmed.clear()},afterRender:()=>{coinPaintCheckoutPrompt();const catalog=document.querySelector('.zw-sheet .zg-catalog');if(catalog){catalog.scrollTop=CoinUI.giftScroll;catalog.onscroll=()=>{if(catalog.isConnected)CoinUI.giftScroll=catalog.scrollTop}}const sheet=document.querySelector('.zw-sheet');if(sheet&&!CoinUI.checkoutPrompt&&!CoinUI.rechargePrompt&&!sheet.contains(document.activeElement))sheet.querySelector('[aria-pressed="true"],button:not(:disabled)')?.focus({preventScroll:true})}};

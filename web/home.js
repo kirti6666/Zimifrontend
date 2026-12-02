@@ -280,10 +280,10 @@ function homeSearchRequest(more=false){if(more&&Home.searchLoading)return;const 
 
 function homeSearchResults(){const pending=!DEMO&&(Home.searchLoading||contentPending('search')),more=pending&&Home.searchMore,error=!pending&&(Home.searchError||(!DEMO&&ContentLoading.search.error)),q=(S.sq||'').trim(),list=Home.searchQuery===q&&Home.searchResultFilter===Home.searchFilter?Home.searchRows||[]:[];if(pending&&!more)return contentSkeleton('rows','Finding profiles',6);if(error)return `<div class="zh-error" role="alert">${esc(error)}<button onclick="homeSearchRequest()">Retry</button></div>`;const empty=Home.searchFilter==='online'?'<div class="zh-empty"><h3>No users online</h3><p>Try All or search another name or user ID.</p></div>':q?'<div class="zh-empty"><h3>No users found</h3><p>Try another name or user ID.</p></div>':'<div class="zh-empty"><h3>No users to show yet</h3><p>New profiles will appear here.</p></div>';return `${list.length?profileSearchList(list):!pending?empty:''}${more?contentSkeleton('rows','Loading more profiles',3):''}${!pending&&Home.searchTotal>list.length?'<button class="zh-load-more" onclick="homeSearchRequest(true)">Load more users</button>':''}`}
 
-function homePaintSearch(){const el=document.getElementById('home-search-results');if(el)el.innerHTML=homeSearchResults()}
+function homePaintSearch(){const el=document.getElementById('home-search-results');if(el)el.innerHTML=homeSearchResults();const recent=document.getElementById('home-search-recent');if(recent)recent.innerHTML=profileSearchRecentView();const heading=document.getElementById('search-users-title');if(heading)heading.textContent=Home.searchFilter==='online'?'Online users':'All users'}
 ZimiPullRefresh.register(['home','all-creators'],{refresh:()=>homeLoad(),busy:()=>Home.loading||contentPending('home')});
 ZimiPullRefresh.register('search',{refresh:()=>homeSearchRequest(),busy:()=>Home.searchLoading||contentPending('search')});
-function homeSearchView(){return `<section class="zh-home zh-search"><div class="zh-profile-heading"><h1>Users</h1>${profileSearchFilters()}</div><div id="home-search-results" aria-live="polite">${homeSearchResults()}</div></section>`}
+function homeSearchView(){profileSearchScope();return `<section class="zh-home zh-search"><h1 class="zh-home-title">Search</h1>${profileSearchFilters()}<div id="home-search-recent">${profileSearchRecentView()}</div><section class="zh-search-section" aria-labelledby="search-users-title"><h2 id="search-users-title">${Home.searchFilter==='online'?'Online users':'All users'}</h2><div id="home-search-results" aria-live="polite">${homeSearchResults()}</div></section></section>`}
 function homeTheme(){document.documentElement.classList.toggle('zc-app',S.v==='chats');document.documentElement.classList.toggle('zw-app',S.v==='coins');const active=!['welcome','login'].includes(S.v);document.documentElement.classList.toggle('zh-app',active);if(active&&!window.ZimiThemes){document.documentElement.dataset.theme='dark';document.documentElement.dataset.canvas='#210f1d'}document.getElementById('nav')?.classList.toggle('zh-nav',['home','chats','profile','settings'].includes(S.v));window.ZimiProfile?.theme()}
 window.ZimiHome={render:()=>homeScreen(),coins:homeCoins,nav:homeNav,theme:homeTheme,views:{search:homeSearchView,notifications:homeNotificationsView,broadcast:homeBroadcast,live:homeLive},header:()=>{
   if(S.v==='home')return homeHeader();
@@ -294,10 +294,11 @@ window.ZimiHome={render:()=>homeScreen(),coins:homeCoins,nav:homeNav,theme:homeT
   if(S.v==='refer')return window.ZimiReferral.header();
   if(S.v==='agency')return window.ZimiAgency.header();
   if(['support','support-new','support-chat'].includes(S.v))return window.ZimiSupport.header();
-  if(S.v==='search')return `<header class="zh-search-header">${backButton("go('home')",{label:"Back to home"})}<div>${hi('srch',18)}<input id="sq" value="${esc(S.sq||'')}" maxlength="100" placeholder="Search by name or ID" aria-label="Search users and hosts by name or ID" oninput="homeSearchInput(this.value)"></div></header>`;
+  if(S.v==='search')return `<header class="zh-search-header">${backButton("go('home')",{label:"Back to home"})}<div class="zh-search-field">${hi('srch',18)}<input id="sq" type="search" value="${esc(S.sq||'')}" maxlength="100" placeholder="Search by name or ID" aria-label="Search users and hosts by name or ID" oninput="homeSearchInput(this.value)"></div></header>`;
   if(S.v==='live')return '';
   if(S.v==='coins')return `<header class="zh-subheader zw-page-header">${backButton("go('home')",{label:"Back to home"})}<h1>Add coins</h1></header>`;
-  const title={notifications:'Notifications',broadcast:'Go Live'}[S.v];
+  if(S.v==='notifications')return znHeader();
+  const title={broadcast:'Go Live'}[S.v];
   return title?`<header class="zh-subheader">${backButton("go('home')",{label:"Back to home"})}<h1>${title}</h1></header>`:null;
 },afterRender:()=>{contentImagesReady();homeShowCloseError();window.ZimiCoins?.afterRender();const feed=document.getElementById('home-room-messages');if(feed)feed.scrollTop=feed.scrollHeight}};
 
@@ -318,7 +319,7 @@ Native.on('data.home',d=>{
 });
 Native.on('data.notifications',d=>window.ZimiNotifications.receive(d));
 Native.on('data.hosts',()=>{homeValidatePreparingPeer();if(S.v==='precall')r()});
-Native.on('data.search',d=>{if(d.q!==(S.sq||'').trim()||d.filter!==Home.searchFilter)return;Home.searchLoading=false;Home.searchMore=false;Home.searchError='';Home.searchQuery=d.q;Home.searchResultFilter=d.filter;Home.searchPage=d.page;Home.searchTotal=d.total;const rows=(d.hosts||[]).map(homeCreator);Home.searchRows=d.page>1?[...(Home.searchRows||[]),...rows.filter(h=>!Home.searchRows?.some(x=>x.id===h.id))]:rows;homePaintSearch()});
+Native.on('data.search',d=>{if(d.q!==(S.sq||'').trim()||d.filter!==Home.searchFilter)return;Home.searchLoading=false;Home.searchMore=false;Home.searchError='';Home.searchQuery=d.q;Home.searchResultFilter=d.filter;Home.searchPage=d.page;Home.searchTotal=d.total;const rows=(d.hosts||[]).map(homeCreator);Home.searchRows=d.page>1?[...(Home.searchRows||[]),...rows.filter(h=>!Home.searchRows?.some(x=>x.id===h.id))]:rows;profileSearchRefreshRecent(rows);homePaintSearch()});
 Native.on('data.catalog',d=>{Home.gifts=d.gifts||[];Home.packs=d.packs||[];Home.paymentsAvailable=!!d.paymentsAvailable;if(S.v==='thread'&&!Home.giftTo&&typeof zcPaintThreadGifts==='function')zcPaintThreadGifts();else if(S.v==='coins'||S.v==='thread'||Home.giftTo)r()});
 Native.on('call.matched',d=>{Home.matching=false;const h=homeRemember(d.host);homeCall(h.id)});
 Native.on('awards.claimed',d=>{Home.claiming=false;if(Home.bonus?.id===d.task)Home.bonus.claimed=true;appNotice('Reward added to your wallet.');r()});

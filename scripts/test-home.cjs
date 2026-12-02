@@ -366,7 +366,7 @@ async function testHomeVideoCalls(browser, errors, host, home) {
     await receive('wallet.balance',{coins:901});
     await real.getByRole('button',{name:'Back',exact:true}).click();
     await real.getByRole('button',{name:'Search creators',exact:true}).click();
-    await real.getByRole('textbox',{name:'Search users and hosts by name or ID',exact:true}).fill('new creator');
+    await real.getByRole('searchbox',{name:'Search users and hosts by name or ID',exact:true}).fill('new creator');
     await real.waitForFunction(()=>window.__sent.some(m=>m.type==='profiles.search'&&m.data.q==='new creator'));
     await receive('data.search',{q:'new creator',filter:'all',hosts:[{...host,name:'New creator'}],total:1,page:1});
     assert.equal(await real.locator('#home-search-results .zh-user-identity strong').innerText(),'New creator');
@@ -390,6 +390,7 @@ async function testHomeVideoCalls(browser, errors, host, home) {
     assert.equal(await real.locator('#home-add-coins').count(),0,'Host Home has no Coin purchase action');
     await real.evaluate(()=>homeNotifications());
     await receive('data.notifications',{items:[{id:'507f1f77bcf86cd799439016',title:'A real update',body:'Welcome back',createdAt:new Date().toISOString(),read:false}],unreadCount:1});
+    await real.getByRole('button',{name:'Filter notifications',exact:true}).click();
     await real.getByRole('button',{name:'Mark all read',exact:true}).click();
     assert.equal(typeof await real.evaluate(()=>window.__sent.filter(m=>m.type==='notifications.readAll').at(-1)?.data.requestId),'number');
     await real.getByRole('button',{name:'Back to home',exact:true}).click();
@@ -414,8 +415,12 @@ async function testHomeVideoCalls(browser, errors, host, home) {
     await receive('wallet.checkout',{kind:'coins',merchantOrderId:'test_order_123',purchaseId:'order',status:'PENDING',packId:attempt.packId,idempotencyKey:attempt.idempotencyKey,paymentUrl:'https://checkout.fixture.test/test_order_123'});
     assert.equal(await paymentSummary.getByRole('button',{name:'Continue on secure checkout',exact:true}).isVisible(),true);
     await paymentSummary.getByRole('button',{name:'Close payment summary',exact:true}).click();
-    await real.getByRole('button',{name:'Check payment status',exact:true}).click();
-    assert.equal(await real.evaluate(()=>window.__sent.filter(m=>m.type==='wallet.verify').at(-1)?.data.merchantOrderId),'test_order_123');
+    assert.equal(await real.getByRole('button',{name:'Check payment status',exact:true}).count(),0,'Closed checkout must not leave a pending-payment control on recharge');
+    await real.getByRole('button',{name:'Get 200 coins',exact:true}).click();
+    await paymentSummary.waitFor();
+    const freshAttempt=await lastSent('wallet.checkout');
+    assert.notEqual(freshAttempt.idempotencyKey,attempt.idempotencyKey,'A fresh purchase after closing gets its own attempt');
+    await paymentSummary.getByRole('button',{name:'Close payment summary',exact:true}).click();
     await real.getByRole('button',{name:'Back to home',exact:true}).click();
     await real.evaluate(()=>{go('live');go('broadcast');homeGoLive();homeStartStream()});
     assert.equal(await real.evaluate(()=>S.v),'home','Direct stream entry points stay closed');

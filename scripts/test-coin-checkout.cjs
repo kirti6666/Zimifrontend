@@ -168,12 +168,16 @@ const backStyle=page=>page.locator('.zb-back').first().evaluate(button=>{const s
   await selected.evaluate(()=>go('home'));
   assert.ok((await sent(selected,'payments.checkout.closed')).some(message=>message.merchantOrderId==='hosted-order'));
   await selected.evaluate(()=>go('coins'));await receive(selected,'data.catalog',catalog);
-  await button(selected,'Continue payment').click();
-  assert.deepEqual(await last(selected,'wallet.checkout'),{...chosen,resumeOrderId:'hosted-order'},'Continue refreshes the same order without creating another one');
+  assert.equal(await selected.locator('.zw-payment,.zw-recovery').count(),0,'Back and navigation retire the previous payment presentation');
+  await getCoins(selected).click();
+  const reopened=await last(selected,'wallet.checkout');
+  assert.notEqual(reopened.idempotencyKey,chosen.idempotencyKey,'Returning to recharge starts a fresh payment');
   assert.equal(await button(selected,'Continue on secure checkout').count(),0,'Cached app choices stay hidden while the native order is restored');
   await receive(selected,'wallet.checkout',fallback);
+  assert.equal(await button(selected,'Continue on secure checkout').count(),0,'The old response cannot supply methods for a new payment');
+  await receive(selected,'wallet.checkout',pending(reopened,'reopened-order',{paymentUrl:'https://checkout.payplus.live/order/reopened'}));
   await button(selected,'Change coin pack').click();
-  assert.deepEqual(await last(selected,'payments.checkout.closed'),{kind:'coins',idempotencyKey:chosen.idempotencyKey});
+  assert.ok((await sent(selected,'payments.checkout.closed')).some(message=>message.kind==='coins'&&message.idempotencyKey===reopened.idempotencyKey));
   assert.equal((await sent(selected,'wallet.payment.open')).length,0);
   await receive(selected,'wallet.checkout',fallback);
   assert.equal(await dialog(selected).count(),0,'A late response for the unused order cannot reopen the sheet');
@@ -193,7 +197,9 @@ const backStyle=page=>page.locator('.zb-back').first().evaluate(button=>{const s
   assert.equal(await retained.evaluate(()=>Home.checkoutBusy),false);
   await retained.evaluate(()=>go('coins'));await receive(retained,'data.catalog',catalog);
   await getCoins(retained).click();
-  assert.deepEqual(await last(retained,'wallet.checkout'),inFlight,'Leaving during preparation preserves the attempt and releases the busy UI');
+  assert.notEqual((await last(retained,'wallet.checkout')).idempotencyKey,inFlight.idempotencyKey,'Explicitly leaving during preparation retires that UI attempt and permits a fresh purchase');
+  await receive(retained,'wallet.checkout',pending(inFlight,'late-prepared-order',{paymentUrl:'https://checkout.payplus.live/order/late'}));
+  assert.equal(await button(retained,'Continue on secure checkout').count(),0,'A late abandoned preparation cannot open or overwrite the fresh order');
   await retained.close();
 
   const stale=await open();await getCoins(stale).click();
@@ -276,7 +282,8 @@ const backStyle=page=>page.locator('.zb-back').first().evaluate(button=>{const s
   assert.equal(await dialog(gifting).count(),0);
   assert.deepEqual(await gifting.evaluate(()=>[Home.giftTo,CoinUI.topup,CoinUI.giftId]),[creator.id,true,'gift-1'],'Escape closes only payment selection and preserves gift top-up and draft');
   assert.equal(await gifting.getByRole('dialog',{name:'Add coins',exact:true}).isVisible(),true);
-  assert.equal((await sent(gifting,'wallet.checkout')).length,1,'Closing the sheet retains a single prepared order');
+  assert.equal((await sent(gifting,'wallet.checkout')).length,1,'Closing payment does not create another order itself');
+  assert.equal(await gifting.locator('.zw-embedded .zw-packs>button:disabled').count(),0,'Closing payment restores package selection while retaining the gift draft');
   assert.equal((await sent(gifting,'wallet.payment.open')).length,0,'A dismissed gift top-up does not launch payment');
   await gifting.close();
   assert.deepEqual(errors,[],'No browser errors');

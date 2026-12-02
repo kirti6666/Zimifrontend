@@ -29,7 +29,7 @@ function harness(os = 'android') {
     dismissAllNotificationsAsync: async () => { calls.push(['dismiss']); },
     getPermissionsAsync: async () => { calls.push(['permission']); return state.permission; },
     requestPermissionsAsync: async () => { calls.push(['prompt']); return state.prompt || state.permission; },
-    getDevicePushTokenAsync: async () => { calls.push(['token']); return { data: state.token }; },
+    getDevicePushTokenAsync: async () => { calls.push(['token']); if (state.tokenError) throw state.tokenError; return { data: state.token }; },
     addPushTokenListener: listener => { state.rotate = listener; return { remove: () => { state.rotate = null; } }; },
   };
   const cache = new Map(), context = vm.createContext({ console, Date });
@@ -40,9 +40,25 @@ function harness(os = 'android') {
     const requireMock = id => id === 'expo-notifications' ? notifications : id === 'react-native' ? { Platform: { OS: os }, AppState: { currentState: 'active' }, Linking: { openSettings: async () => { calls.push(['settings']); } } } : load(path.relative(root, path.resolve(path.dirname(filename), id + '.ts')));
     vm.runInContext(`(function(require,module,exports){${compiled}\n})`, context)(requireMock, module, module.exports); return module.exports;
   };
-  return { push: load('src/push.ts'), target: load('src/notification-target.ts'), preferences: load('src/notification-preferences.ts'), state, calls };
+  return { push: load('src/push.ts'), target: load('src/notification-target.ts'), preferences: load('src/notification-preferences.ts'), diagnostics: load('src/diagnostics.ts'), state, calls };
 }
 const response = (identifier, data, actionIdentifier = 'default') => ({ actionIdentifier, notification: { request: { identifier, content: { data } } } });
+test('push diagnostics distinguish unavailable native tokens without retaining SDK secrets or duplicating API failures', async () => {
+  const h = harness(), events = [];
+  const stop = h.diagnostics.installDiagnosticSink(event => events.push(JSON.parse(JSON.stringify(event))));
+  try {
+    h.state.tokenError = new Error('secret-token-and-device-data');
+    assert.equal(await h.push.registerPush(async () => assert.fail(), 'silent'), 'unavailable');
+    assert.deepEqual(events, [{ category: 'runtime', severity: 'warning', code: 'PUSH_TOKEN_UNAVAILABLE', action: 'push.registration' }]);
+    delete h.state.tokenError; events.length = 0;
+    assert.equal(await h.push.registerPush(async () => { throw new Error('HTTP request already diagnosed'); }, 'silent'), 'unavailable');
+    assert.deepEqual(events, [], 'API registration failures are diagnosed once by the API client');
+    h.state.permission = { granted: false, canAskAgain: true };
+    assert.equal(await h.push.registerPush(async () => assert.fail(), 'silent'), 'denied');
+    assert.deepEqual(events, [], 'Notification consent denial is an actionable preference, not an app fault');
+    assert.equal(h.calls.some(call => call[0] === 'prompt'), false);
+  } finally { stop(); }
+});
 test('Expo 57 Android channels retain the system sound without requesting a missing custom resource', async () => {
   const h = harness(), stop = h.push.startPush(() => {});
   await settle();
@@ -93,6 +109,23 @@ test('foreground calls sound only for the current account and an unexpired autho
   assert.equal((await behavior({ ...call, action: 'call-ended' })).shouldShowBanner, false);
   assert.equal((await behavior({ ...call, expiresAt: undefined })).shouldPlaySound, false);
   assert.equal((await behavior({ ...call, targetType: 'thread', category: 'messages' })).priority, 'high');
+});
+
+test('call notification bodies identify the caller while Answer and Decline never become profile taps', async () => {
+  const h = harness(), opened = [], stop = h.push.startPush(target => opened.push(target));
+  const call = '507f1f77bcf86cd799439013';
+  const data = { targetType: 'call', targetId: call, callerId: peer, recipientId: self, category: 'calls', expiresAt: new Date(Date.now() + 30000).toISOString() };
+  for (const action of ['answer', 'decline', 'ANSWER', 'DECLINE']) h.state.open(response(`explicit-${action}`, data, action));
+  assert.equal(opened.length, 0);
+  h.state.open(response('call-body', data)); await settle();
+  assert.equal(opened.length, 1); assert.equal(opened[0].actorId, peer);
+  assert.equal(h.target.notificationPerson(opened[0], self), peer);
+  const invalid = h.target.notificationTargetFrom({ ...data, callerId: 'https://invalid.test' });
+  assert.equal(h.target.notificationPerson(invalid, self), undefined);
+  assert.equal(h.target.notificationTargetFrom({ ...data, actorId: self }).actorId, self, 'A valid explicit actor takes precedence over the compatibility field');
+  for (const targetType of ['official', 'support', 'host', 'appUpdate', 'inbox'])
+    assert.equal(h.target.notificationPerson({ targetType, actorId: peer, targetId: peer }, self), undefined, 'Account and service notices keep their own destinations');
+  stop();
 });
 test('a visible conversation silences its sound, banner and tray entry without muting other chats or calls', async () => {
   const h = harness();let visible = peer;

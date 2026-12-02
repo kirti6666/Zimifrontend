@@ -53,6 +53,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import javax.net.ssl.HttpsURLConnection
 import expo.modules.notifications.notifications.model.Notification as ExpoNotification
+import expo.modules.notifications.notifications.model.NotificationAction
+import expo.modules.notifications.notifications.model.NotificationResponse
+import expo.modules.notifications.service.NotificationsService
 
 /** A native ringing surface and owner-bound navigation hints, never call authority. */
 internal object BinzoIncomingCalls {
@@ -147,6 +150,18 @@ internal object BinzoIncomingCalls {
       store.edit().remove("pending").commit()
       if (launchingAction == actionId) launchingAction = null
     }
+  }
+  /** A tray body tap opens the caller profile without declining/answering the
+   * call. Clear only an incidental Open; explicit choices retain priority. */
+  fun openProfile(context: Context, id: String, recipient: String?) = synchronized(BinzoNotifications) {
+    val ring = current(context, id, recipient) ?: return@synchronized
+    if (ring.optString("decision") in setOf("answer", "decline")) return@synchronized
+    val pending = json(prefs(context).getString("pending", null))
+    if (pending?.optString("callId") == id && pending.optString("recipientId") == recipient) {
+      if (pending.optString("action") != "open") return@synchronized
+      clear(context, pending.optString("actionId"))
+    }
+    main.post { screen?.get()?.closeForProfile(id) }
   }
   @JvmOverloads
   fun queue(context: Context, id: String, recipient: String?, action: String, dispatch: Boolean = true): Boolean = synchronized(BinzoNotifications) {
@@ -259,6 +274,10 @@ internal object BinzoIncomingCalls {
     val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, BinzoNotifications.CHANNEL) else Notification.Builder(context)
     val icon = drawable(context, "notification_icon").takeIf { it != 0 } ?: context.applicationInfo.icon
     val open = pendingIntent(context, value, "open")
+    // The card body is ordinary person navigation. Full-screen presentation and
+    // explicit Answer/Decline keep their native activity and secure-unlock flow.
+    val profile = NotificationsService.createNotificationResponseIntent(context, notification,
+      NotificationAction(NotificationResponse.DEFAULT_ACTION_IDENTIFIER, null, true))
     val answer = pendingIntent(context, value, "answer")
     val decline = pendingIntent(context, value, "decline")
     val name = value.optString("callerName")
@@ -266,7 +285,7 @@ internal object BinzoIncomingCalls {
     val picture = photo ?: cachedPhoto(value.optString("callerAvatarUrl"))
     builder.setSmallIcon(icon).setContentTitle(name)
       .setContentText(if (video) "Incoming video call" else "Incoming voice call")
-      .setContentIntent(open).setCategory(Notification.CATEGORY_CALL).setOngoing(true).setAutoCancel(false)
+      .setContentIntent(profile).setCategory(Notification.CATEGORY_CALL).setOngoing(true).setAutoCancel(false)
       .setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PRIVATE).setPriority(Notification.PRIORITY_MAX)
       .setColor(Color.rgb(236, 7, 133)).setColorized(true)
     picture?.let { builder.setLargeIcon(it) }
@@ -357,6 +376,10 @@ class BinzoIncomingCallActivity : Activity() {
     setIntent(intent); showCall(intent)
   }
   override fun onResume() { super.onResume(); resumed = true; handler.removeCallbacks(check); check.run(); handler.post { beginUnlock() } }
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus) handler.post { beginUnlock() }
+  }
   override fun onPause() { resumed = false; handler.removeCallbacks(check); super.onPause() }
   @Deprecated("Legacy Android credential result")
   override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -365,6 +388,7 @@ class BinzoIncomingCallActivity : Activity() {
   }
   override fun onDestroy() { cancelUnlock(); handler.removeCallbacks(check); cancelPhoto(); loader.shutdownNow(); stopMotion(); BinzoIncomingCalls.detach(this); super.onDestroy() }
   fun closeIfMatches(id: String?) { if (id == null || callId == id) { cancelUnlock(); finish() } }
+  fun closeForProfile(id: String) { if (callId == id && !decided && unlockAction == null) finish() }
   private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
   private fun label(value: String, size: Float, color: Int = Color.WHITE) = TextView(this).apply {
     text = value; textSize = size; setTextColor(color); gravity = Gravity.CENTER; fontFeatureSettings = "kern"; setPadding(dp(12), dp(4), dp(12), dp(4))
@@ -551,7 +575,11 @@ class BinzoIncomingCallActivity : Activity() {
   }
   private fun beginUnlock() {
     val action = unlockAction ?: return
-    if (!resumed || unlockStarted || isFinishing || isDestroyed) return
+    // A cold notification can resume before its show-when-locked window is
+    // focused. Requesting dismissal then races Android's occlusion transition,
+    // which can cancel the credential prompt and lose the explicit Answer.
+    // Resume from window focus instead of adding a fixed startup delay.
+    if (!resumed || !hasWindowFocus() || unlockStarted || isFinishing || isDestroyed) return
     val value = BinzoIncomingCalls.current(this, callId, recipient) ?: run { cancelUnlock(); finish(); return }
     unlockStarted = true
     val revision = unlockRevision; val expectedCall = callId; val expectedOwner = recipient

@@ -423,6 +423,17 @@ export function createNativeMedia(
     if (current.initiator && pc.signalingState === "have-local-offer") { resend(current); return; }
     current.candidates.forEach(candidate => signal(current, { candidate }));
   }
+  function resumeConnection(current: Session) {
+    if (!valid(current) || !current.pc || connected(current.pc)) return;
+    // A restored socket/foreground can deliver signaling now. Waiting for an
+    // already-running retry timer adds up to three seconds after that recovery.
+    // Replay the same SDP (including a possibly lost answer) and candidates;
+    // never replace ICE, reopen capture or extend this outage's deadline.
+    enqueue(current, async () => {
+      if (current.pc && !connected(current.pc)) resend(current);
+    });
+    recover(current);
+  }
   async function addCandidate(pc: RTCPeerConnection, candidate: Record<string, unknown>) {
     try { await pc.addIceCandidate(candidate); }
     catch { /* A late candidate can belong to the previous ICE generation. */ }
@@ -682,7 +693,7 @@ export function createNativeMedia(
   async function connect(data: Record<string, unknown>) {
     const callId = String(data.callId || ""), peerId = String(data.peerId || "");
     if (!callId || !peerId) throw new Error("The call participant could not be identified. Please try again.");
-    if (session?.id === callId) return session.started;
+    if (session?.id === callId) { resumeConnection(session); return session.started; }
     disposePeer();
     handoffCall = null; expectedCall = callId;
     const current: Session = {
@@ -843,7 +854,7 @@ export function createNativeMedia(
           for (const finish of [...foregroundWaiters]) finish();
         }
         if (session?.pc && (event.type === "app.foreground" || data.connected)) {
-          if (!connected(session.pc)) recover(session);
+          if (!connected(session.pc)) resumeConnection(session);
           else void sample(session);
         }
         break;

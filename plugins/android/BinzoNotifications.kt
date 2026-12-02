@@ -197,7 +197,12 @@ class BinzoNotificationsService : NotificationsService() {
         delegate.handleNotification(notification)
       }
       override fun handleNotificationResponse(response: NotificationResponse) {
-        BinzoNotifications.envelope(context, response.notification)?.takeIf { it.incoming }?.let { BinzoNotifications.closeRing(context, it.targetId) }
+        BinzoNotifications.envelope(context, response.notification)?.takeIf { it.incoming }?.let {
+          val callId = it.targetId ?: return@let
+          if (response.actionIdentifier == NotificationResponse.DEFAULT_ACTION_IDENTIFIER)
+            BinzoIncomingCalls.openProfile(context, callId, BinzoNotifications.data(response.notification)?.get("recipientId"))
+          else BinzoNotifications.closeRing(context, callId)
+        }
         delegate.handleNotificationResponse(response)
       }
       override fun handleNotificationsDropped() = delegate.handleNotificationsDropped()

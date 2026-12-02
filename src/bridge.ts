@@ -217,6 +217,7 @@ export type AppMessage =
   | { type: "notifications.saved"; data: NotificationReadPatch & NotificationReadResult & { requestId: number } }
   | { type: "notifications.error"; data: { requestId: number; message: string } }
   | { type: "notifications.changed"; data: Record<string, never> }
+  | { type: "notification.received"; data: import("./api/types").AppNotification & { sourceId?: string } }
   | { type: "push.opened"; data: NotificationTarget & { ownerId?: string; post?: UserPost; profile?: PublicProfile } }
   | { type: "data.catalog"; data: Catalog }
   | { type: "payments.routes"; data: PaymentRoutes & { requestId: number } }
@@ -380,9 +381,26 @@ export function createBridge(post: (msg: AppMessage) => void) {
     });
     return nativePushReady;
   };
+  type PushRegistration = { token: string; protocol: ReturnType<typeof pushDeliveryProtocol>; session: number; owner?: string; at: number };
+  let registeredPushDevice: PushRegistration | undefined;
+  let registeringPushDevice: (PushRegistration & { promise: Promise<void> }) | undefined;
   const registerPushDevice = (token: string) => {
-    const protocol = pushDeliveryProtocol();
-    return protocol ? api.registerPushDevice(token, protocol) : api.registerPushDevice(token);
+    const protocol = pushDeliveryProtocol(), session = getSessionVersion(), owner = accountId, version = epoch;
+    const same = (value?: PushRegistration) => value?.token === token && value.protocol === protocol && value.session === session && value.owner === owner;
+    // Re-read the native token on resume, without uploading an unchanged token
+    // every time. Periodic registration also repairs a server-retired device.
+    if (same(registeredPushDevice) && Date.now() - registeredPushDevice!.at < 15 * 60000) return Promise.resolve();
+    if (same(registeringPushDevice)) return registeringPushDevice!.promise;
+    const entry = { token, protocol, session, owner, at: Date.now(), promise: Promise.resolve() };
+    entry.promise = Promise.resolve().then(() => {
+      if (!current(version) || session !== getSessionVersion() || owner !== accountId || !sessionAvailable) throw new Error("Device registration was retired");
+      return protocol ? api.registerPushDevice(token, protocol) : api.registerPushDevice(token);
+    }).then(() => {
+      if (registeringPushDevice === entry && session === getSessionVersion() && owner === accountId && sessionAvailable)
+        registeredPushDevice = { token, protocol, session, owner, at: Date.now() };
+    }).finally(() => { if (registeringPushDevice === entry) registeringPushDevice = undefined; });
+    registeringPushDevice = entry;
+    return entry.promise;
   };
   let hostStatus: string | undefined;
   let hostAccount: Account | undefined;
@@ -983,6 +1001,13 @@ export function createBridge(post: (msg: AppMessage) => void) {
   // the device decides whether it can receive it.
   let pushStatus: PushStatus = "unavailable";
   let pushSession: number | undefined;
+  let pushRevision = 0, pushRetryAttempt = 0;
+  let pushRetryTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearPushRetry = () => { clearTimeout(pushRetryTimer); pushRetryTimer = undefined; };
+  const resetPushRegistration = () => {
+    clearPushRetry(); pushRevision++; pushRetryAttempt = 0; pushStatus = "unavailable";
+    registeredPushDevice = undefined; registeringPushDevice = undefined;
+  };
   let callAlertsWatched = false;
   let permissionAction: { requestId: number; document: number; sessionVersion: number; epoch: number; retired: boolean } | undefined;
   let pushOpenPending: NotificationTarget | undefined;
@@ -990,16 +1015,28 @@ export function createBridge(post: (msg: AppMessage) => void) {
   let nativeIncoming: NativeCallAction | null = null;
   let nativeIncomingFlight: string | undefined;
   const handledIncomingActions = new Set<string>();
-  const syncPush = async (mode: PushMode) => {
-    const version = epoch, sessionVersion = getSessionVersion();
-    const applicable = () => current(version) && sessionVersion === getSessionVersion() && sessionAvailable;
-    try { await nativePushReady; } catch { return; }
+  const syncPush = async (mode: PushMode, rotatedToken?: string) => {
+    clearPushRetry();
+    const version = epoch, sessionVersion = getSessionVersion(), revision = ++pushRevision;
+    const applicable = () => current(version) && sessionVersion === getSessionVersion() && sessionAvailable && revision === pushRevision;
+    let status: PushStatus = "unavailable";
+    try {
+      await nativePushReady;
+      if (!applicable()) return;
+      status = await registerPush(token => {
+        if (!applicable()) throw new Error("Device registration was retired");
+        return registerPushDevice(rotatedToken ?? token);
+      }, mode, applicable);
+    } catch { /* Native storage and token transport can recover on the next retry. */ }
     if (!applicable()) return;
-    const status = await registerPush(token => {
-      if (!applicable()) throw new Error("Device registration was retired");
-      return registerPushDevice(token);
-    }, mode, applicable);
-    if (!current(version) || sessionVersion !== getSessionVersion() || status === pushStatus) return;
+    if (status === "unavailable" && appActive && !liveOnboarding && Platform?.OS === "android") {
+      const delay = Math.min(60000, 5000 * 2 ** Math.min(pushRetryAttempt++, 4));
+      pushRetryTimer = setTimeout(() => {
+        pushRetryTimer = undefined;
+        if (applicable() && appActive) void syncPush("silent");
+      }, delay);
+    } else pushRetryAttempt = 0;
+    if (status === pushStatus) return;
     pushStatus = status;
     quietly(loadProfileSettings(), "profile.settings.load");
   };
@@ -1022,15 +1059,16 @@ export function createBridge(post: (msg: AppMessage) => void) {
     pushOpenPending = undefined;
     if (target.recipientId && target.recipientId !== accountId) return;
     const applicable = () => current(version) && sessionVersion === getSessionVersion() && revision === pushOpenRevision && sessionAvailable;
-    // Every tap about another person opens that person's profile. Only a call
-    // that is still ringing shows its Answer/Decline stage instead.
+    // Body/list taps are profile navigation, including a still-ringing call.
+    // Explicit native Answer/Decline remain on the separate incoming path.
     const person = notificationPerson(target, accountId);
-    const openPerson = async (id: string) => {
-      let profile: PublicProfile | undefined;
-      try { profile = await api.publicProfile(id); } catch { /* The profile screen loads it again and keeps Retry. */ }
+    const openPerson = (id: string) => {
+      // Show the destination and its existing loading state immediately. A
+      // profile prefetch here would leave a slow notification tap inert.
       if (applicable()) emit({ type: "push.opened", data: { targetType: "creator", targetId: id, ...(target.notificationId ? { notificationId: target.notificationId } : {}),
-        ...(target.category ? { category: target.category } : {}), ...(profile?.id === id ? { profile } : {}) } });
+        ...(target.category ? { category: target.category } : {}) } });
     };
+    if (person) { openPerson(person); return; }
     const expired = !!target.expiresAt && Date.parse(target.expiresAt) <= Date.now();
     if (expired && activeCall !== target.targetId) {
       if (person) return openPerson(person);
@@ -1043,18 +1081,15 @@ export function createBridge(post: (msg: AppMessage) => void) {
         if (applicable()) emit({ type: "official.open", data: {} });return;
       } else if (target.targetType === "appUpdate") {
         notifyAppUpdate(false);
-      } else if (target.targetType === "call" && target.targetId && activeCall === target.targetId) {
-        // The web restores this connected call from its minimized bar.
-        if (applicable()) emit({ type: "push.opened", data: target });return;
-      } else if (target.targetType === "call" && target.targetId && !activeCall && !pendingOutgoing && !verifyCall) {
+      } else if (target.targetType === "call" && target.targetId) {
+        // Legacy payloads may omit the caller. Resolve only the person, never
+        // prepare media, create a call lease or present Answer from a body tap.
         const incoming = await api.notificationCall(target.targetId);
         if (!applicable()) return;
-        if (incoming && canReceiveIncomingCall(incoming.callId) && (hasHostAccess() || accountRole === "user" && incoming.fromHost)) {
-          holdCallActivity(incoming.callId);
-          emit({ type: "call.incoming", data: incoming });return;
+        if (incoming && incoming.recipientId === accountId && incoming.from.id !== accountId) {
+          openPerson(incoming.from.id); return;
         }
       }
-      if (person) return await openPerson(person);
       if (target.targetType === "thread" && target.targetId) {
         const profile = await api.publicProfile(target.targetId);
         if (applicable()) emit({ type: "push.opened", data: { ...target, profile } });
@@ -1067,7 +1102,6 @@ export function createBridge(post: (msg: AppMessage) => void) {
       if (applicable()) emit({ type: "push.opened", data: target });
     } catch {
       if (!applicable()) return;
-      if (person) return openPerson(person);
       emit({ type: "push.opened", data: { targetType: "inbox", notificationId: target.notificationId } });
     }
   };
@@ -1183,7 +1217,15 @@ export function createBridge(post: (msg: AppMessage) => void) {
         return purchase;
       }
     } catch (error) {
-      if (current(version) && getSessionVersion() === sessionVersion && owner === accountId) operationError(error, kind === "premium" ? "themes.premium.verify" : "wallet.verify", { merchantOrderId: orderId });
+      if (current(version) && getSessionVersion() === sessionVersion && owner === accountId) {
+        const action = kind === "premium" ? "themes.premium.verify" : "wallet.verify";
+        // A closed order still reconciles in the background. Only a live
+        // checkout/manual check may present its verification error to the user.
+        const visible = kind === "premium" || [...purchaseActivities].some(entry => purchaseActivityCurrent(entry) &&
+          !entry.dismissed && !entry.uiClosed && entry.kind === kind && entry.orderId === orderId);
+        if (visible) operationError(error, action, { merchantOrderId: orderId });
+        else reportDiagnosticError(error, action);
+      }
     } })().finally(() => {
       verifyingPurchases.delete(key);
       if (activity) {
@@ -1252,6 +1294,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
     stopLive.setActive?.(appActive && !liveOnboarding);
     if (chatLease) { chatLease.revision++; flushChatActivity(); }
     if (!appActive) {
+      clearPushRetry();
       clearTimeout(homeRefreshTimer); homeRefreshTimer = undefined;
       if (coinStore) coinStore.departed = true;
       for (const external of externalCoinCheckouts.values()) {
@@ -1278,7 +1321,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
       }
     }
     if (accountId && getCachedToken() && !hostAccount?.requiresOnboarding) quietly(loadThemes(), "themes.load");
-    if (pushSession === getSessionVersion() && sessionAvailable && pushStatus !== "registered") void syncPush("silent");
+    if (pushSession === getSessionVersion() && sessionAvailable) void syncPush("silent");
     // Back from a phone settings screen opened by the calls-when-closed sheet.
     if (callAlertsWatched && webReady) {
       const version = epoch;
@@ -1319,6 +1362,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
     let connectedBefore = false;
     stopLive = connectRealtime(token, event => {
       if (!current(version)) return;
+      if (event.type === "notification.received" && (!appActive || liveOnboarding || event.data?.recipientId !== accountId)) return;
       if (!LIVE_STREAMING_ENABLED && event.type.startsWith("stream.") && event.type !== "stream.ended") {
         // A delayed room transition must not open media or leave a billable
         // private call behind after broadcasting has been switched off.
@@ -1449,6 +1493,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
     void flushStreamLink(); flushPushOpen(); void flushNativeIncoming();
   };
   const unsubscribe = onSessionExpired(() => {
+    resetPushRegistration();
     support.reset(); official.reset();
     void syncNativePush(null).catch(() => {});
     clearDeliveredPush();
@@ -1834,7 +1879,14 @@ export function createBridge(post: (msg: AppMessage) => void) {
           pendingPurchases.delete(purchase.merchantOrderId);
           if (owner) void forgetPendingPayment(owner, purchase.merchantOrderId);
         }
-        if (!applicable()) return;
+        if (!applicable()) {
+          // A closed checkout has no remaining presentation, but a late
+          // terminal response still requires an authoritative balance refresh.
+          if (sessionCurrent() && purchase.status !== "PENDING") {
+            if (kind === "premium") quietly(loadThemes(), "themes.load"); else quietly(refreshWallet(), "wallet.load");
+          }
+          return;
+        }
         if (prepareOnly && retained && purchase.status === "PENDING")
           preparedCoinCheckout = { purchase, activity, document, generation: checkoutGeneration };
         // Deliver the owned order before opening a provider app. A failed launch
@@ -1969,6 +2021,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
         return;
       }
       case "auth.logout": {
+        resetPushRegistration();
         ringing.reset();
         support.reset(); official.reset();
         const nativeClearing = syncNativePush(null);
@@ -2756,15 +2809,19 @@ export function createBridge(post: (msg: AppMessage) => void) {
   const stopPush = startPush(data => {
     const target = notificationTargetFrom(data);
     if (!target) return;
-    if (target.targetType === "call" && nativeIncoming?.callId === target.targetId) return;
+    if (target.targetType === "call" && nativeIncoming && nativeIncoming.callId === target.targetId && target.recipientId === nativeIncoming.recipientId) {
+      // A body tap can leave the ringing surface, but must never replace an
+      // explicit Answer/Decline already being handed off.
+      if (nativeIncoming.action !== "open") return;
+      clearIncomingCallAction(nativeIncoming.actionId);
+    }
     pushOpenPending = target;pushOpenRevision++;void flushPushOpen();
   }, recipientId => sessionAvailable && !!accountId && (!recipientId || recipientId === accountId),
     target => target.targetType === "thread" && !!target.recipientId && target.recipientId === accountId && target.targetId === visibleChatPeer());
   const stopIncomingActions = onIncomingCallAction(action => { nativeIncoming = action; void flushNativeIncoming(); });
   const stopPushToken = onPushTokenChange(token => {
     if (pushSession === getSessionVersion() && sessionAvailable) {
-      const version = epoch, sessionVersion = getSessionVersion();
-      void nativePushReady.then(() => { if (current(version) && sessionVersion === getSessionVersion() && sessionAvailable) return registerPushDevice(token); }).catch(() => {});
+      void syncPush("silent", token);
     }
   });
 
@@ -2806,6 +2863,6 @@ export function createBridge(post: (msg: AppMessage) => void) {
       if (verification) void api.endVerificationCall(verification.callId).catch(() => {});
       if (stream) void (stream.hosting ? api.endStream(stream.id) : api.leaveStream(stream.id)).catch(() => {});
     },
-    close: () => { setChatActivity(); void syncPushConversation(null, null).catch(() => {}); ringing.reset(); support.reset(); official.reset(); callRecovery?.close(); closed = true; resetUpdateActivities(); epoch++; callGeneration++; resetHomeReads(); unsubscribe(); stopConnection(); activity?.remove(); linkSubscription.remove(); stopPush(); stopIncomingActions(); stopPushToken(); stopLive(); },
+    close: () => { resetPushRegistration(); setChatActivity(); void syncPushConversation(null, null).catch(() => {}); ringing.reset(); support.reset(); official.reset(); callRecovery?.close(); closed = true; resetUpdateActivities(); epoch++; callGeneration++; resetHomeReads(); unsubscribe(); stopConnection(); activity?.remove(); linkSubscription.remove(); stopPush(); stopIncomingActions(); stopPushToken(); stopLive(); },
   };
 }

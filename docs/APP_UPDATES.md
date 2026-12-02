@@ -62,6 +62,18 @@ settings or installation keeps the app locked. Only an installed current build
 passes the policy check. Downloading the file or opening the installer is not
 treated as a completed update. Account credentials are retained.
 
+Incoming answers reuse the fresh authenticated `/calls/:id/incoming` snapshot
+instead of waiting for a second update-session request. Verification starts
+before native build metadata finishes loading. Admission still requires the
+current native action, its current session, the unexpired snapshot and a native
+call lease for that exact call. The snapshot keeps its original age when Open
+becomes Answer; it is never persisted as update permission. While the call is
+active, newly received update policy is deferred and installation is blocked.
+Releasing the call lease restores a known mandatory update immediately; a
+pending startup policy check resumes when no protected activity remains.
+Fast admission also retires older update-session reads, so their late responses
+cannot reopen the app after the verified call has ended.
+
 The coordinator lives in `src/app-update-controller.ts`; metadata and public
 checks live in `src/app-update-policy.ts`. `App.tsx` mounts the WebView only when
 the coordinator allows access. Mandatory publication does not end an ongoing
