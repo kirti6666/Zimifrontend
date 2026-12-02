@@ -20,6 +20,7 @@ import { NATIVE_MEDIA_ENABLED, NativeMediaLayer } from "./src/native-media/view"
 import type { NativeMediaLayout } from "./src/native-media/protocol";
 import { reportDiagnostic } from "./src/diagnostics";
 import { startDiagnostics } from "./src/diagnostics-runtime";
+import { startAcquisition } from "./src/acquisition-runtime";
 
 /* Matches --canvas in web/aurora.css for each theme. */
 const CANVAS = { light: "#ffffff", dark: "#000000" } as const;
@@ -72,6 +73,7 @@ const withThemeCache = (page: string, cache: ThemeCache) =>
 
 export default function App() {
   useEffect(() => startDiagnostics(), []);
+  useEffect(() => startAcquisition(), []);
   const updates = useAppUpdates();
   const incoming = useIncomingCall(updates.state);
   const priorityIncoming = !!incoming.action;

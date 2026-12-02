@@ -296,6 +296,24 @@ const voice = 'data:audio/webm;codecs=opus;base64,' + voiceBytes.toString('base6
   assert.equal(signedIn.balance, undefined); assert.equal(signedIn.earned, undefined); assert.equal(signedIn.requiresOnboarding, true);
   installationId='5ee7ef02-1d49-4bd9-a280-f25996f77111';
   expect('POST','/auth/otp/verify',{user,tokens:{accessToken:'access',refreshToken:'refresh',expiresIn:900,refreshExpiresIn:3600},isNewUser:false,requiresOnboarding:false},body=>assert.equal(body.installationId,installationId));await api.verifyOtp('+919876543210','123456');installationId=undefined;
+  const acquisition = load('src/acquisition.ts'), acquisitionToken = 'a'.repeat(43);
+  let trackingSupported = false;
+  const stopAcquisition = acquisition.installAcquisitionContext(() => trackingSupported ? { appInstanceId: '5ee7ef02-1d49-4bd9-a280-f25996f77222', touchToken: acquisitionToken, method: 'app_link' } : undefined);
+  for (const supported of [false, true]) {
+    trackingSupported = supported;
+    expect('POST', '/auth/otp/verify', { user, tokens: { accessToken: 'access', refreshToken: 'refresh', expiresIn: 900, refreshExpiresIn: 3600 }, isNewUser: supported, requiresOnboarding: supported }, (body, options) => {
+      assert.equal(options.auth, false);
+      if (supported) assert.deepEqual(plain(body.acquisition), { appInstanceId: '5ee7ef02-1d49-4bd9-a280-f25996f77222', touchToken: acquisitionToken, method: 'app_link' });
+      else assert.equal(Object.hasOwn(body, 'acquisition'), false, 'Older strict OTP endpoints receive no extra acquisition field');
+      assert.equal(body.installationId, undefined, 'Analytics must not synthesize financial/device evidence');
+    });
+    const result = await api.verifyOtp('+919876543210', '123456'); assert.equal(result.isNew, supported);
+    assert.equal(Object.hasOwn(result, 'acquisition'), false, 'Native tracking evidence never enters the public account payload');
+  }
+  stopAcquisition();
+  const stopBrokenAcquisition = acquisition.installAcquisitionContext(() => { throw Error('optional storage unavailable'); });
+  expect('POST', '/auth/otp/verify', { user, tokens: { accessToken: 'access', refreshToken: 'refresh', expiresIn: 900, refreshExpiresIn: 3600 }, isNewUser: false, requiresOnboarding: false }, body => assert.equal(Object.hasOwn(body, 'acquisition'), false));
+  await api.verifyOtp('+919876543210', '123456'); stopBrokenAcquisition();
   for (const code of ['0123', '01234567']) {
     expect('POST', '/auth/otp/verify', { user, tokens: { accessToken: 'access', refreshToken: 'refresh', expiresIn: 900, refreshExpiresIn: 3600 }, isNewUser: false, requiresOnboarding: false }, body => {
       assert.equal(body.otp, code, 'Provider OTP length and leading zeroes survive the native API');

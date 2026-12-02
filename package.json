@@ -28,6 +28,7 @@
     "test:gift-playback": "npm run build:web && node scripts/test-gift-chroma.cjs && node scripts/test-gift-playback-core.cjs && node scripts/test-gift-playback-progressive.cjs && node scripts/test-gift-originals.cjs && node scripts/test-gift-motion.cjs && node scripts/test-call-gift-sync.cjs && node scripts/test-chat-gift-playback.cjs",
     "test:call-gift-sync": "npm run build:web && node scripts/test-call-gift-sync.cjs",
     "test:api-adapter": "node scripts/test-api-adapter.cjs",
+    "test:acquisition": "node --test scripts/test-acquisition.cjs && node scripts/test-api-adapter.cjs && node scripts/test-device-permissions.cjs",
     "test:app-updates": "node scripts/test-app-updates.cjs && node scripts/test-update-connectivity.cjs",
     "test:native-updater": "node scripts/test-native-apk-updater.cjs",
     "test:media": "node scripts/test-api-adapter.cjs && node scripts/test-profile-media.cjs",

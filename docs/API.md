@@ -28,6 +28,42 @@ Native.on("call.connected")      <--  postToWeb(...)
 The screens never call the server directly. The app adds the login token,
 handles errors and forwards live events.
 
+## Website APK acquisition
+
+`src/acquisition-runtime.ts` runs independently of login, calls and the WebView.
+It stores a separate OS-generated UUID in native SecureStore (`zimi.acquisition.v1`),
+and posts `{appInstanceId,platform:"android",appVersion?}` to
+`POST /acquisition/first-open`. This is a **first observed app instance**, including
+an existing installation that upgrades to a tracked build; it is not proof of a
+new install, a completed APK download, or a unique person. Clearing app data can
+create another instance. The server deduplicates the UUID and retains its original
+first-observed time. The app omits `installedAt` because it has no actual native
+installation timestamp.
+
+The website can hand off its opaque, 43-character base64url touch token through
+`binzolive://acquisition?token=...` after installation. Both cold and warm links
+are captured without opening a screen or disturbing an incoming/connected call.
+No URL, raw UTM fields, phone number, account ID or IP fingerprint is stored in the
+app's tracking record. A direct launcher open without this hand-off remains
+unattributed. Play Store referrer integration is deferred.
+
+The token is sent as `{touchToken,method:"app_link"}` on the same idempotent
+first-open request; the server may fill an unknown attribution until its first
+new registration binds it, and never replaces a known source. Local tokens expire
+after 30 days. Account changes retain the app-instance evidence; existing logins
+do not become registrations, and the backend alone snapshots attribution on a
+genuinely new signup.
+
+Only a `202 {success:true,data:{accepted:true,trackingVersion:1}}` response in the
+current process enables the optional OTP field
+`acquisition:{appInstanceId,touchToken?,method?:"app_link"}`. Old servers receive
+the original OTP body. OTP never waits for tracking. The public tracking transport
+sends no cookies or bearer token, has an eight-second timeout, retains its small
+native outbox after failures, and retries at most five times per foreground cycle
+with backoff. Backgrounding/cleanup aborts pending requests. It never touches the
+existing financial installation ID or first-launch permission state. Run
+`npm run test:acquisition` for transport, lifecycle, OTP and permission regressions.
+
 ## Host user directory
 
 An approved host's Home header has Members and Active Hosts tabs. Members shows

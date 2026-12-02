@@ -11,6 +11,7 @@ import { leaderboardFrom, officialChatFrom, referralFrom } from "./adapters";
 import { relationshipsFrom } from "./adapters";
 import { payoutKycFrom, withdrawalQuoteFrom } from "./payout-verification";
 import { getInstallationId } from "../installation";
+import { getAcquisitionContext } from "../acquisition";
 import { validPayoutKycInput, validPayoutQuoteProof } from "../payout-verification";
 import type { PayoutKycInput, PayoutQuoteProof } from "./types";
 import { memberUsersFrom, profileDirectoryFrom } from "./adapters";
@@ -135,7 +136,8 @@ export const api = {
   async verifyOtp(phone: string, code: string, _role?: Role, _signup?: boolean, dialCode?: string): Promise<Session> {
     if (!/^\d{4,8}$/.test(code)) throw new ApiError("Enter the 4 to 8-digit verification code from your message.", 400);
     const installationId = await getInstallationId();
-    const response = await request<{ tokens: SessionTokens; user: unknown; isNewUser: boolean; requiresOnboarding: boolean }>("POST", "/auth/otp/verify", { ...phonePayload(phone, dialCode), otp: code, client: "native", ...(installationId ? { installationId } : {}) }, { auth: false });
+    const acquisition = getAcquisitionContext();
+    const response = await request<{ tokens: SessionTokens; user: unknown; isNewUser: boolean; requiresOnboarding: boolean }>("POST", "/auth/otp/verify", { ...phonePayload(phone, dialCode), otp: code, client: "native", ...(installationId ? { installationId } : {}), ...(acquisition ? { acquisition } : {}) }, { auth: false });
     const data = record(response), tokens = data.tokens;
     if (!isSessionTokens(tokens)) throw new ApiError("Sign-in could not be completed. Request a new code and try again.", 502);
     return { ...accountFrom(data), tokens, isNew: response.isNewUser === true };
