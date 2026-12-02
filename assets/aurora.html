@@ -11700,6 +11700,7 @@ function createGiftVideoRenderer(canvas,video){
 ﻿/* Keep original gift bytes cached and each playback image alive outside screen
    redraws. Calls and conversations share presentation, never financial state. */
 function giftIsVideo(media){try{return /\.(?:mp4|webm)$/i.test(new URL(media).pathname)}catch{return false}}
+function giftIsGif(media){try{return /\.gif$/i.test(new URL(media).pathname)}catch{return false}}
 window.ZimiGiftPlayback=(()=>{
   const artwork=new Map(),warmImages=new Map(),maxBytes=64*1024*1024,maxEntries=3;
   function fetchSource(media){
@@ -11782,7 +11783,7 @@ window.ZimiGiftPlayback=(()=>{
   function preload(media){
     if(!media)return Promise.resolve(false);
     const video=giftIsVideo(media);
-    if(video&&matchMedia('(prefers-reduced-motion: reduce)').matches)return Promise.resolve(false);
+    if((video||giftIsGif(media))&&matchMedia('(prefers-reduced-motion: reduce)').matches)return Promise.resolve(false);
     // Selecting another gift must not leave several large originals downloading
     // on the call's connection. Active/queued consumers hold explicit leases.
     for(const [key,entry] of artwork)if(key!==media&&!entry.ready&&entry.warm){
@@ -11898,10 +11899,10 @@ window.ZimiGiftPlayback=(()=>{
         item.motionSource=media;item.image.src=media;
       }finally{lease?.release();if(item.releaseFile===lease?.release)item.releaseFile=null}
     }
-    function videoStill(item){
+    function videoStill(item,staticPosterOnly=false){
       if(active!==item)return;
       stopVideo(item);
-      if(item.poster&&!giftIsVideo(item.poster)){
+      if(item.poster&&!giftIsVideo(item.poster)&&(!staticPosterOnly||item.poster!==item.media&&!giftIsGif(item.poster))){
         const image=item.image=document.createElement('img');
         image.className=options.imageClass||'';image.alt='';image.src=item.poster;
         item.art.appendChild(image);
@@ -12006,13 +12007,14 @@ window.ZimiGiftPlayback=(()=>{
       if(!options.available(queue[0])){clear();return}
       if(options.obstructed?.())return;
       const item=queue.shift();active=item;item.state='loading';
+      const reducedGif=giftIsGif(item.media)&&matchMedia('(prefers-reduced-motion: reduce)').matches;
       portal=document.createElement('div');portal.id=options.id;portal.className=options.className||'';
       portal.setAttribute('aria-hidden','true');portal.dataset.state='loading';portal.dataset.transferId=item.transferId||item.requestId||'';
       portal.dataset.provisional=String(!!item.provisional);
       const art=options.artClass?document.createElement('div'):portal;
       item.art=art;
       if(art!==portal){art.className=options.artClass;portal.appendChild(art)}
-      if(item.media&&!giftIsVideo(item.media)){
+      if(item.media&&!giftIsVideo(item.media)&&!reducedGif){
         const image=item.image=document.createElement('img');
         image.className=options.imageClass||'';image.alt='';image.draggable=false;image.decoding='async';
         image.dataset.transferId=item.transferId||item.requestId||'';image.dataset.mediaUrl=item.media;
@@ -12047,7 +12049,8 @@ window.ZimiGiftPlayback=(()=>{
       }
       document.body.appendChild(portal);position();options.onLoading?.(item);
       loadingTimer=setTimeout(()=>finish(item),60000);
-      if(giftIsVideo(item.media))videoSource(item);
+      if(reducedGif)videoStill(item,true);
+      else if(giftIsVideo(item.media))videoSource(item);
       else if(item.media)source(item);
       else play(item);
       warmNext();
