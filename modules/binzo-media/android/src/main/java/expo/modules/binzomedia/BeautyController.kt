@@ -12,6 +12,7 @@ import org.json.JSONArray
  */
 internal object BeautyController {
   const val PROCESSOR = "facebetter"
+  const val SELFIE_PROCESSOR = "facebetter-selfie"
   private const val TAG = "BinzoBeauty"
 
   // Basic plan: Skin + Color. Unknown or unlicensed operations are ignored.

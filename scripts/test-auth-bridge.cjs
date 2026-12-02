@@ -29,10 +29,11 @@ const profileDirectoryPage = (profiles = [directoryMember, directoryHost], page 
 function harness(initialAppState = 'active', initialLink = null, liveStreaming = false, initialIncoming = null, platform) {
   const disk = new Map(), calls = [], posts = [], live = [], saved = [], haptics = [], capture = [], effects = [], opened = [], signals = [], activities = [], keyboards = [], links = [], shares = [], backs = [], alerts = [], exits = [];
   const overrides = {};
-  const incomingActions={current:initialIncoming,listeners:new Set(),cleared:[],verified:new Map(),cacheReads:[],emit(action){this.current=action;for(const listener of [...this.listeners])listener(action)}};
+  const incomingActions={current:initialIncoming,listeners:new Set(),cleared:[],resolved:[],verified:new Map(),cacheReads:[],emit(action){this.current=action;for(const listener of [...this.listeners])listener(action)}};
   const incomingModule={
     onIncomingCallAction:listener=>{incomingActions.listeners.add(listener);listener(incomingActions.current);return ()=>incomingActions.listeners.delete(listener)},
     clearIncomingCallAction:actionId=>{incomingActions.cleared.push(actionId);if(incomingActions.current?.actionId===actionId)incomingActions.emit(null)},
+    resolveIncomingCall:(callId,recipientId)=>{incomingActions.resolved.push({callId,recipientId});if(incomingActions.current?.callId===callId&&incomingActions.current?.recipientId===recipientId){incomingActions.cleared.push(incomingActions.current.actionId);incomingActions.emit(null)}},
     getVerifiedIncomingCall:(actionId,sessionVersion)=>{incomingActions.cacheReads.push({actionId,sessionVersion});return incomingActions.verified.get(`${actionId}:${sessionVersion}`)??null},
   };
   const incomingScreenModule={
@@ -45,6 +46,7 @@ function harness(initialAppState = 'active', initialLink = null, liveStreaming =
     syncPushAccount: async (owner, preferences) => { push.owners.push({owner, preferences}); if(overrides.syncPushAccount) await overrides.syncPushAccount(owner, preferences); },
     syncPushConversation: async (owner, peer) => { push.conversations.push({owner, peer}); },
     dismissIncomingCallNotification: async id => { push.dismissed.push(id); },
+    releaseLockScreenCall: id => { (push.released ||= []).push(id ?? null); },
     pushDeliveryProtocol: () => push.protocol,
     startPush: (onOpen, belongs, visible) => { push.open = onOpen; push.belongs = belongs; push.visible = visible; return () => { push.stopped++; }; },
     registerPush: async (save, mode, isCurrent) => {
@@ -145,6 +147,7 @@ function harness(initialAppState = 'active', initialLink = null, liveStreaming =
       if (id === './src/incoming-call-screen') return incomingScreenModule;
       if (id === './src/config') return { API_URL: 'https://api.example.test/api/v1' };
       if (id === './src/app-update') return { useAppUpdates: () => ({ state: overrides.appUpdatesState ?? { status: 'allowed' }, check: () => {}, update: () => {} }) };
+      if (id === './src/diagnostics-runtime') return { startDiagnostics: () => () => {} };
       if (id === './src/app-update-screen') return { AppUpdateScreen: 'AppUpdateScreen' };
       if (id === './src/native-media/camera-test') return { NATIVE_CAMERA_TEST: false, NativeCameraTest: 'NativeCameraTest' };
       if (id === './src/native-media/view') return { NATIVE_MEDIA_ENABLED: false, NativeMediaLayer: 'NativeMediaLayer' };
@@ -901,6 +904,26 @@ test('disabled streaming ignores room events and cleans up delayed queue calls w
   h.bridge.close();
 });
 
+test('diagnostic bridge accepts fixed runtime codes and reports malformed background data once', async () => {
+  const h = harness(), events = [], diagnostics = h.load('src/diagnostics.ts');
+  const stop = diagnostics.installDiagnosticSink(event => events.push(plain(event)));
+  try {
+    const valid = { type: 'diagnostics.event', data: { code: 'WEB_JS_ERROR', screen: 'settings' } };
+    assert.ok(h.webMessages.parseWebMessage(JSON.stringify(valid))); h.bridge.handle(valid);
+    for (const data of [{ code: 'FORGED' }, { code: 'WEB_JS_ERROR', message: 'private' }, { code: 'WEB_JS_ERROR', userId: 'other' }, { code: 'WEB_JS_ERROR', screen: 'https://private' }]) {
+      assert.equal(h.webMessages.parseWebMessage(JSON.stringify({ type: 'diagnostics.event', data })), null);
+      h.bridge.handle({ type: 'diagnostics.event', data });
+    }
+    assert.deepEqual(events, [{ category: 'runtime', severity: 'error', code: 'WEB_JS_ERROR', action: 'web.runtime', screen: 'settings' }]);
+    await h.session.setSessionTokens(tokenPair());
+    h.overrides.callHistory = () => { throw new h.ApiError('Malformed private response', 502, 'INVALID_RESPONSE'); };
+    h.bridge.handle({ type: 'data.reload', data: {} }); await settle();
+    assert.equal(events.length, 2, 'The resource and aggregate report the same error only once');
+    assert.equal(events[1].action, 'calls.load'); assert.equal(events[1].code, 'INVALID_RESPONSE');
+    assert.doesNotMatch(JSON.stringify(events), /private/);
+  } finally { stop(); h.bridge.close(); }
+});
+
 test('connection status follows the current WebView and retry never reloads account data', async () => {
   const h = harness();
   h.connection.emit({ connected: false, checking: false });
@@ -927,6 +950,49 @@ test('connection status follows the current WebView and retry never reloads acco
   assert.equal(h.connection.listeners.size, 0);
   h.connection.emit({ connected: true, checking: false });
   assert.equal(h.find('connection.status').length, count);
+});
+
+for (const olderFails of [true, false]) test(`data reload ${olderFails ? 'failure cannot replace a newer success' : 'success cannot clear a newer failure'}`, async () => {
+  const h = harness(), olderPresence = deferred();
+  await h.session.setSessionTokens(tokenPair());
+  let presenceReads = 0, catalogReads = 0;
+  h.overrides.presence = () => ++presenceReads === 1 ? olderPresence.promise : { online: false, visible: false };
+  h.overrides.catalog = () => {
+    const first = ++catalogReads === 1;
+    if (first === olderFails) throw new h.ApiError(first ? 'Older catalog failure' : 'Current catalog failure', 502);
+    return { gifts: [], packs: [], paymentsAvailable: false };
+  };
+  const summaries = () => h.posts.filter(post => post.type === 'data.error' || post.type === 'data.loaded');
+  try {
+    h.bridge.handle({ type: 'data.reload', data: {} }); await settle();
+    assert.equal(h.find('data.loading').filter(event => event.data.resource === 'catalog' && event.data.loading === false).length, 1,
+      'The older catalog result is already recorded while presence is still pending');
+    assert.equal(summaries().length, 0);
+    h.bridge.handle({ type: 'data.reload', data: {} }); await settle();
+    const expected = olderFails ? [{ type: 'data.loaded', data: {} }] : [{ type: 'data.error', data: { message: 'Current catalog failure' } }];
+    assert.deepEqual(plain(summaries()), expected, 'The newest reload owns the global result');
+    olderPresence.resolve({ online: true, visible: true }); await settle();
+    assert.deepEqual(plain(summaries()), expected, 'A completed older batch cannot replace the newest banner state');
+    assert.deepEqual(plain(h.find('presence.saved').map(event => event.data)), [{ online: false, visible: false }],
+      'An older aggregate cannot replay its saved presence either');
+  } finally { h.bridge.close(); }
+});
+
+test('data reload retires aggregate results and saved presence with its session or document', async () => {
+  for (const retirement of ['session', 'document']) for (const failed of [false, true]) {
+    const h = harness(), presence = deferred();
+    await h.session.setSessionTokens(tokenPair());
+    h.overrides.presence = () => presence.promise;
+    if (failed) h.overrides.catalog = () => { throw new h.ApiError('Retired catalog failure', 502); };
+    try {
+      h.bridge.handle({ type: 'data.reload', data: {} }); await settle();
+      if (retirement === 'session') await h.session.setSessionTokens(tokenPair('bob'));
+      else h.bridge.documentLoading();
+      presence.resolve({ online: true, visible: true }); await settle();
+      assert.equal(h.find('data.error').length + h.find('data.loaded').length + h.find('presence.saved').length, 0,
+        `${retirement}/${failed ? 'failure' : 'success'} cannot publish into a replacement owner or document`);
+    } finally { h.bridge.close(); }
+  }
 });
 
 test('login and session restoration never post access or refresh credentials to the WebView', async () => {
@@ -1863,6 +1929,24 @@ test('transient verification accept failure stays retryable and permits a late a
   live.onEvent({ type: 'verify.updated', data: { callId: 'verify-retry', status: 'accepted' } }); await settle();
   assert.equal(h.find('verify.connected').length, 1, 'A late committed acceptance still connects this pending local answer');
   assert.equal(h.find('verify.ended').length, 0);
+  h.bridge.close();
+});
+
+test('nullable ICE username fragments survive DOM serialization without weakening bounded signal validation', () => {
+  const h = harness();
+  for (const type of ['rtc.signal', 'stream.signal']) {
+    const routing = type === 'rtc.signal' ? { callId: 'call-one' } : { streamId: 'stream-one', to: 'peer-one' };
+    const candidate = { candidate: 'candidate:fixture', sdpMid: '0', sdpMLineIndex: 0, usernameFragment: null };
+    const parse = changes => h.webMessages.parseWebMessage(JSON.stringify({ type, data: { ...routing, candidate: { ...candidate, ...changes } } }));
+    for (const usernameFragment of [undefined, null, 'browser-ice-generation', 'x'.repeat(256)]) {
+      const result = parse({ usernameFragment });
+      assert.ok(result, 'Valid DOM RTCIceCandidate.toJSON() payload reaches the signaling bridge');
+      assert.equal(result.data.candidate.usernameFragment, usernameFragment);
+    }
+    for (const usernameFragment of [false, 1, {}, [], '', 'x'.repeat(257)]) assert.equal(parse({ usernameFragment }), null);
+    for (const changes of [{ candidate: 'x'.repeat(4097) }, { sdpMid: 'x'.repeat(257) }, { sdpMLineIndex: -1 }, { sdpMLineIndex: 101 }, { sdpMLineIndex: .5 }]) assert.equal(parse(changes), null);
+    assert.equal(h.webMessages.parseWebMessage(JSON.stringify({ type, data: { ...routing, candidate, description: { type: 'offer', sdp: 'fixture-sdp' } } })), null, 'A signal still carries exactly one SDP or ICE payload');
+  }
   h.bridge.close();
 });
 
@@ -3156,6 +3240,72 @@ test('closing a correlated checkout waits for its pending POST and never opens a
   h.bridge.close();
 });
 
+test('closing an in-flight prepared payment permits a fresh attempt and retains background reconciliation', async () => {
+  const h = harness(), old = deferred();
+  h.overrides.me = () => ({ ...account(), requiresOnboarding: false });
+  await h.session.setSessionTokens(tokenPair());h.bridge.handle({ type: 'session.resume', data: {} });await settle();
+  h.overrides.checkout = () => old.promise;
+  h.bridge.handle({ type: 'wallet.checkout', data: { packId: 'old-pack', idempotencyKey: 'closed-prepare-1', prepareOnly: true } });await settle();
+  assert.equal(h.count('checkout'), 1, 'The actual old POST is pending before Close');
+  h.bridge.handle({ type: 'payments.checkout.closed', data: { kind: 'coins', idempotencyKey: 'closed-prepare-1' } });
+  h.overrides.checkout = () => ({ purchaseId: 'fresh', merchantOrderId: 'fresh_prepared', status: 'PENDING', paymentUrl: 'https://checkout.example.test/fresh' });
+  h.bridge.handle({ type: 'wallet.checkout', data: { packId: 'fresh-pack', idempotencyKey: 'fresh-prepare-1', prepareOnly: true } });await settle();
+  old.resolve({ purchaseId: 'old', merchantOrderId: 'old_prepared', status: 'PENDING', paymentUrl: 'https://checkout.example.test/old' });await settle();
+  assert.deepEqual(h.find('wallet.checkout').map(message => message.data.merchantOrderId), ['fresh_prepared'], 'The old response cannot become a visible checkout');
+  assert.equal(h.opened.length, 0);
+  const cache = h.load('src/payment-cache.ts');
+  assert.deepEqual(plain((await cache.readPendingPayments('alice')).map(payment => payment.orderId).sort()), ['fresh_prepared', 'old_prepared'], 'Both real orders remain owned and tracked');
+  h.overrides.verifyPurchase = id => ({ purchaseId: id, merchantOrderId: id, status: id === 'old_prepared' ? 'SUCCESS' : 'PENDING' });
+  h.overrides.wallet = () => ({ coins: 700, earningsPaise: 0 });
+  h.activities.forEach(listener => listener('active'));await settle();
+  assert.equal(h.find('wallet.balance').at(-1).data.coins, 700, 'Background confirmation refreshes the authoritative wallet');
+  assert.equal(h.find('wallet.payment-returned').length, 0, 'A closed prepared order has no stale return notice');
+  assert.deepEqual(plain((await cache.readPendingPayments('alice')).map(payment => payment.orderId)), ['fresh_prepared']);
+  h.bridge.close();
+});
+
+test('late terminal checkout after Close refreshes the wallet without restoring payment UI', async () => {
+  const h = harness(), checkout = deferred();
+  h.overrides.me = () => ({ ...account(), requiresOnboarding: false });
+  await h.session.setSessionTokens(tokenPair());h.bridge.handle({ type: 'session.resume', data: {} });await settle();
+  h.overrides.checkout = () => checkout.promise;
+  h.bridge.handle({ type: 'wallet.checkout', data: { packId: 'pack-id', idempotencyKey: 'closed-terminal-1', prepareOnly: true } });await settle();
+  assert.equal(h.count('checkout'), 1);
+  h.bridge.handle({ type: 'payments.checkout.closed', data: { kind: 'coins', idempotencyKey: 'closed-terminal-1' } });
+  const walletBefore = h.count('wallet');h.overrides.wallet = () => ({ coins: 875, earningsPaise: 0 });
+  checkout.resolve({ purchaseId: 'paid', merchantOrderId: 'late_paid', status: 'SUCCESS' });await settle();
+  assert.equal(h.count('wallet'), walletBefore + 1);
+  assert.equal(h.find('wallet.balance').at(-1).data.coins, 875);
+  assert.equal(h.find('wallet.checkout').length, 0);assert.equal(h.find('wallet.payment-returned').length, 0);assert.equal(h.opened.length, 0);
+  h.bridge.close();
+});
+
+test('closed and background coin verification errors retain diagnostics without stale UI errors', async () => {
+  const h = harness(), late = deferred(), diagnostics = [], stop = h.load('src/diagnostics.ts').installDiagnosticSink(event => diagnostics.push(plain(event)));
+  try {
+    h.overrides.me = () => ({ ...account(), requiresOnboarding: false });
+    await h.session.setSessionTokens(tokenPair());h.bridge.handle({ type: 'session.resume', data: {} });await settle();
+    h.overrides.checkout = packId => ({ purchaseId: packId, merchantOrderId: packId, status: 'PENDING' });
+    h.bridge.handle({ type: 'wallet.checkout', data: { packId: 'retired_verify', idempotencyKey: 'retired-verify-1', prepareOnly: true } });await settle();
+    h.overrides.verifyPurchase = () => late.promise;
+    h.bridge.handle({ type: 'wallet.verify', data: { merchantOrderId: 'retired_verify' } });await settle();
+    assert.equal(h.count('verifyPurchase'), 1);
+    h.bridge.handle({ type: 'payments.checkout.closed', data: { kind: 'coins', merchantOrderId: 'retired_verify' } });
+    h.bridge.handle({ type: 'wallet.checkout', data: { packId: 'current_verify', idempotencyKey: 'current-verify-1', prepareOnly: true } });await settle();
+    late.reject(new h.ApiError('Old verification unavailable', 503));await settle();
+    assert.equal(h.find('operation.error').filter(message => message.data.action === 'wallet.verify').length, 0, 'Closed verification cannot display a global error over the fresh purchase');
+    assert.ok(diagnostics.some(event => event.action === 'wallet.verify' && event.statusCode === 503), 'Closed verification remains observable in diagnostics');
+    h.overrides.verifyPurchase = id => { if(id === 'retired_verify')throw new h.ApiError('Background verification unavailable', 503);return {purchaseId:id,merchantOrderId:id,status:'PENDING'}; };
+    h.activities.forEach(listener => listener('active'));await settle();
+    assert.equal(h.find('operation.error').filter(message => message.data.action === 'wallet.verify').length, 0, 'Background reconciliation failures remain silent');
+    assert.equal((await h.load('src/payment-cache.ts').readPendingPayments('alice')).length, 2, 'A verification error never discards an unresolved real payment');
+    h.overrides.verifyPurchase = () => { throw new h.ApiError('Current verification unavailable', 503); };
+    h.bridge.handle({ type: 'wallet.verify', data: { merchantOrderId: 'current_verify' } });await settle();
+    assert.equal(h.find('operation.error').filter(message => message.data.action === 'wallet.verify').length, 1);
+    assert.equal(h.find('operation.error').at(-1).data.merchantOrderId, 'current_verify', 'The active checkout keeps its own error feedback');
+  } finally {stop();h.bridge.close();}
+});
+
 test('overlapping call and premium purchase defer until both finish and pending UI close retains verification', async () => {
   const h = harness(), verified = deferred(), activity = h.load('src/app-update-activity.ts'), changes = [];
   activity.onUpdateActivityChanged(busy => changes.push(busy));
@@ -3342,6 +3492,43 @@ test('approved native host actions revalidate server approval before execution',
   h.bridge.close();
 });
 
+test('replayed incoming calls and duplicate answers cannot reopen an accepting or connected call', async () => {
+  for (const role of ['host', 'user']) {
+    const h = harness(), accepted = deferred(), callId = `replayed-${role}-call`;
+    await h.session.setSessionTokens(tokenPair());
+    h.overrides.me = () => role === 'host' ? approvedAccount() : { ...account(), requiresOnboarding: false };
+    h.bridge.handle({ type: 'session.resume', data: {} }); await settle();
+    const incoming = { type: 'call.incoming', data: { callId, from: { id: 'peer-id', name: 'Caller' }, voice: true, fromHost: role === 'user' } };
+    h.live[0].onEvent(incoming); await settle();
+    assert.equal(h.find('call.incoming').length, 1);
+    h.overrides.acceptCall = () => accepted.promise;
+    h.bridge.handle({ type: 'call.accept', data: { callId } });
+    h.bridge.handle({ type: 'call.accept', data: { callId } }); await settle();
+    assert.equal(h.count('acceptCall'), 1, `${role}: duplicate answers share the in-flight accept`);
+    h.live[0].onEvent(incoming); await settle();
+    assert.equal(h.find('call.incoming').length, 1, `${role}: accepting cannot become ringing again`);
+    h.live[0].onEvent({ type: 'call.connected', data: { callId, initiator: false, peerId: 'peer-id', voice: true } }); await settle();
+    assert.deepEqual(h.incomingActions.resolved.at(-1), { callId, recipientId: 'alice' }, 'An authenticated accepted call retires its native incoming surface');
+    h.live[0].onEvent(incoming);
+    h.bridge.handle({ type: 'call.accept', data: { callId } }); await settle();
+    assert.equal(h.find('call.incoming').length, 1, `${role}: connected cannot become ringing again`);
+    assert.equal(h.count('acceptCall'), 1, `${role}: a connected call is not accepted twice`);
+    if (role === 'host') {
+      h.live[0].onEvent({ ...incoming, data: { ...incoming.data, callId: 'real-waiting-call' } }); await settle();
+      assert.equal(h.find('call.incoming').at(-1).data.callId, 'real-waiting-call', 'A different caller still reaches the host waiting-call choice');
+    }
+    accepted.resolve({ peerId: 'peer-id', voice: true }); await settle();
+    assert.equal(h.find('call.failed').length, 0);
+    assert.equal(h.count('endCall'), 0);
+    h.live[0].onEvent({ type: 'call.ended', data: { callId } }); await settle();
+    assert.deepEqual(h.incomingActions.resolved.at(-1), { callId, recipientId: 'alice' }, 'An authenticated ended call also retires late native actions');
+    const delivered = h.find('call.incoming').length;
+    h.live[0].onEvent(incoming); await settle();
+    assert.equal(h.find('call.incoming').length, delivered, `${role}: a delayed ring cannot resurrect an ended call`);
+    h.bridge.close();
+  }
+});
+
 test('approved host accept failures stay on the retryable ring and expose the real error', async () => {
   const h = harness();
   await h.session.setSessionTokens(tokenPair()); h.overrides.me = () => approvedAccount();
@@ -3358,6 +3545,40 @@ test('approved host accept failures stay on the retryable ring and expose the re
   assert.equal(h.count('acceptCall'), 2);
   assert.deepEqual(plain(h.find('call.connected').at(-1).data), { callId: 'retryable-host-call', initiator: false, peerId: 'member-id', voice: false });
   h.bridge.close();
+});
+
+test('host answering survives a reconnect approval refresh without requiring another answer', async () => {
+  const h = harness(), beforeReconnect = deferred();
+  await h.session.setSessionTokens(tokenPair()); h.overrides.me = () => approvedAccount();
+  h.bridge.handle({ type: 'session.resume', data: {} }); await settle();
+  h.live[0].onEvent({ type: 'call.incoming', data: { callId: 'reconnect-answer', from: { id: 'member-id', name: 'Member' }, voice: true } });
+  h.overrides.me = () => beforeReconnect.promise;
+  h.overrides.acceptCall = () => ({ peerId: 'member-id', voice: true });
+  h.bridge.handle({ type: 'call.accept', data: { callId: 'reconnect-answer' } }); await settle();
+  h.overrides.me = () => approvedAccount();
+  h.live[0].onEvent({ type: 'realtime.status', data: { connected: true } }); await settle();
+  beforeReconnect.resolve(approvedAccount()); await settle();
+  assert.equal(h.count('acceptCall'), 1, 'The one explicit answer continues after fresh approval');
+  assert.equal(h.find('call.failed').length, 0);
+  assert.equal(h.find('call.connected').at(-1).data.callId, 'reconnect-answer');
+  h.bridge.close();
+});
+
+test('host accept receipt survives reconnect checking but never crosses real revocation', async () => {
+  for (const revoked of [false, true]) {
+    const h = harness(), receipt = deferred(), refresh = deferred(), callId = 'host-accept-during-refresh';
+    await h.session.setSessionTokens(tokenPair()); h.overrides.me = () => approvedAccount();
+    h.bridge.handle({ type: 'session.resume', data: {} }); await settle();
+    h.overrides.acceptCall = () => receipt.promise;
+    h.bridge.handle({ type: 'call.accept', data: { callId } }); await settle();
+    h.overrides.me = () => refresh.promise;
+    h.live[0].onEvent(revoked ? { type: 'verification.status', data: { status: 'rejected', hostStatus: 'suspended' } } : { type: 'realtime.status', data: { connected: true } });
+    receipt.resolve({ peerId: 'member-id', voice: true }); await settle();
+    assert.equal(h.find('call.connected').length, revoked ? 0 : 1);
+    assert.equal(h.count('endCall') > 0, revoked, 'Only real revocation can cancel the accepted call');
+    refresh.resolve(revoked ? { ...approvedAccount(), user: { ...approvedAccount().user, hostStatus: 'suspended' }, verification: 'rejected' } : approvedAccount()); await settle();
+    h.bridge.close();
+  }
 });
 
 test('authoritative connected event wins when the host accept HTTP response fails', async () => {
@@ -3389,6 +3610,42 @@ test('late connected event is not suppressed after a host accept HTTP failure', 
   assert.equal(h.find('call.ended').length, 0, 'The failed HTTP receipt never blacklists the call ID');
   assert.equal(h.count('endCall'), 0);
   h.bridge.close();
+});
+
+test('member acceptance survives a lost HTTP receipt before or after the accepted socket event', async () => {
+  for (const socketFirst of [true, false]) {
+    const h = harness(), receipt = deferred(), callId = 'member-accepted-call';
+    await h.session.setSessionTokens(tokenPair()); h.overrides.me = () => ({ ...account(), requiresOnboarding: false });
+    h.bridge.handle({ type: 'session.resume', data: {} }); await settle();
+    h.live[0].onEvent({ type: 'call.incoming', data: { callId, from: { id: 'host-id', name: 'Host' }, voice: true, fromHost: true } });
+    h.overrides.acceptCall = () => receipt.promise;
+    h.bridge.handle({ type: 'call.accept', data: { callId } }); await settle();
+    const connected = { type: 'call.connected', data: { callId, initiator: false, peerId: 'host-id', voice: true } };
+    if (socketFirst) h.live[0].onEvent(connected);
+    receipt.reject(new h.ApiError('Answer receipt interrupted.', 503)); await settle();
+    if (!socketFirst) h.live[0].onEvent(connected);
+    await settle();
+    assert.equal(h.find('call.connected').length, 1, 'Server acceptance still connects the member');
+    assert.equal(h.find('call.failed').length, socketFirst ? 0 : 1, 'A late HTTP failure cannot tear down already accepted media');
+    assert.equal(h.find('call.ended').length, 0); assert.equal(h.count('endCall'), 0);
+    h.bridge.close();
+  }
+});
+
+test('a member uncertain accept cannot authorize a late connection after cancellation or a new call', async () => {
+  for (const retire of ['cancel', 'new-call', 'refused']) {
+    const h = harness(), callId = 'member-retired-answer';
+    await h.session.setSessionTokens(tokenPair()); h.overrides.me = () => ({ ...account(), requiresOnboarding: false });
+    h.bridge.handle({ type: 'session.resume', data: {} }); await settle();
+    h.overrides.acceptCall = () => { throw new h.ApiError('Answer failed.', retire === 'refused' ? 409 : 503); };
+    h.bridge.handle({ type: 'call.accept', data: { callId } }); await settle();
+    if (retire === 'cancel') h.bridge.handle({ type: 'call.decline', data: { callId } });
+    if (retire === 'new-call') { h.overrides.startCall = () => ({ callId: 'replacement-call' }); h.bridge.handle({ type: 'call.start', data: { to: 'another-host', voice: true } }); }
+    await settle();
+    h.live[0].onEvent({ type: 'call.connected', data: { callId, initiator: false, peerId: 'host-id', voice: true } }); await settle();
+    assert.equal(h.find('call.connected').length, 0, retire + ': retired answer cannot connect');
+    h.bridge.close();
+  }
 });
 
 test('admin revocation retires hosted activity and cannot be undone by a pending approval response', async () => {
@@ -3806,6 +4063,8 @@ test('profile settings and privacy messages accept only supported preferences, n
 
 test('notification filters and mutations reject malformed data before making requests', async () => {
   const h = harness(), parse = message => h.webMessages.parseWebMessage(JSON.stringify(message));
+  for (const category of ['all', 'gifts', 'calls', 'follows', 'payments']) assert.ok(parse({ type: 'notifications.load', data: { category } }));
+  for (const category of ['followers', 'messages', ['gifts'], 1, null]) assert.equal(parse({ type: 'notifications.load', data: { category } }), null);
   for (const data of [{ page: 0 }, { page: 1.5 }, { page: 10001 }, { limit: 0 }, { limit: 101 }, { q: 'x'.repeat(101) }, { status: 'archived' }, { audience: 'admin' }, { since: 'yesterday' }, { since: '2026-99-99T00:00:00Z' }, { since: '2026-02-31T00:00:00Z' }, { sort: 'random' }, { userId: 'other-user' }, { requestId: -1 }]) {
     const message = { type: 'notifications.load', data }; assert.equal(parse(message), null); h.bridge.handle(message);
   }
@@ -4592,6 +4851,25 @@ async function nativeIncomingHarness() {
   await h.session.setSessionTokens(tokenPair(nativeRecipient));h.bridge.handle({type:'ready',data:{demo:false}});await settle();return h;
 }
 
+test('native Answer waits through reconnect approval checking instead of consuming the gesture', async () => {
+  for (const waiting of [false, true]) {
+    const h=await nativeIncomingHarness(),snapshot=deferred(),approval=deferred(),action=nativeHint({action:'answer'});
+    try {
+      if(waiting)h.live[0].onEvent({type:'call.connected',data:{callId:'existing-host-call',initiator:false,peerId:nativePeer,voice:true}});
+      h.overrides.notificationCall=()=>snapshot.promise;
+      h.incomingActions.emit(action);await settle();
+      h.overrides.me=()=>approval.promise;
+      h.live[0].onEvent({type:'realtime.status',data:{connected:true}});await settle();
+      snapshot.resolve(nativeSnapshot());await settle();
+      assert.equal(h.incomingActions.cleared.includes(action.actionId),false,'Checking cannot consume the explicit answer');
+      assert.equal(h.find('call.nativeAction').length,0,'The server approval check still gates host capability');
+      approval.resolve(approvedAccount(nativeRecipient));await settle();
+      assert.deepEqual(h.find('call.nativeAction').map(event=>event.data.action),['answer']);
+      assert.equal(h.count('acceptCall'),0,'Media preparation and the original waiting choice remain web-owned');
+    } finally {snapshot.resolve(nativeSnapshot());approval.resolve(approvedAccount(nativeRecipient));h.bridge.close()}
+  }
+});
+
 test('native incoming bridge queues before readiness, reuses verified startup data and waits for the web acceptance path', async()=>{
   const action=nativeHint(),restore=deferred(),h=harness('active',null,false,action);
   try {
@@ -4636,10 +4914,11 @@ test('native incoming bridge rejects wrong owners, expired hints, completed call
   }
 });
 
-test('native incoming bridge ignores notification actions while another call is active, creating or verifying', async()=>{
+test('native incoming bridge ignores notification actions while a member call is active, creating or verifying', async()=>{
   for(const activity of ['active','creating','verifying']) {
     const h=await nativeIncomingHarness(),created=deferred();
     try {
+      if(activity==='active'){h.overrides.me=()=>({...account(nativeRecipient),requiresOnboarding:false});h.bridge.handle({type:'session.resume',data:{}});await settle();}
       if(activity==='active')h.live[0].onEvent({type:'call.connected',data:{callId:'507f1f77bcf86cd799439105',initiator:true,peerId:nativePeer}});
       if(activity==='creating'){h.overrides.startCall=()=>created.promise;h.bridge.handle({type:'call.start',data:{to:nativePeer}});await settle();}
       if(activity==='verifying')h.live[0].onEvent({type:'verify.updated',data:{callId:'507f1f77bcf86cd799439106',status:'ringing'}});
@@ -4657,7 +4936,7 @@ test('native incoming bridge coalesces pending lookups and discards late termina
       h.overrides.notificationCall=()=>lookup.promise;const action=nativeHint({action:'answer'});
       h.incomingActions.emit(action);h.incomingActions.emit({...action});await settle();assert.equal(h.count('notificationCall'),1,'Repeated native events share the same pending lookup');
       if(change==='terminal')h.live[0].onEvent({type:'call.ended',data:{callId:nativeCallId}});
-      if(change==='busy')h.live[0].onEvent({type:'call.connected',data:{callId:'507f1f77bcf86cd799439105',initiator:true,peerId:nativePeer}});
+      if(change==='busy')h.live[0].onEvent({type:'verify.updated',data:{callId:'507f1f77bcf86cd799439106',status:'ringing'}});
       if(change==='document')h.bridge.documentLoading();
       if(change==='account'){h.bridge.handle({type:'auth.logout',data:{}});await settle();}
       lookup.resolve(nativeSnapshot());await settle();
@@ -4665,6 +4944,23 @@ test('native incoming bridge coalesces pending lookups and discards late termina
       if(change==='terminal'||change==='busy')assert.ok(h.incomingActions.cleared.includes(action.actionId),'The stale native surface is removed when its in-flight lookup becomes terminal or busy');
     } finally {lookup.resolve(null);h.bridge.close();}
   }
+});
+
+test('native host call waiting retains the connected call and hands the new caller to the existing choice UI', async()=>{
+  const h=await nativeIncomingHarness(),currentCall='507f1f77bcf86cd799439105';
+  try {
+    h.live[0].onEvent({type:'call.connected',data:{callId:currentCall,initiator:false,peerId:nativePeer}});
+    h.incomingActions.emit(nativeHint({action:'answer'}));await settle();
+    assert.equal(h.find('call.incoming').at(-1).data.callId,nativeCallId);
+    assert.equal(h.find('call.nativeAction').at(-1).data.action,'answer');
+    assert.equal(h.count('acceptCall'),0,'A notification cannot decide which host call to keep');
+    assert.equal(h.count('endCall'),0,'The original call keeps its media and server session');
+    h.overrides.acceptCall=()=>{throw new h.ApiError('Caller left',409)};
+    h.bridge.handle({type:'call.accept',data:{callId:nativeCallId}});await settle();
+    assert.equal(h.find('call.failed').at(-1).data.callId,nativeCallId);
+    h.bridge.handle({type:'call.end',data:{}});await settle();
+    assert.equal(h.calls.filter(call=>call.name==='endCall').at(-1).args[0],currentCall,'A refused switch preserves ownership of the original call');
+  } finally {h.bridge.close();}
 });
 
 const pushSettings = (serverPush = true) => { const settings = profileSettings(); settings.capabilities.pushNotifications = serverPush; return settings; };
@@ -4811,6 +5107,104 @@ test('push registers each session only when the server can send, and settings re
   assert.equal(h.push.tokenListener, undefined);
 });
 
+test('failed FCM token rotation retires registered status and recovers silently on foreground', async () => {
+  const h = harness();
+  try {
+    h.overrides.verifyOtp = () => signedIn(); h.overrides.profileSettings = () => pushSettings(true);
+    h.bridge.handle(verifyMessage()); await settle();
+    h.overrides.registerPushDevice = () => { throw new Error('temporary network failure'); };
+    h.push.token = 'fcm:rotated-offline'; h.push.tokenListener(h.push.token); await settle();
+    assert.equal(pushCapability(h).nativePushRegistered, false, 'A failed upload cannot retain a registered badge');
+    delete h.overrides.registerPushDevice;
+    h.activities.forEach(listener => listener('background'));
+    h.activities.forEach(listener => listener('active')); await settle();
+    assert.equal(pushCapability(h).nativePushRegistered, true);
+    assert.equal(h.calls.filter(call => call.name === 'registerPushDevice').at(-1).args[0], 'fcm:rotated-offline');
+    assert.equal(h.count('registerPushDevice'), 3);
+    assert.ok(h.push.modes.every(mode => mode === 'silent'));
+  } finally { h.bridge.close(); }
+});
+
+test('transient push registration retries silently with bounded delay and retires on background or logout', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const h = harness('active', null, false, null, 'android');
+  try {
+    h.overrides.verifyOtp = () => signedIn(); h.overrides.profileSettings = () => pushSettings(true);
+    h.overrides.registerPushDevice = () => { throw new Error('offline'); };
+    h.bridge.handle(verifyMessage()); await settle();
+    assert.equal(h.count('registerPushDevice'), 1);
+    t.mock.timers.tick(4999); await settle(); assert.equal(h.count('registerPushDevice'), 1);
+    t.mock.timers.tick(1); await settle(); assert.equal(h.count('registerPushDevice'), 2);
+    t.mock.timers.tick(9999); await settle(); assert.equal(h.count('registerPushDevice'), 2);
+    delete h.overrides.registerPushDevice;
+    t.mock.timers.tick(1); await settle(); assert.equal(h.count('registerPushDevice'), 3);
+    assert.equal(pushCapability(h).nativePushRegistered, true);
+    h.overrides.registerPushDevice = () => { throw new Error('offline'); };
+    h.push.token = 'fcm:new-background-token'; h.push.tokenListener(h.push.token); await settle();
+    const attempts = h.count('registerPushDevice');
+    h.activities.forEach(listener => listener('background'));
+    t.mock.timers.tick(60000); await settle(); assert.equal(h.count('registerPushDevice'), attempts);
+    h.activities.forEach(listener => listener('active')); await settle(); assert.equal(h.count('registerPushDevice'), attempts + 1);
+    h.bridge.handle({ type: 'auth.logout', data: {} }); await settle();
+    t.mock.timers.tick(120000); await settle(); assert.equal(h.count('registerPushDevice'), attempts + 1);
+    assert.ok(h.push.modes.every(mode => mode === 'silent'));
+  } finally { h.bridge.close(); }
+});
+
+test('an older registration success cannot hide a newer failed token rotation', async () => {
+  const h = harness(), first = deferred();
+  try {
+    h.overrides.verifyOtp = () => signedIn(); h.overrides.profileSettings = () => pushSettings(true);
+    h.overrides.registerPushDevice = token => token === 'fcm:device-token' ? first.promise : Promise.reject(new Error('offline'));
+    h.bridge.handle(verifyMessage()); await settle();
+    h.push.token = 'fcm:latest-token'; h.push.tokenListener(h.push.token); await settle();
+    first.resolve(); await settle();
+    h.bridge.handle({ type: 'profile.settings.load', data: {} }); await settle();
+    assert.equal(pushCapability(h).nativePushRegistered, false);
+    delete h.overrides.registerPushDevice;
+    h.activities.forEach(listener => listener('active')); await settle();
+    assert.equal(pushCapability(h).nativePushRegistered, true);
+    assert.equal(h.calls.filter(call => call.name === 'registerPushDevice').at(-1).args[0], 'fcm:latest-token');
+  } finally { first.resolve(); h.bridge.close(); }
+});
+
+test('notification permission denial never schedules automatic registration retries', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const h = harness('active', null, false, null, 'android');
+  try {
+    h.push.status = 'denied'; h.overrides.verifyOtp = () => signedIn(); h.overrides.profileSettings = () => pushSettings(true);
+    h.bridge.handle(verifyMessage()); await settle();
+    t.mock.timers.tick(120000); await settle();
+    assert.deepEqual(h.push.modes, ['silent']); assert.equal(h.count('registerPushDevice'), 0);
+    assert.equal(pushCapability(h).nativePushStatus, 'denied');
+  } finally { h.bridge.close(); }
+});
+
+test('unsupported push platforms do not schedule unavailable-registration retries', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const h = harness('active', null, false, null, 'ios');
+  try {
+    h.push.status = 'unavailable'; h.overrides.verifyOtp = () => signedIn(); h.overrides.profileSettings = () => pushSettings(true);
+    h.bridge.handle(verifyMessage()); await settle();
+    t.mock.timers.tick(120000); await settle();
+    assert.deepEqual(h.push.modes, ['silent']); assert.equal(h.count('registerPushDevice'), 0);
+  } finally { h.bridge.close(); }
+});
+
+test('foreground reconciliation catches an FCM token rotated while JavaScript was suspended without duplicate uploads', async () => {
+  const h = harness();
+  try {
+    h.overrides.verifyOtp = () => signedIn(); h.overrides.profileSettings = () => pushSettings(true);
+    h.bridge.handle(verifyMessage()); await settle();
+    h.activities.forEach(listener => listener('background'));
+    h.push.token = 'fcm:rotation-without-js-event';
+    h.activities.forEach(listener => listener('active')); await settle();
+    assert.equal(h.count('registerPushDevice'), 2, 'A current registered flag cannot hide a different native token');
+    h.activities.forEach(listener => listener('active')); await settle();
+    assert.equal(h.count('registerPushDevice'), 2, 'An unchanged token reuses its recent successful server registration');
+  } finally { h.bridge.close(); }
+});
+
 test('denied permission is reported, retried silently in the foreground and can be asked again from settings', async () => {
   const h = harness();
   h.push.status = 'denied';
@@ -4828,7 +5222,9 @@ test('denied permission is reported, retried silently in the foreground and can 
   assert.equal(h.push.modes.at(-1), 'settings');
   assert.deepEqual([pushCapability(h).nativePushRegistered, pushCapability(h).nativePushStatus], [true, 'registered']);
   h.activities.forEach(listener => listener('active')); await settle();
-  assert.equal(h.push.modes.length, 3, 'A registered device is not re-checked on every foreground');
+  assert.equal(h.push.modes.length, 4, 'Foreground silently reconciles the native token and permission');
+  assert.equal(h.push.modes.at(-1), 'silent');
+  assert.equal(h.count('registerPushDevice'), 1, 'An unchanged recently registered token is not uploaded twice');
 
   h.overrides.saveProfileSettings = () => pushSettings(true);
   h.bridge.handle({ type: 'profile.settings.save', data: { pushNotifications: true, requestId: 4 } }); await settle();
@@ -4870,33 +5266,36 @@ test('notification navigation resolves server-owned targets, checks recipient an
   h.push.open({ targetType: 'thread', targetId: peer, recipientId: peer, category: 'messages' }); await settle();
   assert.equal(h.count('publicProfile'), 0, 'Another account cannot resolve this notification');
   h.push.open({ targetType: 'thread', targetId: peer, recipientId: self, category: 'messages' }); await settle();
-  assert.equal(h.find('push.opened').at(-1).data.profile.name, 'Verified peer');
+  assert.equal(h.find('push.opened').at(-1).data.targetId, peer);
+  assert.equal(h.count('publicProfile'), 0, 'The destination opens immediately and owns its loading skeleton');
   h.bridge.handle({ type: 'notifications.open', data: { targetType: 'post', targetId: postId, category: 'likes' } }); await settle();
   assert.equal(h.find('push.opened').at(-1).data.post.id, postId);
   assert.equal(h.find('push.opened').at(-1).data.ownerId, peer);
   for (const notificationPreferences of [{ messages: false }, { quietHours: { enabled: true, timeZone: 'Asia/Kolkata', startHour: 22, endHour: 8 } }]) assert.ok(h.webMessages.parseWebMessage(JSON.stringify({ type: 'profile.settings.save', data: { notificationPreferences, requestId: 1 } })));
   for (const notificationPreferences of [{ calls: 1 }, { quietHours: { startHour: 24 } }, { quietHours: { timeZone: 'Invalid/Time' } }, { admin: true }]) assert.equal(h.webMessages.parseWebMessage(JSON.stringify({ type: 'profile.settings.save', data: { notificationPreferences, requestId: 1 } })), null);
-  const pending = deferred(); h.overrides.publicProfile = () => pending.promise;
-  h.push.open({ targetType: 'thread', targetId: peer, recipientId: self }); await settle();
+  const pending = deferred(); h.overrides.notificationCall = () => pending.promise;
+  h.push.open({ targetType: 'call', targetId: postId, recipientId: self }); await settle();
   const opened = h.find('push.opened').length;
-  h.bridge.handle({ type: 'auth.logout', data: {} }); await settle(); pending.resolve({ id: peer, name: 'Late peer' }); await settle();
-  assert.equal(h.find('push.opened').length, opened, 'A late profile cannot navigate the replacement signed-out session'); h.bridge.close();
+  h.bridge.handle({ type: 'auth.logout', data: {} }); await settle(); pending.resolve({ callId: postId, recipientId: self, from: { id: peer, name: 'Late peer' } }); await settle();
+  assert.equal(h.find('push.opened').length, opened, 'A late legacy caller lookup cannot navigate the replacement signed-out session'); h.bridge.close();
 });
 
-test('notification call taps recheck the active incoming call and never accept automatically', async () => {
+test('notification call body taps open the caller profile even while ringing and never prepare or accept a call', async () => {
   const h = harness(), self = '507f1f77bcf86cd799439011', peer = '507f1f77bcf86cd799439012', callId = '507f1f77bcf86cd799439013';
   h.overrides.me = () => ({ ...approvedAccount(self), requiresOnboarding: false });
-  h.overrides.notificationCall = id => ({ callId: id, from: { id: peer, name: 'Caller' }, voice: true });
+  h.overrides.notificationCall = id => ({ callId: id, recipientId: self, from: { id: peer, name: 'Caller' }, voice: true });
   await h.session.setSessionTokens(tokenPair()); h.bridge.handle({ type: 'ready', data: { demo: false } }); await settle();
   h.push.open({ targetType: 'call', targetId: callId, recipientId: self, category: 'calls', expiresAt: new Date(Date.now() + 30000).toISOString() }); await settle();
-  assert.equal(h.count('notificationCall'), 1); assert.equal(h.find('call.incoming').at(-1).data.callId, callId);
+  assert.equal(h.count('notificationCall'), 1); assert.equal(h.find('call.incoming').length, 0);
+  assert.deepEqual(['targetType','targetId'].map(key => h.find('push.opened').at(-1).data[key]), ['creator',peer]);
+  assert.equal(h.find('call.nativeAction').length, 0);
   assert.equal(h.count('acceptCall'), 0); assert.equal(h.count('startCall'), 0);
   h.overrides.notificationCall = () => null;
   h.push.open({ targetType: 'call', targetId: callId, recipientId: self, category: 'calls' }); await settle();
   assert.equal(h.find('push.opened').at(-1).data.targetType, 'call', 'A finished call opens history');
   h.overrides.publicProfile = id => ({ id, name: 'Missed caller', role: 'sender' });
   h.push.open({ targetType: 'call', targetId: callId, actorId: peer, recipientId: self, category: 'calls' }); await settle();
-  assert.equal(h.find('push.opened').at(-1).data.targetType, 'creator');assert.equal(h.find('push.opened').at(-1).data.profile.name, 'Missed caller');
+  assert.equal(h.find('push.opened').at(-1).data.targetType, 'creator');assert.equal(h.find('push.opened').at(-1).data.targetId, peer);
   const count = h.count('notificationCall');
   h.push.open({ targetType: 'call', targetId: callId, recipientId: self, category: 'calls', expiresAt: new Date(0).toISOString() }); await settle();
   assert.equal(h.count('notificationCall'), count); assert.equal(h.find('push.opened').at(-1).data.targetType, 'inbox');
@@ -4904,6 +5303,27 @@ test('notification call taps recheck the active incoming call and never accept a
   assert.equal(h.count('notificationCall'), count, 'An expired ring is not re-read');
   assert.deepEqual(['targetType', 'targetId', 'expiresAt'].map(key => h.find('push.opened').at(-1).data[key]), ['creator', peer, undefined], 'An expired call opens the caller profile');
   h.bridge.close();
+});
+
+test('call body navigation retires an incidental native Open but never replaces explicit Answer or Decline', async () => {
+  for (const action of ['open', 'answer', 'decline']) {
+    const h = await nativeIncomingHarness();
+    h.incomingActions.emit(nativeHint({ action })); await settle();
+    const incomingCount = h.find('call.incoming').length, nativeCount = h.find('call.nativeAction').length;
+    h.push.open({ targetType: 'call', targetId: nativeCallId, actorId: nativePeer, recipientId: nativeRecipient, category: 'calls' }); await settle();
+    if (action === 'open') {
+      assert.equal(h.incomingActions.current, null, 'The native startup overlay leaves the profile visible');
+      assert.equal(h.find('push.opened').at(-1).data.targetId, nativePeer);
+      assert.equal(h.incomingActions.resolved.length, 0, 'Opening a profile never retires the live call');
+    } else {
+      assert.equal(h.incomingActions.current.action, action);
+      assert.equal(h.find('push.opened').length, 0, `${action} keeps priority over an incidental body tap`);
+    }
+    assert.equal(h.find('call.incoming').length, incomingCount);
+    assert.equal(h.find('call.nativeAction').length, nativeCount);
+    assert.equal(h.count('acceptCall') + h.count('declineCall') + h.count('startCall'), 0);
+    h.bridge.close();
+  }
 });
 
 test('every notification about another person opens that person profile', async () => {
@@ -4916,6 +5336,7 @@ test('every notification about another person opens that person profile', async 
   for (const target of [
     { targetType: 'thread', targetId: peer, actorId: peer, category: 'gifts' },
     { targetType: 'thread', targetId: peer, actorId: peer, category: 'messages' },
+    { targetType: 'call', targetId: postId, actorId: peer, category: 'calls' },
     { targetType: 'post', targetId: postId, actorId: peer, category: 'likes' },
     { targetType: 'post', targetId: postId, actorId: peer, category: 'comments' },
     { targetType: 'creator', targetId: peer, actorId: peer, category: 'follows' },
@@ -4924,9 +5345,11 @@ test('every notification about another person opens that person profile', async 
     const opened = h.find('push.opened').length;
     h.push.open({ ...target, recipientId: self, notificationId: '507f1f77bcf86cd799439014' }); await settle();
     assert.equal(h.find('push.opened').length, opened + 1, `${target.category} opens once`);
-    assert.deepEqual([last().targetType, last().targetId, last().profile?.name], ['creator', peer, 'Sender'], `${target.category} opens the sender profile`);
+    assert.deepEqual([last().targetType, last().targetId], ['creator', peer], `${target.category} opens the sender profile`);
   }
   assert.equal(h.count('notificationPost'), 0, 'A like or comment does not open the recipient post');
+  assert.equal(h.count('notificationCall'), 0, 'A known caller profile never waits for ringing-state validation');
+  assert.equal(h.count('publicProfile'), 0, 'Known person navigation never waits for a network prefetch');
   h.bridge.handle({ type: 'notifications.open', data: { targetType: 'thread', targetId: peer, actorId: peer, category: 'gifts' } }); await settle();
   assert.deepEqual([last().targetType, last().targetId], ['creator', peer], 'An inbox gift opens the sender profile');
   h.overrides.publicProfile = () => { throw new Error('offline'); };
@@ -5469,4 +5892,23 @@ test('reward restart completion cannot cross a replaced document or account',asy
   if(retirement==='document')h.bridge.documentLoading();else{await h.session.clearToken();await h.session.setSessionTokens(tokenPair('bob'))}
   pending.resolve({});await settle();assert.equal(h.find('host.reward.restarted').length+h.find('host.reward.error').length,0);h.bridge.close();
  }
+});
+
+test('a call answered over the lock screen keeps showing until no call remains, across call-waiting switches', async () => {
+  const h = harness();
+  await h.session.setSessionTokens(tokenPair());
+  h.bridge.handle({ type: 'session.resume', data: {} }); await settle();
+  h.overrides.startCall = () => ({ callId: 'lock-call-a' });
+  h.bridge.handle({ type: 'call.start', data: { to: 'host-id', voice: false } }); await settle();
+  h.live[0].onEvent({ type: 'call.connected', data: { callId: 'lock-call-a', initiator: true } }); await settle();
+  assert.equal(h.find('call.connected').at(-1)?.data.callId, 'lock-call-a');
+  h.live[0].onEvent({ type: 'call.ended', data: { callId: 'lock-call-a', reason: 'switch' } }); await settle();
+  assert.deepEqual(h.push.released ?? [], [], 'A call-waiting switch hands the lock-screen exception to the next call');
+  h.live[0].onEvent({ type: 'call.connected', data: { callId: 'lock-call-b', initiator: true } }); await settle();
+  assert.equal(h.find('call.connected').at(-1)?.data.callId, 'lock-call-b');
+  h.live[0].onEvent({ type: 'call.ended', data: { callId: 'lock-call-b' } }); await settle();
+  assert.deepEqual(h.push.released, [null], 'The last call ending returns the lock screen');
+  h.live[0].onEvent({ type: 'call.ended', data: { callId: 'lock-call-b' } }); await settle();
+  assert.deepEqual(h.push.released, [null], 'A repeated ending does not release twice');
+  h.bridge.close();
 });

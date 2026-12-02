@@ -44,7 +44,7 @@ async function geometry(page) {
 function targets(value, label) {
   assert.equal(value.tag, 'TEXTAREA', `${label}: actual multiline field`);
   assert.equal(value.actionCount, 1, `${label}: a single Send/Record action`);
-  assert.equal(value.addInside, true, `${label}: attachment belongs to the shared field`);
+  assert.equal(value.addInside, false, `${label}: attachment stays outside the message capsule`);
   assert.equal(value.giftInside, true, `${label}: Gift belongs to the shared field`);
   assert.equal(value.actionOutside, true, `${label}: Send/Record is outside the field`);
   close(value.add.width, 44, `${label}: attachment width`); close(value.add.height, 44, `${label}: attachment height`);
@@ -58,7 +58,7 @@ function targets(value, label) {
   assert.ok(value.add.right <= value.textarea.x + 1, `${label}: attachment does not overlap text`);
   assert.ok(value.textarea.right <= value.gift.x + 1, `${label}: Gift does not overlap text`);
   assert.ok(value.field.right <= value.action.x + 1, `${label}: separate action does not overlap the field`);
-  close(value.add.bottom, value.gift.bottom, `${label}: in-field actions stay aligned`);
+  close(value.add.bottom, value.gift.bottom, `${label}: attachment and Gift actions stay aligned`);
   close(value.add.bottom, value.textarea.bottom, `${label}: actions follow the last text line`);
   assert.ok(Math.abs(value.action.bottom - value.gift.bottom) <= 3, `${label}: Send/Record remains aligned with the in-field actions`);
 }
@@ -92,7 +92,7 @@ async function shot(page, name) {
     close(value.textarea.height, 44, 'Empty textarea height');
     assert.equal(value.actionLabel, 'Record voice message');
     assert.equal(await page.getByRole('button', { name: 'Gift', exact: true }).count(), 1, 'Gift keeps its accessible name');
-    checks.push('44px multiline field, in-field44px attachment/Gift and separate48px action');
+    checks.push('44px multiline field, separate44px attachment, in-field44px Gift and separate48px action');
 
     // Focus must have an actual visual effect, not only a focused DOM node.
     await input.evaluate(element => element.blur());
@@ -173,10 +173,10 @@ async function shot(page, name) {
     assert.equal(await input.inputValue(), 'Hello ' + emoji + '\nfriend');
     assert.equal(await input.evaluate(element => element === document.activeElement), true, 'Emoji insertion returns focus to the textarea');
     assert.equal(await page.evaluate(peer => Chats.drafts[peer], mira.id), 'Hello ' + emoji + '\nfriend');
-    await page.locator('#tf').click({ position: { x: 2, y: 2 } });
+    await page.locator('#tf').click({ position: { x: 12, y: 12 } });
     assert.equal(await page.getByRole('group', { name: 'Emoji', exact: true }).isVisible(), false, 'An outside click dismisses emoji');
     await page.getByRole('button', { name: 'Add a photo or emoji', exact: true }).click();
-    await page.locator('#tf').click({ position: { x: 2, y: 2 } });
+    await page.locator('#tf').click({ position: { x: 12, y: 12 } });
     assert.equal(await page.getByRole('menu', { name: 'Add to your message', exact: true }).isVisible(), false, 'An outside click dismisses attachment choices');
     checks.push('emoji caret insertion, keyboard focus/Escape, saved draft and outside dismissal');
 
@@ -196,7 +196,7 @@ async function shot(page, name) {
     assert.equal(await input.inputValue(), boundaryText, 'Replacing enough selection admits the whole emoji at exactly2000code units');
     assert.equal(await input.evaluate(element => element.selectionStart), 2000, 'The caret follows the complete emoji');
     assert.equal(await page.evaluate(peer => Chats.drafts[peer], mira.id), boundaryText);
-    await page.keyboard.press('Escape'); await page.locator('#tf').click({ position: { x: 2, y: 2 } });
+    await page.keyboard.press('Escape'); await page.locator('#tf').click({ position: { x: 12, y: 12 } });
     checks.push('whole-emoji maxlength rejection and exact-budget selection replacement');
 
     const blockedDraft = 'Keep this message\nuntil sending is available';
@@ -323,12 +323,15 @@ async function shot(page, name) {
       value = await geometry(page); targets(value, label);
       const presentation = await page.evaluate(() => {
         const thread = document.querySelector('.zc-thread'), history = document.querySelector('.zc-history'), bubble = document.querySelector('.zc-msg.theirs .bub');
-        const probe = document.createElement('span'); probe.style.backgroundColor = 'var(--canvas)'; document.body.appendChild(probe);
-        const result = { background: getComputedStyle(thread).backgroundColor, canvas: getComputedStyle(probe).backgroundColor, image: getComputedStyle(thread).backgroundImage, bubbleRadius: getComputedStyle(bubble).borderRadius, incomingBackground: getComputedStyle(bubble).backgroundColor, historyHeight: history.getBoundingClientRect().height, dots: [...document.querySelectorAll('.zc-typing-bubble>i')].map(dot => getComputedStyle(dot).animationName), groupedGap: (() => { const first = document.getElementById('zc-m-composer-visual-0'), next = document.getElementById('zc-m-composer-visual-1'); return next.getBoundingClientRect().top - first.getBoundingClientRect().bottom; })() };
+        const probe = document.createElement('span'); probe.style.backgroundColor = 'var(--zc-chat-canvas)'; thread.appendChild(probe);
+        const wallpaper = getComputedStyle(history, '::before');
+        const result = { background: getComputedStyle(thread).backgroundColor, canvas: getComputedStyle(probe).backgroundColor, pattern: wallpaper.backgroundImage, patternEvents: wallpaper.pointerEvents, patternAnimation: wallpaper.animationName, bubbleRadius: getComputedStyle(bubble).borderRadius, incomingBackground: getComputedStyle(bubble).backgroundColor, historyHeight: history.getBoundingClientRect().height, dots: [...document.querySelectorAll('.zc-typing-bubble>i')].map(dot => getComputedStyle(dot).animationName), groupedGap: (() => { const first = document.getElementById('zc-m-composer-visual-0'), next = document.getElementById('zc-m-composer-visual-1'); return next.getBoundingClientRect().top - first.getBoundingClientRect().bottom; })() };
         probe.remove(); return result;
       });
-      assert.equal(presentation.background, presentation.canvas, label + ': history follows the plain theme canvas');
-      assert.equal(presentation.image, 'none', label + ': no decorative wallpaper competes with messages');
+      assert.equal(presentation.background, presentation.canvas, label + ': chat follows the active theme canvas');
+      assert.notEqual(presentation.pattern, 'none', label + ': the reference history has a subtle pattern');
+      assert.equal(presentation.patternEvents, 'none', label + ': wallpaper cannot intercept scrolling or message actions');
+      assert.equal(presentation.patternAnimation, 'none', label + ': wallpaper stays static without continuous animation work');
       assert.equal(presentation.bubbleRadius, '18px 18px 18px 4px', label + ': the first incoming text bubble joins the next message on its sender side');
       assert.notEqual(presentation.incomingBackground, presentation.canvas, label + ': incoming messages stay distinct from the canvas');
       assert.ok(presentation.historyHeight > 50, label + ': conversation remains visible above the composer');
@@ -339,7 +342,7 @@ async function shot(page, name) {
       metrics.push({ label, ...value, presentation }); await shot(page, label);
     }
     await receive(page, 'chat.typing', { from: mira.id, typing: false });
-    checks.push('plain light/dark conversation canvas, grouped bubbles, static reduced-motion typing and composer at320/390px with keyboard');
+    checks.push('theme-aware conversation canvas, static noninteractive wallpaper, grouped bubbles, reduced-motion typing and composer at320/390px with keyboard');
 
     // A Seen receipt can split a same-author run before later unread messages.
     await page.setViewportSize({ width: 390, height: 844 }); await receive(page, 'keyboard', { open: false });
@@ -351,8 +354,11 @@ async function shot(page, name) {
     const receiptCorners = await page.locator('.zc-text-bubble').evaluateAll(nodes => nodes.map(node => { const css = getComputedStyle(node); return [css.borderTopLeftRadius, css.borderTopRightRadius, css.borderBottomRightRadius, css.borderBottomLeftRadius]; }));
     assert.deepEqual(receiptCorners, [['18px', '18px', '4px', '18px'], ['18px', '4px', '18px', '18px'], ['18px', '18px', '4px', '18px'], ['18px', '4px', '18px', '18px']], 'Seen opens the exposed corners while preserving joins before and after the receipt');
     assert.equal(await page.locator('#zc-m-composer-seen-boundary-1 .zc-seen').count(), 1, 'The receipt remains attached to the last read message');
-    const receiptGap = await page.evaluate(() => document.getElementById('zc-m-composer-seen-boundary-2').getBoundingClientRect().top - document.getElementById('zc-m-composer-seen-boundary-1').getBoundingClientRect().bottom);
-    assert.ok(receiptGap >= 17, 'A Seen boundary keeps visible separation from newer unread messages');
+    const receiptGaps = await page.evaluate(() => {
+      const bounds = [0, 1, 2].map(index => document.getElementById('zc-m-composer-seen-boundary-' + index).getBoundingClientRect());
+      return { joined: bounds[1].top - bounds[0].bottom, boundary: bounds[2].top - bounds[1].bottom };
+    });
+    assert.ok(receiptGaps.boundary >= receiptGaps.joined + 4, 'A Seen boundary keeps greater separation than joined messages');
     await shot(page, 'seen-boundary-light-390');
     checks.push('Seen mid-run exposes rounded corners and preserves adjacent message joins');
 

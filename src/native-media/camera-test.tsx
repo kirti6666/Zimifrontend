@@ -6,7 +6,7 @@ import { api } from "../api/endpoints";
 import { createNativeLoopback, type NativeLoopbackStats } from "./loopback";
 import {
   applyBeauty, BEAUTY_PROCESSOR, beautyStats, type BeautyStats, configureBeauty, onBeautyStatus,
-  releaseBeauty, setBeautyEnabled,
+  releaseBeauty, setBeautyEnabled, SELFIE_PROCESSOR, nativeCameraMirroringAvailable,
 } from "../../modules/binzo-media";
 
 /* Development-only native camera/beauty/encoder+decoder loopback. It never
@@ -46,7 +46,7 @@ export function NativeCameraTest({ onClose }: { onClose: () => void }) {
         setCapture(settings ? `${settings.width}x${settings.height} @ ${settings.frameRate}` : "");
         applyBeauty(SKIN.map(([name, args]) => [name, [...args]]));
         setBeautyEnabled(true);
-        track?._setVideoEffects([BEAUTY_PROCESSOR]);
+        track?._setVideoEffects([nativeCameraMirroringAvailable ? SELFIE_PROCESSOR : BEAUTY_PROCESSOR]);
         setMessage("Requesting Android license...");
         const { licenseToken } = await api.beautyAuthAndroid();
         if (cancelled) return;
@@ -120,7 +120,7 @@ export function NativeCameraTest({ onClose }: { onClose: () => void }) {
 
   return (
     <View style={styles.root}>
-      {stream ? <RTCView streamURL={stream.toURL()} objectFit="contain" mirror style={StyleSheet.absoluteFill} /> : null}
+      {stream ? <RTCView streamURL={stream.toURL()} objectFit="contain" mirror={!nativeCameraMirroringAvailable} style={StyleSheet.absoluteFill} /> : null}
       {remote ? <View style={styles.decoder}><RTCView streamURL={remote.toURL()} objectFit="contain" zOrder={1} style={StyleSheet.absoluteFill} /></View> : null}
       <View style={styles.panel}>{lines.map(line => <Text key={line} style={styles.line}>{line}</Text>)}</View>
       <View style={styles.actions}>

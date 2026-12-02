@@ -6,7 +6,7 @@ import { ApiError, checkConnection, errorMessage, getConnectionStatus, onConnect
 import { api } from "./api/endpoints";
 import { createCallRecovery } from "./call-recovery";
 import { createCallRinging } from "./call-ringing";
-import { clearIncomingCallAction, getVerifiedIncomingCall, onIncomingCallAction, type NativeCallAction } from "./incoming-call-actions";
+import { clearIncomingCallAction, getVerifiedIncomingCall, onIncomingCallAction, resolveIncomingCall, type NativeCallAction } from "./incoming-call-actions";
 import { messageFrom } from "./api/adapters";
 import type { LeaderboardPeriod, ProfileMvpPeriod, RelationshipKind, Relationships } from "./api/types";
 import type { CoinPaymentMethod, UpiApp, UpiAppsInstalled, UpiPlatform } from "./api/types";
@@ -24,13 +24,14 @@ import { approvedHost } from "./host-access";
 import { LIVE_STREAMING_ENABLED } from "./features";
 import { beginUpdateActivity } from "./app-update-activity";
 import { createOfficialBridge, type OfficialWebMessage, type OfficialAppMessage } from "./official-bridge";
-import { clearDeliveredPush, dismissIncomingCallNotification, onPushTokenChange, pushDeliveryProtocol, registerPush, startPush, syncPushAccount, syncPushConversation, type PushMode, type PushStatus } from "./push";
+import { clearDeliveredPush, dismissIncomingCallNotification, onPushTokenChange, pushDeliveryProtocol, registerPush, releaseLockScreenCall, startPush, syncPushAccount, syncPushConversation, type PushMode, type PushStatus } from "./push";
 import { callAlertsSupported, openCallAlertSetting, readCallAlerts, type CallAlertSetting, type CallAlertStatus } from "./call-alerts";
 import { notificationPerson, notificationTargetFrom, type NotificationTarget } from "./notification-target";
 import { notifyAppUpdate } from "./app-update-events";
 import { openDevicePermissionSettings, readDevicePermissions, requestDevicePermissions, type DevicePermissions } from "./device-permissions";
 import { createSupportBridge, type SupportWebMessage, type SupportAppMessage } from "./support-bridge";
 import type { NativeMediaMessage, NativeMediaEvent } from "./native-media/protocol";
+import { reportDiagnostic, reportDiagnosticError } from "./diagnostics";
 
 /* The screens (web/, shown in the WebView) and the app talk in small JSON
    messages: { type, data }. The screens never call the server themselves;
@@ -40,6 +41,7 @@ import type { NativeMediaMessage, NativeMediaEvent } from "./native-media/protoc
 
 /* Screens -> app. */
 export type WebMessage =
+  | { type: "diagnostics.event"; data: { code: "WEB_JS_ERROR" | "WEB_UNHANDLED_REJECTION" | "WEB_HANDLER_ERROR"; screen?: string } }
   | NativeMediaMessage
   | SupportWebMessage
   | OfficialWebMessage
@@ -215,6 +217,7 @@ export type AppMessage =
   | { type: "notifications.saved"; data: NotificationReadPatch & NotificationReadResult & { requestId: number } }
   | { type: "notifications.error"; data: { requestId: number; message: string } }
   | { type: "notifications.changed"; data: Record<string, never> }
+  | { type: "notification.received"; data: import("./api/types").AppNotification & { sourceId?: string } }
   | { type: "push.opened"; data: NotificationTarget & { ownerId?: string; post?: UserPost; profile?: PublicProfile } }
   | { type: "data.catalog"; data: Catalog }
   | { type: "payments.routes"; data: PaymentRoutes & { requestId: number } }
@@ -357,6 +360,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
   let restoring = false;
   let webReady = false, sessionAvailable = false, runtimeLinkReceived = false;
   let documentRevision = 0;
+  let loadListsRevision = 0;
   let payoutReadRevision = 0;
   let payoutKycReadRevision = 0, payoutQuoteRevision = 0;
   let hostCallStatusRevision = 0;
@@ -377,9 +381,26 @@ export function createBridge(post: (msg: AppMessage) => void) {
     });
     return nativePushReady;
   };
+  type PushRegistration = { token: string; protocol: ReturnType<typeof pushDeliveryProtocol>; session: number; owner?: string; at: number };
+  let registeredPushDevice: PushRegistration | undefined;
+  let registeringPushDevice: (PushRegistration & { promise: Promise<void> }) | undefined;
   const registerPushDevice = (token: string) => {
-    const protocol = pushDeliveryProtocol();
-    return protocol ? api.registerPushDevice(token, protocol) : api.registerPushDevice(token);
+    const protocol = pushDeliveryProtocol(), session = getSessionVersion(), owner = accountId, version = epoch;
+    const same = (value?: PushRegistration) => value?.token === token && value.protocol === protocol && value.session === session && value.owner === owner;
+    // Re-read the native token on resume, without uploading an unchanged token
+    // every time. Periodic registration also repairs a server-retired device.
+    if (same(registeredPushDevice) && Date.now() - registeredPushDevice!.at < 15 * 60000) return Promise.resolve();
+    if (same(registeringPushDevice)) return registeringPushDevice!.promise;
+    const entry = { token, protocol, session, owner, at: Date.now(), promise: Promise.resolve() };
+    entry.promise = Promise.resolve().then(() => {
+      if (!current(version) || session !== getSessionVersion() || owner !== accountId || !sessionAvailable) throw new Error("Device registration was retired");
+      return protocol ? api.registerPushDevice(token, protocol) : api.registerPushDevice(token);
+    }).then(() => {
+      if (registeringPushDevice === entry && session === getSessionVersion() && owner === accountId && sessionAvailable)
+        registeredPushDevice = { token, protocol, session, owner, at: Date.now() };
+    }).finally(() => { if (registeringPushDevice === entry) registeringPushDevice = undefined; });
+    registeringPushDevice = entry;
+    return entry.promise;
   };
   let hostStatus: string | undefined;
   let hostAccount: Account | undefined;
@@ -388,10 +409,13 @@ export function createBridge(post: (msg: AppMessage) => void) {
   const publicFollows = new Map<string, { on: boolean; revision: number; sessionVersion: number }>();
   const threadPermissions = new Map<string, { canSend: boolean; reason?: string }>();
   let hostRevision = 0;
+  // Reconnect freshness can change while a user is answering. Actual revocation
+  // remains a separate barrier that no older positive account read can cross.
+  let hostAuthorityRevision = 0;
   let hostChecking = false;
   let activeHostCall = false;
   /** A host's call this member picked up; the member is its callee. */
-  let answeredHostCall: string | undefined;
+  let answeredHostCall: { callId: string; generation: number } | undefined;
   let publishingAt: number | undefined;
   // Home lists every host, online or offline, each with their status.
   let homeQuery: HomeQuery = { mode: "popular" };
@@ -535,12 +559,30 @@ export function createBridge(post: (msg: AppMessage) => void) {
   };
   const ringing = createCallRinging({ owner: () => accountId, key: () => `${epoch}:${documentRevision}:${getSessionVersion()}`, verify: id => api.notificationCall(id) });
   ringing.foreground(appActive);
+  const liveCalls = new Set<string>();
+  let switchingCall = false;
+  const canReceiveIncomingCall = (callId: string) => !cancelledCalls.has(callId) && activeCall !== callId && !liveCalls.has(callId);
   const emit = (message: AppMessage) => {
     if (closed) return;
+    // Replayed socket/notification snapshots cannot reopen Answer while this
+    // call is accepting or connected, nor resurrect a locally ended call.
+    if (message.type === "call.incoming" && !canReceiveIncomingCall(message.data.callId)) return;
     if ((message.type === "call.connected" || message.type === "call.ended") && awaitingOutgoingAnswer?.callId === message.data.callId)
       awaitingOutgoingAnswer = undefined;
     ringing.observe(message as unknown as { type: string; data: Record<string, unknown> });
-    if (message.type === "call.connected" || message.type === "call.ended") void dismissIncomingCallNotification(message.data.callId).catch(() => {});
+    if (message.type === "call.connected" || message.type === "call.ended") {
+      if (accountId) resolveIncomingCall(message.data.callId, accountId);
+      void dismissIncomingCallNotification(message.data.callId).catch(() => {});
+    }
+    // A call answered on a locked phone shows over the lock screen until no
+    // call remains. Call waiting keeps it: a "switch" ending hands over to the
+    // next call, and a failed second call leaves the first one running.
+    if (message.type === "call.connected") { liveCalls.add(message.data.callId); switchingCall = false; }
+    else if ((message.type === "call.ended" || message.type === "call.failed") && message.data.callId) {
+      const live = liveCalls.delete(message.data.callId);
+      if (message.type === "call.ended" && message.data.reason === "switch") switchingCall = true;
+      else if ((live || switchingCall) && !liveCalls.size) { switchingCall = false; releaseLockScreenCall(); }
+    }
     post(message);
     if (["call.created", "call.connected", "call.ended", "stream.privateCall"].includes(message.type)) callRecovery?.sync();
   };
@@ -571,6 +613,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
     ...(error instanceof ApiError ? { code: error.code, retryAfterSeconds: error.retryAfterSeconds } : {}),
   });
   const operationError = (error: unknown, action?: string, context: { to?: string; id?: string; requestId?: number; clientId?: string; gift?: string; idempotencyKey?: string; packId?: string; merchantOrderId?: string; q?: string; page?: number } = {}) => {
+    reportDiagnosticError(error, action ?? "bridge.operation");
     const message = userFacingError(error, action);
     if (action?.startsWith("themes.")) emit({ type: "themes.error", data: { message, action, ...(error instanceof ApiError ? { code: error.code } : {}) } });
     // A refused friend code is explained beside the code field, not in a toast.
@@ -663,7 +706,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
     }
     if (accountRole !== nextRole || approvedHost(hostAccount) !== approvedHost(account)) threadPermissions.clear();
     accountRole = nextRole;
-    if (approvedHost(hostAccount) && !approvedHost(account)) hostRevision++;
+    if (approvedHost(hostAccount) && !approvedHost(account)) { hostRevision++; hostAuthorityRevision++; }
     accountId = account.user.id; hostStatus = account.user.hostStatus; hostAccount = account;
     if (nativePushOwner !== accountId) void syncNativePush(accountId).catch(() => {});
     syncChatNotificationContext();
@@ -675,7 +718,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
   const invalidateHostAccess = (checking: boolean) => {
     threadPermissions.clear();
     hostRevision++; hostChecking = checking;
-    if (!checking) hostAccount = undefined;
+    if (!checking) { hostAuthorityRevision++; hostAccount = undefined; }
     publishHostAccess();
   };
   const refreshHostAccount = async () => {
@@ -698,9 +741,12 @@ export function createBridge(post: (msg: AppMessage) => void) {
     if (authorityChanged) publishHostAccess();
     emit({ type: "profile.account", data: account });
   };
-  const requireApprovedHost = async (allowMemberPhotos = false) => {
-    const version = epoch, sessionVersion = getSessionVersion(), revision = hostRevision;
-    const account = await api.me(true);
+  const requireApprovedHost = async (allowMemberPhotos = false, resumeIncoming = false) => {
+    const version = epoch, sessionVersion = getSessionVersion(), authority = hostAuthorityRevision;
+    let revision = hostRevision, account = await api.me(true);
+    while (resumeIncoming && current(version) && sessionVersion === getSessionVersion() && authority === hostAuthorityRevision && revision !== hostRevision) {
+      revision = hostRevision; account = await api.me(true);
+    }
     if (!current(version) || sessionVersion !== getSessionVersion()) throw new ApiError("Your sign-in changed. Please try again.", 409);
     if (revision !== hostRevision) throw new ApiError("Your creator approval changed. Please try again.", 403);
     applyHostAccount(account);
@@ -711,7 +757,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
     const wasRinging = callActivities.has(callId);
     holdCallActivity(callId);
     const generation = ++callGeneration, sessionVersion = getSessionVersion();
-    activeCall = callId; activeHostCall = false; answeredHostCall = callId;
+    activeCall = callId; activeHostCall = false; answeredHostCall = { callId, generation };
     try {
       const details = await api.acceptCall(callId);
       if (!current(version) || sessionVersion !== getSessionVersion() || generation !== callGeneration || cancelledCalls.has(callId)) {
@@ -721,7 +767,13 @@ export function createBridge(post: (msg: AppMessage) => void) {
       emit({ type: "call.connected", data: { callId, initiator: false, ...details } });
     } catch (error) {
       if (current(version) && generation === callGeneration) {
-        activeCall = undefined; answeredHostCall = undefined;
+        const uncertain = error instanceof ApiError && (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500);
+        // The server can publish acceptance before its HTTP receipt reaches us.
+        // A lost receipt must neither stop accepted media nor revoke this user's
+        // explicit answer while the matching accepted event is still in transit.
+        if (uncertain && liveCalls.has(callId)) return;
+        activeCall = undefined;
+        if (!uncertain) answeredHostCall = undefined;
         if (!wasRinging) finishCallActivity(callId);
         emit({ type: "call.failed", data: { message: userFacingError(error, "call.accept"), callId, ...(error instanceof ApiError && error.code ? { code: error.code } : {}) } });
       }
@@ -768,7 +820,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
       const data = await read();
       if (latest()) deliver(data);
     } catch (error) {
-      if (latest()) { failure = errorMessage(error); throw error; }
+      if (latest()) { reportDiagnosticError(error, `${resource}.load`); failure = errorMessage(error); throw error; }
     } finally {
       if (latest()) emit({ type: "data.loading", data: { resource, loading: false, ...context, ...(failure ? { error: failure } : {}) } });
     }
@@ -949,6 +1001,13 @@ export function createBridge(post: (msg: AppMessage) => void) {
   // the device decides whether it can receive it.
   let pushStatus: PushStatus = "unavailable";
   let pushSession: number | undefined;
+  let pushRevision = 0, pushRetryAttempt = 0;
+  let pushRetryTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearPushRetry = () => { clearTimeout(pushRetryTimer); pushRetryTimer = undefined; };
+  const resetPushRegistration = () => {
+    clearPushRetry(); pushRevision++; pushRetryAttempt = 0; pushStatus = "unavailable";
+    registeredPushDevice = undefined; registeringPushDevice = undefined;
+  };
   let callAlertsWatched = false;
   let permissionAction: { requestId: number; document: number; sessionVersion: number; epoch: number; retired: boolean } | undefined;
   let pushOpenPending: NotificationTarget | undefined;
@@ -956,16 +1015,28 @@ export function createBridge(post: (msg: AppMessage) => void) {
   let nativeIncoming: NativeCallAction | null = null;
   let nativeIncomingFlight: string | undefined;
   const handledIncomingActions = new Set<string>();
-  const syncPush = async (mode: PushMode) => {
-    const version = epoch, sessionVersion = getSessionVersion();
-    const applicable = () => current(version) && sessionVersion === getSessionVersion() && sessionAvailable;
-    try { await nativePushReady; } catch { return; }
+  const syncPush = async (mode: PushMode, rotatedToken?: string) => {
+    clearPushRetry();
+    const version = epoch, sessionVersion = getSessionVersion(), revision = ++pushRevision;
+    const applicable = () => current(version) && sessionVersion === getSessionVersion() && sessionAvailable && revision === pushRevision;
+    let status: PushStatus = "unavailable";
+    try {
+      await nativePushReady;
+      if (!applicable()) return;
+      status = await registerPush(token => {
+        if (!applicable()) throw new Error("Device registration was retired");
+        return registerPushDevice(rotatedToken ?? token);
+      }, mode, applicable);
+    } catch { /* Native storage and token transport can recover on the next retry. */ }
     if (!applicable()) return;
-    const status = await registerPush(token => {
-      if (!applicable()) throw new Error("Device registration was retired");
-      return registerPushDevice(token);
-    }, mode, applicable);
-    if (!current(version) || sessionVersion !== getSessionVersion() || status === pushStatus) return;
+    if (status === "unavailable" && appActive && !liveOnboarding && Platform?.OS === "android") {
+      const delay = Math.min(60000, 5000 * 2 ** Math.min(pushRetryAttempt++, 4));
+      pushRetryTimer = setTimeout(() => {
+        pushRetryTimer = undefined;
+        if (applicable() && appActive) void syncPush("silent");
+      }, delay);
+    } else pushRetryAttempt = 0;
+    if (status === pushStatus) return;
     pushStatus = status;
     quietly(loadProfileSettings(), "profile.settings.load");
   };
@@ -988,15 +1059,16 @@ export function createBridge(post: (msg: AppMessage) => void) {
     pushOpenPending = undefined;
     if (target.recipientId && target.recipientId !== accountId) return;
     const applicable = () => current(version) && sessionVersion === getSessionVersion() && revision === pushOpenRevision && sessionAvailable;
-    // Every tap about another person opens that person's profile. Only a call
-    // that is still ringing shows its Answer/Decline stage instead.
+    // Body/list taps are profile navigation, including a still-ringing call.
+    // Explicit native Answer/Decline remain on the separate incoming path.
     const person = notificationPerson(target, accountId);
-    const openPerson = async (id: string) => {
-      let profile: PublicProfile | undefined;
-      try { profile = await api.publicProfile(id); } catch { /* The profile screen loads it again and keeps Retry. */ }
+    const openPerson = (id: string) => {
+      // Show the destination and its existing loading state immediately. A
+      // profile prefetch here would leave a slow notification tap inert.
       if (applicable()) emit({ type: "push.opened", data: { targetType: "creator", targetId: id, ...(target.notificationId ? { notificationId: target.notificationId } : {}),
-        ...(target.category ? { category: target.category } : {}), ...(profile?.id === id ? { profile } : {}) } });
+        ...(target.category ? { category: target.category } : {}) } });
     };
+    if (person) { openPerson(person); return; }
     const expired = !!target.expiresAt && Date.parse(target.expiresAt) <= Date.now();
     if (expired && activeCall !== target.targetId) {
       if (person) return openPerson(person);
@@ -1009,18 +1081,15 @@ export function createBridge(post: (msg: AppMessage) => void) {
         if (applicable()) emit({ type: "official.open", data: {} });return;
       } else if (target.targetType === "appUpdate") {
         notifyAppUpdate(false);
-      } else if (target.targetType === "call" && target.targetId && activeCall === target.targetId) {
-        // The web restores this connected call from its minimized bar.
-        if (applicable()) emit({ type: "push.opened", data: target });return;
-      } else if (target.targetType === "call" && target.targetId && !activeCall && !pendingOutgoing && !verifyCall) {
+      } else if (target.targetType === "call" && target.targetId) {
+        // Legacy payloads may omit the caller. Resolve only the person, never
+        // prepare media, create a call lease or present Answer from a body tap.
         const incoming = await api.notificationCall(target.targetId);
         if (!applicable()) return;
-        if (incoming && (hasHostAccess() || accountRole === "user" && incoming.fromHost)) {
-          holdCallActivity(incoming.callId);
-          emit({ type: "call.incoming", data: incoming });return;
+        if (incoming && incoming.recipientId === accountId && incoming.from.id !== accountId) {
+          openPerson(incoming.from.id); return;
         }
       }
-      if (person) return await openPerson(person);
       if (target.targetType === "thread" && target.targetId) {
         const profile = await api.publicProfile(target.targetId);
         if (applicable()) emit({ type: "push.opened", data: { ...target, profile } });
@@ -1033,7 +1102,6 @@ export function createBridge(post: (msg: AppMessage) => void) {
       if (applicable()) emit({ type: "push.opened", data: target });
     } catch {
       if (!applicable()) return;
-      if (person) return openPerson(person);
       emit({ type: "push.opened", data: { targetType: "inbox", notificationId: target.notificationId } });
     }
   };
@@ -1042,18 +1110,26 @@ export function createBridge(post: (msg: AppMessage) => void) {
     if (!action || action.action === "decline" || !webReady || !sessionAvailable || restoring || liveOnboarding || hostAccount?.requiresOnboarding) return;
     const key = `${action.actionId}:${action.action}:${documentRevision}`;
     if (handledIncomingActions.has(key) || nativeIncomingFlight === key) return;
-    if (action.recipientId !== accountId || cancelledCalls.has(action.callId) || Date.parse(action.expiresAt) <= Date.now() || activeCall || pendingOutgoing || verifyCall) {
+    // Connected hosts keep their current media while the existing web banner
+    // offers the waiting call. Pending/outgoing/member calls remain exclusive.
+    const busy = () => !!pendingOutgoing || !!verifyCall || !!activeCall &&
+      !(approvedHost(hostAccount) && liveCalls.has(activeCall) && activeCall !== action.callId);
+    if (action.recipientId !== accountId || cancelledCalls.has(action.callId) || Date.parse(action.expiresAt) <= Date.now() || busy()) {
       clearIncomingCallAction(action.actionId); return;
     }
     const version = epoch, session = getSessionVersion(), document = documentRevision;
     nativeIncomingFlight = key;
-    const applicable = () => current(version) && session === getSessionVersion() && document === documentRevision && nativeIncoming?.actionId === action.actionId && nativeIncoming.action === action.action && action.recipientId === accountId && !cancelledCalls.has(action.callId) && !activeCall && !pendingOutgoing && !verifyCall && Date.parse(action.expiresAt)>Date.now();
+    const applicable = () => current(version) && session === getSessionVersion() && document === documentRevision && nativeIncoming?.actionId === action.actionId && nativeIncoming.action === action.action && action.recipientId === accountId && !cancelledCalls.has(action.callId) && !busy() && Date.parse(action.expiresAt)>Date.now();
     try {
       const incoming = getVerifiedIncomingCall(action.actionId, session) ?? await api.notificationCall(action.callId);
       if (!applicable()) {
         if (current(version) && session === getSessionVersion() && document === documentRevision && nativeIncoming?.actionId === action.actionId && nativeIncoming.action === action.action &&
-          (activeCall || pendingOutgoing || verifyCall || cancelledCalls.has(action.callId) || Date.parse(action.expiresAt)<=Date.now())) clearIncomingCallAction(action.actionId);
+          (busy() || cancelledCalls.has(action.callId) || Date.parse(action.expiresAt)<=Date.now())) clearIncomingCallAction(action.actionId);
         return;
+      }
+      if (hostChecking && approvedHost(hostAccount)) {
+        await requireApprovedHost(false, true);
+        if (!applicable()) return;
       }
       if (!incoming || incoming.recipientId !== accountId || !(hasHostAccess() || accountRole === "user" && incoming.fromHost)) { clearIncomingCallAction(action.actionId); return; }
       handledIncomingActions.add(key);
@@ -1141,7 +1217,15 @@ export function createBridge(post: (msg: AppMessage) => void) {
         return purchase;
       }
     } catch (error) {
-      if (current(version) && getSessionVersion() === sessionVersion && owner === accountId) operationError(error, kind === "premium" ? "themes.premium.verify" : "wallet.verify", { merchantOrderId: orderId });
+      if (current(version) && getSessionVersion() === sessionVersion && owner === accountId) {
+        const action = kind === "premium" ? "themes.premium.verify" : "wallet.verify";
+        // A closed order still reconciles in the background. Only a live
+        // checkout/manual check may present its verification error to the user.
+        const visible = kind === "premium" || [...purchaseActivities].some(entry => purchaseActivityCurrent(entry) &&
+          !entry.dismissed && !entry.uiClosed && entry.kind === kind && entry.orderId === orderId);
+        if (visible) operationError(error, action, { merchantOrderId: orderId });
+        else reportDiagnosticError(error, action);
+      }
     } })().finally(() => {
       verifyingPurchases.delete(key);
       if (activity) {
@@ -1210,6 +1294,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
     stopLive.setActive?.(appActive && !liveOnboarding);
     if (chatLease) { chatLease.revision++; flushChatActivity(); }
     if (!appActive) {
+      clearPushRetry();
       clearTimeout(homeRefreshTimer); homeRefreshTimer = undefined;
       if (coinStore) coinStore.departed = true;
       for (const external of externalCoinCheckouts.values()) {
@@ -1236,7 +1321,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
       }
     }
     if (accountId && getCachedToken() && !hostAccount?.requiresOnboarding) quietly(loadThemes(), "themes.load");
-    if (pushSession === getSessionVersion() && sessionAvailable && pushStatus !== "registered") void syncPush("silent");
+    if (pushSession === getSessionVersion() && sessionAvailable) void syncPush("silent");
     // Back from a phone settings screen opened by the calls-when-closed sheet.
     if (callAlertsWatched && webReady) {
       const version = epoch;
@@ -1244,9 +1329,13 @@ export function createBridge(post: (msg: AppMessage) => void) {
     }
   });
   const loadLists = async () => {
-    const version = epoch;
+    const version = epoch, sessionVersion = getSessionVersion(), document = documentRevision, revision = ++loadListsRevision;
+    // Per-resource guards retire individual reads. A batch may already hold a
+    // failed result while another read waits, so its final notice and presence
+    // also belong to this exact reload, signed-in session and web document.
+    const applicable = () => current(version) && sessionVersion === getSessionVersion() && document === documentRevision && revision === loadListsRevision;
     void loadAds();
-    const deliver = (message: AppMessage) => { if (current(version)) emit(message); };
+    const deliver = (message: AppMessage) => { if (applicable()) emit(message); };
     const results = await Promise.allSettled([
       loadHome(), loadNotifications(), loadCatalog(), loadProfileSettings(), loadThemes(),
       // This is saved status for display, not permission to perform a host action.
@@ -1258,8 +1347,9 @@ export function createBridge(post: (msg: AppMessage) => void) {
       readResource("posts", () => accountRole === "user" || hasHostAccess() ? api.myPosts() : Promise.resolve({ posts: [] }), data => deliver({ type: "data.posts", data })),
       refreshWallet(),
     ]);
-    if (!current(version)) return;
+    if (!applicable()) return;
     const failed = results.find(result => result.status === "rejected");
+    if (failed?.status === "rejected") reportDiagnosticError(failed.reason, "data.reload");
     emit(failed?.status === "rejected"
       ? { type: "data.error", data: { message: errorMessage(failed.reason) } }
       : { type: "data.loaded", data: {} });
@@ -1272,6 +1362,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
     let connectedBefore = false;
     stopLive = connectRealtime(token, event => {
       if (!current(version)) return;
+      if (event.type === "notification.received" && (!appActive || liveOnboarding || event.data?.recipientId !== accountId)) return;
       if (!LIVE_STREAMING_ENABLED && event.type.startsWith("stream.") && event.type !== "stream.ended") {
         // A delayed room transition must not open media or leave a billable
         // private call behind after broadcasting has been switched off.
@@ -1342,6 +1433,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
         holdCallActivity(callId);
         if (event.data?.streamId === activeStream?.id) activeStream = undefined;
       }
+      if (event.type === "call.incoming" && typeof callId === "string" && !canReceiveIncomingCall(callId)) return;
       if (event.type === "call.incoming" && typeof callId === "string" && !hasHostAccess() &&
         !(accountRole === "user" && event.data?.fromHost === true)) {
         if (hostChecking && approvedHost(hostAccount)) {
@@ -1349,7 +1441,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
           // before showing it, without treating temporary uncertainty as a decline.
           const version = epoch;
           void requireApprovedHost().then(() => {
-            if (current(version) && hasHostAccess() && !cancelledCalls.has(callId)) { holdCallActivity(callId); emit(event as AppMessage); }
+            if (current(version) && hasHostAccess() && canReceiveIncomingCall(callId)) { holdCallActivity(callId); emit(event as AppMessage); }
           }).catch(() => {
             if (current(version) && !hostChecking && !approvedHost(hostAccount)) void api.declineCall(callId).catch(() => {});
           });
@@ -1365,7 +1457,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
       }
       if (event.type === "call.connected" && typeof callId === "string") {
         if (event.data?.initiator === false && !hasHostAccess() && !(hostChecking && activeHostCall && activeCall === callId) &&
-          !(accountRole === "user" && answeredHostCall === callId)) {
+          !(accountRole === "user" && answeredHostCall?.callId === callId && answeredHostCall.generation === callGeneration)) {
           quietly(endCancelledCall(callId, getSessionVersion()), "call.end");
           emit({ type: "call.ended", data: { callId } }); return;
         }
@@ -1401,6 +1493,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
     void flushStreamLink(); flushPushOpen(); void flushNativeIncoming();
   };
   const unsubscribe = onSessionExpired(() => {
+    resetPushRegistration();
     support.reset(); official.reset();
     void syncNativePush(null).catch(() => {});
     clearDeliveredPush();
@@ -1786,7 +1879,14 @@ export function createBridge(post: (msg: AppMessage) => void) {
           pendingPurchases.delete(purchase.merchantOrderId);
           if (owner) void forgetPendingPayment(owner, purchase.merchantOrderId);
         }
-        if (!applicable()) return;
+        if (!applicable()) {
+          // A closed checkout has no remaining presentation, but a late
+          // terminal response still requires an authoritative balance refresh.
+          if (sessionCurrent() && purchase.status !== "PENDING") {
+            if (kind === "premium") quietly(loadThemes(), "themes.load"); else quietly(refreshWallet(), "wallet.load");
+          }
+          return;
+        }
         if (prepareOnly && retained && purchase.status === "PENDING")
           preparedCoinCheckout = { purchase, activity, document, generation: checkoutGeneration };
         // Deliver the owned order before opening a provider app. A failed launch
@@ -1921,6 +2021,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
         return;
       }
       case "auth.logout": {
+        resetPushRegistration();
         ringing.reset();
         support.reset(); official.reset();
         const nativeClearing = syncNativePush(null);
@@ -2450,26 +2551,30 @@ export function createBridge(post: (msg: AppMessage) => void) {
         return;
       }
       case "call.accept": {
-        if (cancelledCalls.has(msg.data.callId)) return;
+        if (!canReceiveIncomingCall(msg.data.callId)) return;
         if (accountRole === "user") return acceptHostCall(msg.data.callId, version);
         const wasRinging = callActivities.has(msg.data.callId);
+        const previousCall = activeCall && liveCalls.has(activeCall) ? { id: activeCall, host: activeHostCall } : undefined;
         holdCallActivity(msg.data.callId);
-        const generation = ++callGeneration, sessionVersion = getSessionVersion();
+        const generation = ++callGeneration, sessionVersion = getSessionVersion(), authority = hostAuthorityRevision;
         const intent = { callId: msg.data.callId, generation, connected: false };
         pendingHostAccept = intent;
         activeCall = msg.data.callId; activeHostCall = true;
         try {
-          const approval = await requireApprovedHost();
+          await requireApprovedHost(false, true);
           if (generation !== callGeneration || cancelledCalls.has(msg.data.callId)) { finishCallActivity(msg.data.callId); return; }
           const details = await api.acceptCall(msg.data.callId);
-          if (!current(version) || sessionVersion !== getSessionVersion() || generation !== callGeneration || cancelledCalls.has(msg.data.callId) || approval !== hostRevision || !hasHostAccess()) {
+          if (!current(version) || sessionVersion !== getSessionVersion() || generation !== callGeneration || cancelledCalls.has(msg.data.callId) || authority !== hostAuthorityRevision || !approvedHost(hostAccount)) {
             try { await endCancelledCall(msg.data.callId, sessionVersion); } finally { finishCallActivity(msg.data.callId); }
             return;
           }
           emit({ type: "call.connected", data: { callId: msg.data.callId, initiator: false, ...details } });
         } catch (error) {
           if (current(version) && generation === callGeneration && !intent.connected) {
-            activeCall = undefined; activeHostCall = false;
+            // A refused switch leaves the original call alive on the server.
+            // Keep recovery and local ownership attached to that same call.
+            const retained = previousCall && liveCalls.has(previousCall.id) && !cancelledCalls.has(previousCall.id) ? previousCall : undefined;
+            activeCall = retained?.id; activeHostCall = retained?.host ?? false;
             if (!wasRinging) finishCallActivity(msg.data.callId);
             emit({ type: "call.failed", data: { callId: msg.data.callId, message: userFacingError(error, "call.accept"), ...(error instanceof ApiError && error.code ? { code: error.code } : {}) } });
           }
@@ -2704,15 +2809,19 @@ export function createBridge(post: (msg: AppMessage) => void) {
   const stopPush = startPush(data => {
     const target = notificationTargetFrom(data);
     if (!target) return;
-    if (target.targetType === "call" && nativeIncoming?.callId === target.targetId) return;
+    if (target.targetType === "call" && nativeIncoming && nativeIncoming.callId === target.targetId && target.recipientId === nativeIncoming.recipientId) {
+      // A body tap can leave the ringing surface, but must never replace an
+      // explicit Answer/Decline already being handed off.
+      if (nativeIncoming.action !== "open") return;
+      clearIncomingCallAction(nativeIncoming.actionId);
+    }
     pushOpenPending = target;pushOpenRevision++;void flushPushOpen();
   }, recipientId => sessionAvailable && !!accountId && (!recipientId || recipientId === accountId),
     target => target.targetType === "thread" && !!target.recipientId && target.recipientId === accountId && target.targetId === visibleChatPeer());
   const stopIncomingActions = onIncomingCallAction(action => { nativeIncoming = action; void flushNativeIncoming(); });
   const stopPushToken = onPushTokenChange(token => {
     if (pushSession === getSessionVersion() && sessionAvailable) {
-      const version = epoch, sessionVersion = getSessionVersion();
-      void nativePushReady.then(() => { if (current(version) && sessionVersion === getSessionVersion() && sessionAvailable) return registerPushDevice(token); }).catch(() => {});
+      void syncPush("silent", token);
     }
   });
 
@@ -2720,6 +2829,8 @@ export function createBridge(post: (msg: AppMessage) => void) {
     documentLoading: () => { ringing.reset(); support.reset(); official.reset(); callRecovery?.reset(); setChatActivity(); preparedCoinCheckout = undefined; webReady = false; documentRevision++; homeQuery = { mode: "popular" }; resetHomeReads(); notificationQueryOwner = undefined; },
     handle: (msg: WebMessage) => {
       if (closed || !parseWebMessage(JSON.stringify(msg))) return;
+      if (msg.type === "diagnostics.event") { reportDiagnostic({ category: "runtime", severity: "error", code: msg.data.code, action: "web.runtime", screen: msg.data.screen }); return; }
+      if (msg.type === "call.end" && msg.data.reason === "media_failed") reportDiagnostic({ category: "media", severity: "error", code: "CALL_MEDIA_FAILED", action: "call.connection" });
       ringing.handle(msg as unknown as { type: string; data: Record<string, unknown> });
       const version = epoch;
       const notificationWrite = (msg.type === "notifications.read" || msg.type === "notifications.unread" || msg.type === "notifications.readAll") && msg.data.requestId !== undefined;
@@ -2752,6 +2863,6 @@ export function createBridge(post: (msg: AppMessage) => void) {
       if (verification) void api.endVerificationCall(verification.callId).catch(() => {});
       if (stream) void (stream.hosting ? api.endStream(stream.id) : api.leaveStream(stream.id)).catch(() => {});
     },
-    close: () => { setChatActivity(); void syncPushConversation(null, null).catch(() => {}); ringing.reset(); support.reset(); official.reset(); callRecovery?.close(); closed = true; resetUpdateActivities(); epoch++; callGeneration++; resetHomeReads(); unsubscribe(); stopConnection(); activity?.remove(); linkSubscription.remove(); stopPush(); stopIncomingActions(); stopPushToken(); stopLive(); },
+    close: () => { resetPushRegistration(); setChatActivity(); void syncPushConversation(null, null).catch(() => {}); ringing.reset(); support.reset(); official.reset(); callRecovery?.close(); closed = true; resetUpdateActivities(); epoch++; callGeneration++; resetHomeReads(); unsubscribe(); stopConnection(); activity?.remove(); linkSubscription.remove(); stopPush(); stopIncomingActions(); stopPushToken(); stopLive(); },
   };
 }

@@ -7,14 +7,17 @@
 const CALL_VIEWS = ['dial', 'dialback', 'call', 'voice', 'hcall'];
 const Ongoing = { timer: 0, pickup: 0 };
 
-function callMinimize() {
-  if (!CALL_VIEWS.includes(S.v) || S.bgCall) return;
+function callMinimize({notification=false}={}) {
+  const incoming=notification&&['ring','incoming'].includes(S.v);
+  if ((!CALL_VIEWS.includes(S.v)&&!incoming) || S.bgCall) return;
+  if (S.answering) return cancelIncomingAnswer();
   if (window.Room?.transition) return appNotice('Your call is connecting. Please wait for the call controls.');
-  if (S.connecting || S.inc) return appNotice('Answer or decline the incoming call first.');
-  const view = S.v, host = view === 'hcall' || view === 'dialback';
-  const voice = host ? !!S.caller?.voice : view === 'voice' || view === 'dial' && !!S.nextCallVoice;
+  if (S.connecting || S.inc&&!notification) return appNotice('Answer or decline the incoming call first.');
+  const view = S.v, host = view === 'hcall' || view === 'dialback' || view === 'ring';
+  const voice = host ? !!S.caller?.voice : view==='incoming'?!!S.memberRing?.voice:view === 'voice' || view === 'dial' && !!S.nextCallVoice;
   S.confirm = 0; if (window.Room) Room.sheet = '';
-  S.bgCall = { view, h: S.h, caller: S.caller, voice, callId: view === 'hcall' ? S.caller?.callId : S.callId };
+  S.bgCall = { view, owner:S.user?.id||'', h: view==='incoming'?S.memberRing?.id:S.h, caller: S.caller, voice, callId: incoming?(view==='ring'?S.caller?.callId:S.memberRing?.callId):view === 'hcall' ? S.caller?.callId : S.callId,
+    ...(incoming?{ringing:true}:{}),...(notification?{preserveIncoming:true}:{}) };
   // The preview has no server: the other side picks up after a moment, as it does on the call screen.
   if (DEMO && (view === 'dial' || view === 'dialback')) Ongoing.pickup = setTimeout(() => {
     if (S.bgCall?.view !== view) return;
@@ -27,6 +30,7 @@ function callMinimize() {
     that navigates next (an answer, an ending). */
 function callRestore(paint = true) {
   const call = S.bgCall; if (!call) return false;
+  if(call.owner!==undefined&&call.owner!==(S.user?.id||'')){resetOngoingCall();return false}
   S.bgCall = null; clearTimeout(Ongoing.pickup); ongoingPaint();
   const change = paint ? window.ZimiNavigation?.before(call.view) : null;
   S.v = call.view; S.h = call.h; S.caller = call.caller; S.tray = 0; S.more = 0; S.sh = 0;
@@ -42,13 +46,27 @@ function callRestore(paint = true) {
 /** Whether a server event about call `id` is about the minimized call. */
 function ongoingMatches(id) {
   const call = S.bgCall; if (!call) return false;
+  if(call.ringing)return call.callId===id;
   return call.view === 'hcall' ? call.caller?.callId === id : !S.callId || S.callId === id;
+}
+
+/** A caller hanging up behind a profile must not bring back an obsolete ring. */
+function finishParkedIncoming(id){
+  const call=S.bgCall;if(!call)return false;
+  if(call.view==='hcall'&&S.inc?.callId===id){addMissed(S.inc);S.inc=null;if(S.confirm==='switch')S.confirm=0;r();return true}
+  if(!call.ringing||call.callId!==id)return false;
+  S.bgCall=null;S.acceptingCall=false;
+  if(call.view==='ring'&&call.caller)addMissed(call.caller);
+  if(S.memberRing?.callId===id)S.memberRing=null;
+  if(call.view==='ring'&&S.queuedInc){const next=S.queuedInc;S.queuedInc=null;S.caller=next;S.bgCall={...call,caller:next,callId:next.callId,voice:!!next.voice}}
+  clearTimeout(Ongoing.pickup);ongoingPaint();r();return true;
 }
 
 /* The bar's red button ends the call as the call screen's would: a ringing call is cancelled
    where the person is; a connected one ends on its summary (a host may still confirm an early end). */
 function ongoingHangup(event) {
   event?.stopPropagation(); const call = S.bgCall; if (!call) return;
+  if(call.ringing){callRestore(false);return call.view==='incoming'?declineMemberRing():declineRing()}
   if (call.view === 'dial' || call.view === 'dialback') {
     S.bgCall = null; clearTimeout(Ongoing.pickup); window.ZimiMedia?.stop();
     Native.send('call.end', { reason: 'cancelled' }); S.callId = null; S.dialFrom = null;
@@ -58,25 +76,27 @@ function ongoingHangup(event) {
   callRestore(false); endCall();
 }
 
-function ongoingPerson(call) { return call.view === 'hcall' || call.view === 'dialback' ? call.caller : g(call.h); }
+function ongoingPerson(call) { return call.view === 'hcall' || call.view === 'dialback' || call.view==='ring' ? call.caller : g(call.h); }
 function ongoingStatus(call) {
+  if(call.ringing)return `Incoming ${call.voice?'voice':'video'} call`;
   if (call.view === 'dial' || call.view === 'dialback') return 'Calling…';
   return `${call.voice ? 'Voice call' : 'Video call'} · ${clock(S.sec || 0)}`;
 }
 function ongoingPaint() {
+  if(S.bgCall?.owner!==undefined&&S.bgCall.owner!==(S.user?.id||''))resetOngoingCall();
   const call = S.bgCall, old = document.getElementById('zimi-ongoing');
   if (!call || CALL_VIEWS.includes(S.v) || !S.loggedIn) {
     if (old) old.remove();
     clearInterval(Ongoing.timer); Ongoing.timer = 0; return;
   }
-  const p = ongoingPerson(call) || { n: 'Your call' }, ringing = call.view === 'dial' || call.view === 'dialback';
+  const p = ongoingPerson(call) || { n: 'Your call' }, ringing = call.ringing || call.view === 'dial' || call.view === 'dialback';
   // Redraw only when the call's shape changes, so the playing media keeps its decoder.
   const key = `${call.view}:${call.voice}:${p.id || p.n}`;
   if (!old || old.dataset.key !== key) {
     const media = ringing ? avc(p, 40) : call.voice ? `${avc(p, 40)}<audio data-zimi-remote autoplay hidden></audio>` : '<video data-zimi-remote autoplay playsinline></video>';
     const html = `<div id="zimi-ongoing" class="zoc ${ringing ? 'is-ringing' : ''}" data-key="${esc(key)}" role="region" aria-label="Ongoing call">
       <button type="button" class="zoc-return" onclick="callRestore()" aria-label="Return to your call with ${esc(p.n)}"><span class="zoc-media">${media}</span><span class="zoc-text"><strong>${esc(p.n)}</strong><span class="zoc-status"><i aria-hidden="true"></i><span class="zoc-time">${ongoingStatus(call)}</span></span></span><span class="zoc-cta" aria-hidden="true">Return</span></button>
-      <button type="button" class="voiceend" onclick="ongoingHangup(event)" aria-label="End call">${I('ph', 20)}</button></div>`;
+      <button type="button" class="voiceend" onclick="ongoingHangup(event)" aria-label="${call.ringing?'Decline call':'End call'}">${I('ph', 20)}</button></div>`;
     if (old) old.outerHTML = html; else document.querySelector('.app')?.insertAdjacentHTML('afterbegin', html);
     window.ZimiMedia?.attach();
   }
@@ -95,8 +115,11 @@ Native.on('gift.received', d => {
   S.earned = (S.earned || 0) + coins; S.recvN = (S.recvN || 0) + 1; S.gifted = (S.gifted || 0) + coins;
   S.rmsgs.push(['gift', d.senderName || d.from?.name || first(call.caller?.n || 'Your caller'), `sent ${d.emoji || '🎁'} ${d.giftName || 'a gift'}`]);
 });
-['session.none', 'session.expired'].forEach(type => Native.on(type, () => {
+function resetOngoingCall(){
   if (!S.bgCall) return;
-  S.bgCall = null; clearTimeout(Ongoing.pickup); window.ZimiMedia?.stop(); ongoingPaint(); window.ZimiRingback?.sync();
-}));
+  S.bgCall=null;S.memberRing=null;S.queuedInc=null;S.inc=null;S.caller=null;S.callId=null;S.ringBack=null;S.acceptingCall=false;
+  clearInterval(S.t);S.t=null;clearTimeout(S.it);clearTimeout(S.ct);clearTimeout(Ongoing.pickup);window.ZimiMedia?.stop();ongoingPaint();window.ZimiRingback?.sync();
+}
+['session.none', 'session.expired'].forEach(type => Native.on(type, resetOngoingCall));
+for(const type of ['session','auth.ok'])Native.on(type,data=>{if(S.bgCall?.owner!==undefined&&S.bgCall.owner!==(data.user?.id||''))resetOngoingCall()});
 document.addEventListener('aurora:navigate', ongoingPaint);

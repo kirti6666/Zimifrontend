@@ -76,7 +76,7 @@ async function makePage(browser, errors, messages = history) {
     await input.evaluate(node => { node.focus(); node.setSelectionRange(5, 12); window.__keptComposer = node; });
     const before = await page.evaluate(({ textId, photoId }) => {
       const history = document.getElementById('tf');
-      window.__keptText = document.querySelector(`#zc-m-${textId} .bub`).firstChild;
+      window.__keptText = document.querySelector(`#zc-m-${textId} .zc-text-content`).firstChild;
       window.__keptPhoto = document.querySelector(`#zc-m-${photoId} img`);
       return { scroll: history.scrollTop, height: history.clientHeight };
     }, { textId: id(1001), photoId: id(1003) });
@@ -89,7 +89,7 @@ async function makePage(browser, errors, messages = history) {
     assert.deepEqual(await input.evaluate(node => ({ same: node === window.__keptComposer, focused: node === document.activeElement,
       value: node.value, start: node.selectionStart, end: node.selectionEnd })),
     { same: true, focused: true, value: 'Keep this draft and caret', start: 5, end: 12 });
-    assert.equal(await page.evaluate(({ textId, photoId }) => window.__keptText === document.querySelector(`#zc-m-${textId} .bub`).firstChild &&
+    assert.equal(await page.evaluate(({ textId, photoId }) => window.__keptText === document.querySelector(`#zc-m-${textId} .zc-text-content`).firstChild &&
       window.__keptPhoto === document.querySelector(`#zc-m-${photoId} img`), { textId: id(1001), photoId: id(1003) }), true,
     'Existing message text and photo DOM nodes survive live insertion');
 

@@ -171,6 +171,8 @@ function shellHarness() {
     './src/bridge': { createBridge: () => { controls.bridges++; return {}; }, postToWeb() {} },
     './src/launch-screen': { LaunchScreen: 'LaunchScreen' },
     './src/first-launch-permissions': { requestFirstLaunchPermissions() {} },
+    './src/diagnostics': { reportDiagnostic() {} },
+    './src/diagnostics-runtime': { startDiagnostics: () => () => {} },
     './src/theme-cache': { readThemeCache: () => ({ default: { colors: { primary: '#c71862' } } }) },
     './src/web-message': { isTrustedDocument: () => true, parseWebMessage: JSON.parse },
     './src/app-update': { useAppUpdates: () => ({ state: controls.state, check: () => { controls.retries++; }, update() {} }) },

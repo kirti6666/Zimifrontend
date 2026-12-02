@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, ActivityIndicator, Animated, BackHandler, Easing, Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { AccessibilityInfo, ActivityIndicator, Animated, BackHandler, Easing, Image, Pressable, ScrollView, StyleSheet, Text, View, type GestureResponderEvent } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import * as SplashScreen from "expo-splash-screen";
@@ -8,7 +8,7 @@ import { api } from "./api/endpoints";
 import { getSessionVersion, getToken } from "./session";
 import { ApiError } from "./api/client";
 import { beginUpdateActivity } from "./app-update-activity";
-import { dismissIncomingCallNotification } from "./native-push-notifications";
+import { dismissIncomingCallNotification, releaseLockScreenCall } from "./native-push-notifications";
 import { releaseVerifiedIncomingRinging, startVerifiedIncomingRinging, stopIncomingRinging } from "./call-ringing";
 import type { UpdateState } from "./app-update-controller";
 import { clearIncomingCallAction, getIncomingCallAction, getVerifiedIncomingCall, onIncomingCallAction, requestIncomingCallAction, retryIncomingCallAction, setVerifiedIncomingCall, startIncomingCallActions, type NativeCallAction } from "./incoming-call-actions";
@@ -16,9 +16,9 @@ import { clearIncomingCallAction, getIncomingCallAction, getVerifiedIncomingCall
 type Incoming = NonNullable<Awaited<ReturnType<typeof api.notificationCall>>>;
 type NativeResult = { callId: string; actionId: string; action: "open" | "answer"; outcome: "handedOff" | "error" };
 
-/** The ring surface exists above the app/update gate. Only the normal gated
- * bridge can accept a verified call; a notification never admits the app. */
-export function useIncomingCall(state: UpdateState) {
+/** Verify the signed-in recipient immediately above the update gate. Native
+ * build metadata is unrelated to this lookup; the bridge owns acceptance. */
+export function useIncomingCall(_state: UpdateState) {
   const [action, setAction] = useState<NativeCallAction | null>(getIncomingCallAction());
   const [verified, setVerified] = useState<Incoming | null>(null);
   const [error, setError] = useState("");
@@ -37,7 +37,7 @@ export function useIncomingCall(state: UpdateState) {
   useEffect(() => {
     if (!action || lease.current?.callId !== action.callId) { lease.current?.finish(); lease.current = null; }
     setVerified(null); setError("");
-    if (!action || !state.installed) return;
+    if (!action) return;
     const selected = action, session = getSessionVersion();
     let active = true, timer: ReturnType<typeof setTimeout> | undefined;
     const applicable = () => active && getIncomingCallAction()?.actionId === selected.actionId &&
@@ -45,6 +45,8 @@ export function useIncomingCall(state: UpdateState) {
     const finish = () => {
       if (!applicable()) return;
       void dismissIncomingCallNotification(selected.callId);
+      // Declined or no longer joinable: nothing to show over the lock screen.
+      releaseLockScreenCall(selected.callId);
       clearIncomingCallAction(selected.actionId);
     };
     const check = async (fresh=false) => {
@@ -71,24 +73,26 @@ export function useIncomingCall(state: UpdateState) {
     };
     void check();
     return () => { active = false; clearTimeout(timer); };
-  }, [action, state.installed?.versionCode, retry]);
+  }, [action, retry]);
   const onEvent = useCallback((message: { type: string; data?: Record<string, unknown> }) => {
     const selected = getIncomingCallAction();
     if (!selected) return;
     if (message.type === "session" && (message.data?.user as { id?: string } | undefined)?.id !== selected.recipientId || ["session.none", "session.expired"].includes(message.type)) {
-      clearIncomingCallAction(selected.actionId); return;
+      releaseLockScreenCall(selected.callId); clearIncomingCallAction(selected.actionId); return;
     }
     if (["call.connected", "call.created", "verify.connected"].includes(message.type) && message.data?.callId !== selected.callId) {
       clearIncomingCallAction(selected.actionId); return;
     }
     if (message.data?.callId !== selected.callId) return;
+    // The answered call ended or failed before connecting: nothing to show over the lock screen.
+    if (message.type === "call.ended" || message.type === "call.failed") releaseLockScreenCall(selected.callId);
     if (["call.connected", "call.ended", "call.failed"].includes(message.type) || message.type === "call.nativeResult" && message.data?.actionId === selected.actionId && message.data?.action === selected.action) clearIncomingCallAction(selected.actionId);
   }, []);
   const onResult = useCallback((result: NativeResult) => onEvent({ type: "call.nativeResult", data: result }), [onEvent]);
   return { action, verified, error, onEvent, onResult,
     choose: (choice: "answer" | "decline") => { if (action) { stopIncomingRinging(action.callId);requestIncomingCallAction(action.actionId, choice); } },
     retry: () => { if(action)retryIncomingCallAction(action.actionId);setRetry(value => value + 1); },
-    close: () => { if (action) clearIncomingCallAction(action.actionId); },
+    close: () => { if (action) { releaseLockScreenCall(action.callId); clearIncomingCallAction(action.actionId); } },
   };
 }
 
@@ -106,8 +110,45 @@ export function IncomingCallScreen({ action, verified, error, allowed, choose, r
   const canvas = dark ? "#000000" : "#ffffff", surface = dark ? "#1b1d22" : "#f3f4f6", accent = theme?.colors.primary ?? "#c71862";
   const avatar = verified?.from.avatarUrl || action.callerAvatarUrl;
   const [failedAvatar, setFailedAvatar] = useState<string | undefined>();
+  const answered = useRef<string | null>(null);
+  const swipe = useRef<{ id: string; x: number; y: number } | null>(null);
+  const cancelledSwipe = useRef(false);
+  if (connecting) answered.current = action.actionId;
+  const answerOnce = () => {
+    if (action.action !== "open" || answered.current === action.actionId) return;
+    answered.current = action.actionId; choose("answer");
+  };
+  const beginSwipe = (event: GestureResponderEvent) => {
+    const point = event.nativeEvent;
+    if (point.touches.length !== 1) { swipe.current = null; cancelledSwipe.current = true; return; }
+    cancelledSwipe.current = false;
+    swipe.current = { id: point.identifier, x: point.pageX, y: point.pageY };
+  };
+  const endSwipe = (event: GestureResponderEvent) => {
+    const start = swipe.current, point = event.nativeEvent; swipe.current = null;
+    if (!start || cancelledSwipe.current || point.identifier !== start.id) return;
+    const rise = start.y - point.pageY;
+    if (rise >= 40 && rise > Math.abs(point.pageX - start.x)) answerOnce();
+  };
   const busy = (connecting || declining) && !error;
   const status = error || (declining ? "Declining call…" : connecting ? allowed ? voice ? "Preparing your microphone…" : "Preparing your camera and microphone…" : "Getting your call ready…" : "Only you and your caller can join");
+  // Cold startup can precede the bundled call stage. Keep its first frame a
+  // call canvas, never a second Incoming/Answer page. The web stage acknowledges
+  // mounting before this surface is removed; capture and server acceptance can
+  // then finish on that same visible call stage.
+  if (connecting || declining && answered.current === action.actionId) {
+    const callInk = voice ? ink : "#ffffff", callMuted = voice ? muted : "#c4c4cc";
+    return <SafeAreaProvider><SafeAreaView style={[styles.surface, styles.callSurface, { backgroundColor: voice ? canvas : "#08090c" }]} accessibilityViewIsModal accessibilityLabel={voice ? "Voice call" : "Video call"} onLayout={() => { void SplashScreen.hideAsync().catch(() => {}); }}>
+      <StatusBar style={!voice || dark ? "light" : "dark"} />
+      <View style={styles.callIdentity}><Text style={[styles.callName, { color: callInk }]} accessibilityRole="header">{name}</Text><Text style={[styles.callKind, { color: callMuted }]}>{voice ? "Voice call" : "Video call"}</Text></View>
+      <View style={styles.callFeedback}>
+        {busy && <ActivityIndicator color={callInk} accessibilityLabel={declining ? "Ending call" : "Connecting call"} />}
+        <Text style={[styles.callStatus, { color: error ? "#ff9399" : callMuted }]} accessibilityLiveRegion="polite">{error || (declining ? "Ending call…" : "Connecting…")}</Text>
+        {!!error && <Pressable accessibilityRole="button" accessibilityLabel="Retry call connection" onPress={retry} style={({ pressed }) => [styles.retry, styles.callRetry, pressed && styles.pressed]}><Text style={styles.callRetryText}>Retry connection</Text></Pressable>}
+      </View>
+      <View style={styles.callFooter}><Pressable accessibilityRole="button" accessibilityLabel="End call" accessibilityState={{ disabled: declining && !error, busy: declining && !error }} onPress={() => choose("decline")} disabled={declining && !error} style={({ pressed }) => [styles.callEnd, styles.decline, declining && !error && styles.disabled, pressed && styles.pressed]}><CallGlyph decline /></Pressable><Text style={[styles.caption, { color: callInk }]}>End call</Text></View>
+    </SafeAreaView></SafeAreaProvider>;
+  }
   return <SafeAreaProvider><SafeAreaView style={[styles.surface, { backgroundColor: canvas }]} accessibilityViewIsModal onLayout={() => { void SplashScreen.hideAsync().catch(() => {}); }}>
     <StatusBar style={dark ? "light" : "dark"} />
     <ScrollView bounces={false} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
@@ -132,7 +173,10 @@ export function IncomingCallScreen({ action, verified, error, allowed, choose, r
       </View>
       <View style={styles.actions}>
         <View style={styles.action}><Pressable accessibilityRole="button" accessibilityLabel="Decline call" accessibilityState={{ disabled: declining && !error, busy: declining && !error }} onPress={() => { if (!declining || error) choose("decline"); }} disabled={declining && !error} style={({ pressed }) => [styles.circle, styles.decline, declining && !error && styles.disabled, pressed && styles.pressed]}><CallGlyph decline /></Pressable><Text style={[styles.caption, { color: ink }]}>{declining ? "Declining…" : "Decline"}</Text></View>
-        {!declining && <View style={styles.action}>{!connecting && <Ripple color="#16a34a" size={80} delay={0} fill duration={1600} />}<Pressable accessibilityRole="button" accessibilityLabel="Answer call" accessibilityState={{ disabled: connecting && !error, busy: connecting && !error }} onPress={() => { if (connecting) { if (error) retry(); } else choose("answer"); }} disabled={connecting && !error} style={({ pressed }) => [styles.circle, styles.answer, connecting && !error && styles.disabled, pressed && styles.pressed]}><CallGlyph video={!voice} /></Pressable><Text style={[styles.caption, { color: ink }]}>{connecting ? error ? "Try again" : "Connecting…" : "Answer"}</Text></View>}
+        {!declining && <View style={styles.action}>{!connecting && <Ripple color="#16a34a" size={80} delay={0} fill duration={1600} />}<Pressable accessibilityRole="button" accessibilityLabel="Answer call" accessibilityHint="Tap or swipe up to answer" accessibilityState={{ disabled: connecting && !error, busy: connecting && !error }} cancelable={false}
+          onTouchStart={beginSwipe} onTouchEnd={endSwipe} onTouchCancel={() => { swipe.current = null; cancelledSwipe.current = true; }}
+          onTouchMove={event => { if (event.nativeEvent.touches.length > 1) { swipe.current = null; cancelledSwipe.current = true; } }}
+          onPress={event => { if (connecting) { if (error) retry(); } else if (!cancelledSwipe.current || !event.nativeEvent.touches) answerOnce(); }} disabled={connecting && !error} style={({ pressed }) => [styles.circle, styles.answer, connecting && !error && styles.disabled, pressed && styles.pressed]}><CallGlyph video={!voice} /></Pressable><Text style={[styles.caption, { color: ink }]}>{connecting ? error ? "Try again" : "Connecting…" : "Answer"}</Text></View>}
       </View>
       {!!error && <Pressable accessibilityRole="button" accessibilityLabel="Back to app" onPress={close} style={styles.back}><Text style={[styles.status, { color: muted }]}>Back to app</Text></Pressable>}
     </ScrollView>
@@ -166,6 +210,9 @@ function CallGlyph({ video = false, decline = false }: { video?: boolean; declin
   </View>;
 }
 const styles = StyleSheet.create({
+  callSurface:{paddingHorizontal:22,paddingTop:16,paddingBottom:28},callIdentity:{gap:5},callName:{fontSize:18,fontWeight:"700"},callKind:{fontSize:12},
+  callFeedback:{flex:1,alignItems:"center",justifyContent:"center",gap:12},callStatus:{fontSize:14,textAlign:"center",lineHeight:21},callRetry:{backgroundColor:"#292a30"},callRetryText:{color:"#ffffff",fontSize:14,fontWeight:"600"},
+  callFooter:{alignItems:"center",gap:10},callEnd:{width:60,height:60,borderRadius:30,alignItems:"center",justifyContent:"center"},
   surface:{position:"absolute",top:0,left:0,right:0,bottom:0},content:{flexGrow:1,paddingHorizontal:24,paddingTop:28,paddingBottom:28,alignItems:"center"},
   heading:{alignItems:"center",gap:10},brand:{fontSize:13,fontWeight:"600"},kind:{fontSize:16,fontWeight:"500"},
   identity:{flex:1,alignItems:"center",justifyContent:"center",paddingVertical:40,width:"100%"},avatar:{width:120,height:120,borderRadius:60,borderWidth:3,alignItems:"center",justifyContent:"center",overflow:"hidden"},photo:{position:"absolute",width:"100%",height:"100%"},

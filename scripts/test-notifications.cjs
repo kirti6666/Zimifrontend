@@ -514,7 +514,83 @@ async function visualChecks(page) {
   console.log('PASS notifications: 320/390/1280px light/dark layouts, reduced motion and screenshot artifacts');
 }
 
+async function activityCategories(page) {
+  const self = await page.evaluate(() => S.user.id), actorId = '507f1f77bcf86cd799439091';
+  await showFilters(page);
+  let request = await loadAfter(page, () => button(page, 'Clear notification filters').click());
+  const dates = await page.evaluate(() => { const day=new Date();day.setHours(0,0,0,0);const before=days=>{const date=new Date(day);date.setDate(date.getDate()-days);date.setHours(12);return date.toISOString()};return {now:new Date(Date.now()-60000).toISOString(),today:new Date(day.getTime()+1000).toISOString(),yesterday:before(1),week:before(3),older:before(10)} });
+  const base = { read:true, audience:'personal', recipientId:self, actorId, targetType:'creator', targetId:actorId, actor:{id:actorId,name:'Asha',avatarUrl:'https://inbox-fixtures.test/avatar.svg'} };
+  const activity = [
+    {...base,id:'507f1f77bcf86cd799439061',category:'gifts',event:'gift.received',title:'Asha sent you a gift',body:'Asha sent 2 × Rose worth 50 coins. Say thanks!',createdAt:dates.now,read:false,gift:{name:'Rose',quantity:2,coins:50,emoji:'🌹',coverUrl:'https://inbox-fixtures.test/rose.svg'}},
+    {...base,id:'507f1f77bcf86cd799439062',category:'follows',event:'follow.new',title:'Asha followed you',body:'Open their profile to see who connected with you.',createdAt:dates.today},
+    {...base,id:'507f1f77bcf86cd799439063',category:'calls',event:'call.missed',title:'Missed call',body:'Asha tried to call you.',createdAt:dates.yesterday},
+    {...base,id:'507f1f77bcf86cd799439064',category:'gifts',event:'gift.received',title:'Asha sent you a gift',body:'Asha sent a Star worth 25 coins.',createdAt:dates.week,actor:undefined,gift:undefined},
+    {id:'507f1f77bcf86cd799439065',category:'appUpdates',title:'A new app update is ready',body:'Update for the latest improvements.',audience:'announcements',createdAt:dates.older,read:false},
+  ];
+  await page.route('https://inbox-fixtures.test/**', route => route.fulfill({contentType:'image/svg+xml',body:route.request().url().includes('avatar')?'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#9e7579"/><circle cx="32" cy="24" r="12" fill="#f5d7c6"/><ellipse cx="32" cy="60" rx="24" ry="22" fill="#403a52"/></svg>':'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><path d="M32 55V25m0 21L19 35m13 6 12-11" stroke="#80a865" stroke-width="4"/><circle cx="32" cy="20" r="14" fill="#dd5777"/><circle cx="32" cy="20" r="7" fill="#a83257"/></svg>'}));
+  await result(page,request,activity,{filterCategory:'all',hasMore:false});
+  assert.deepEqual(await page.locator('.zn-activity-group>h2').allTextContents(),['New','Today','Yesterday','This week','Older']);
+  assert.match(await row(page,activity[0]).locator('h3').textContent(),/Asha sent you Rose ×2 · 50 coins/);
+  assert.equal(await row(page,activity[0]).locator('h3 strong').textContent(),'Asha');
+  assert.match(await row(page,activity[2]).locator('h3').textContent(),/Asha · Missed call/);
+  assert.match(await row(page,activity[3]).locator('p').textContent(),/Star worth 25 coins/,'Older servers retain meaningful gift details');
+  assert.equal(await row(page,activity[4]).locator('.zn-system-avatar').count(),1);
+  await button(page,'Filter notifications').click();
+  for(const mode of ['dark','light']){
+    await page.evaluate(dark=>window.ZimiThemes.setDark(dark),mode==='dark');
+    for(const width of [320,390]){
+      await page.setViewportSize({width,height:844});await layout(page,`${mode} reference activity ${width}`);
+      await page.locator('#scroll-root').evaluate(el=>el.scrollTop=0);
+      await page.waitForFunction(()=>[...document.querySelectorAll('.zn-avatar img,.zn-gift-art img')].every(img=>img.complete&&img.naturalWidth>0));
+      const geometry=await page.evaluate(()=>{const heading=document.querySelector('.zn-header h1'),title=heading.getBoundingClientRect(),avatar=document.querySelector('.zn-avatar'),pill=document.querySelector('.zn-categories .on>span'),back=document.querySelector('.zn-header .zb-back');return {centered:Math.abs(title.x+title.width/2-innerWidth/2)<1,title:parseFloat(getComputedStyle(heading).fontSize),avatar:avatar.getBoundingClientRect().width,round:parseFloat(getComputedStyle(avatar).borderRadius)>20,pill:parseFloat(getComputedStyle(pill).borderRadius)>20,bareBack:parseFloat(getComputedStyle(back).borderWidth)===0,backTarget:back.getBoundingClientRect().width}});
+      assert.deepEqual(geometry,{centered:true,title:18,avatar:44,round:true,pill:true,bareBack:true,backTarget:44});
+      await page.screenshot({path:path.join(artifacts,`notifications-activity-${width}-${mode}.png`),fullPage:true});
+    }
+  }
+  await showFilters(page);
+  request=await loadAfter(page,()=>page.getByLabel('Sort notifications',{exact:true}).selectOption('oldest'));
+  const unreadYesterday={...activity[2],id:'507f1f77bcf86cd799439067',read:false,createdAt:new Date(new Date(dates.yesterday).setHours(23,59,59)).toISOString()};
+  const oldest=[...activity,unreadYesterday].sort((a,b)=>Date.parse(a.createdAt)-Date.parse(b.createdAt));
+  await result(page,request,oldest,{filterCategory:'all',hasMore:false});
+  assert.equal(await page.getByRole('heading',{name:'New',exact:true}).count(),0,'Oldest first uses chronological date groups without promoting recent unread items');
+  assert.deepEqual(await rows(page).evaluateAll(elements=>elements.map(el=>el.dataset.notificationId)),oldest.map(item=>item.id),'Oldest sorting stays chronological across unread yesterday and read today');
+  request=await loadAfter(page,()=>page.getByLabel('Sort notifications',{exact:true}).selectOption('newest'));await result(page,request,activity,{filterCategory:'all',hasMore:false});
+  await button(page,'Filter notifications').click();
+  const category=name=>page.getByRole('group',{name:'Notification categories',exact:true}).getByRole('button',{name,exact:true});
+  request=await loadAfter(page,()=>category('Gifts').click());assert.equal(request.category,'gifts');
+  const stale=request;
+  await result(page,request,[activity[2]],{total:60,totalCount:60,hasMore:true});
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'zn-category-gifts','Keyboard focus survives the category result render');
+  assert.equal(await rows(page).count(),0);
+  assert.equal(await page.getByRole('heading',{name:'No matching updates loaded yet',exact:true}).isVisible(),true);
+  assert.equal(await page.getByRole('heading',{name:'No matching notifications',exact:true}).count(),0,'An unchecked older page never implies a truly empty category');
+  const before=(await sent(page,'notifications.load')).length;
+  request=await loadAfter(page,()=>button(page,'Load more notifications').click());
+  assert.equal(request.page,2);assert.equal(request.category,'gifts');assert.equal((await sent(page,'notifications.load')).length,before+1,'One action performs one bounded page request');
+  await result(page,request,[activity[0]],{total:60,totalCount:60,hasMore:true});
+  assert.equal(await rows(page).count(),1);
+  await showFilters(page);assert.match(await page.locator('.zn-summary').textContent(),/1 loaded/);assert.doesNotMatch(await page.locator('.zn-summary').textContent(),/60 matching/);
+  request=await loadAfter(page,()=>button(page,'Load more notifications').click());assert.equal(request.page,3);
+  await result(page,request,[],{total:60,totalCount:60,hasMore:false});assert.equal(await rows(page).count(),1);assert.equal(await button(page,'Load more notifications').count(),0);
+  request=await loadAfter(page,()=>category('Payments').click());assert.equal(request.category,'payments');assert.equal(request.page,1);
+  await result(page,stale,[activity[0]],{filterCategory:'gifts'});assert.equal(await rows(page).count(),0,'A retired category response stays hidden');
+  await result(page,request,[{...activity[0],category:'earningsAlerts',event:'earnings.inspiration'}],{total:2,hasMore:true});
+  assert.equal(await rows(page).count(),0,'Earning inspiration is not a payment');
+  request=await loadAfter(page,()=>button(page,'Load more notifications').click());
+  const payment={...activity[4],id:'507f1f77bcf86cd799439066',category:'earningsAlerts',event:'payment.completed',title:'Payment completed'};
+  await result(page,request,[payment],{total:2,hasMore:false});assert.equal(await rows(page).count(),1);assert.equal(await rows(page).locator('h3').textContent(),'Payment completed');
+  request=await loadAfter(page,()=>category('Followers').click());assert.equal(request.category,'follows');
+  await result(page,request,[activity[1]],{filterCategory:'follows',hasMore:false});assert.equal(await rows(page).count(),1);
+  request=await loadAfter(page,()=>receive(page,'notifications.changed'));
+  assert.equal(request.category,'follows','Realtime refresh retains the actual selected category');await result(page,request,[activity[1]],{filterCategory:'follows'});
+  request=await loadAfter(page,()=>category('Calls').click());await result(page,request,[],{filterCategory:'calls',hasMore:false});
+  assert.equal(await page.getByRole('heading',{name:'No matching notifications',exact:true}).isVisible(),true,'A server-filtered exhausted category shows a true empty state');
+  request=await loadAfter(page,()=>category('All').click());await result(page,request,notices,{filterCategory:'all'});
+  console.log('PASS notifications: real category queries, bounded legacy scan/cursor, stale category retirement, exact payment events, safe gift/avatar metadata, date groups and 320/390 light/dark reference screenshots');
+}
+
 async function personTargets(page) {
+  await showFilters(page);
   const self = await page.evaluate(() => S.user.id), sender = '507f1f77bcf86cd799439091';
   const gift = { id: '507f1f77bcf86cd799439092', title: 'Asha sent you a gift', body: 'Asha sent Rose. Say thanks!', read: false, createdAt: new Date(now).toISOString(), audience: 'personal', category: 'gifts', targetType: 'thread', targetId: sender, actorId: sender, recipientId: self };
   const request = await loadAfter(page, () => page.locator('.zn-period-tabs').getByRole('button', { name: 'All', exact: true }).click());
@@ -601,6 +677,7 @@ async function run() {
     await accountIsolation(page);
     await realLogoutIsolation(page);
     await visualChecks(page);
+    await activityCategories(page);
     await personTargets(page);
     await previewChecks(browser, errors);
     assert.deepEqual(errors, [], 'The notification inbox has no uncaught or caught native handler errors');

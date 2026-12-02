@@ -32,7 +32,7 @@ const rtcSignal = (data: Record<string, unknown>) => {
   return record(candidate) && typeof candidate.candidate === "string" && candidate.candidate.length <= 4096 &&
     (candidate.sdpMid == null || text(candidate.sdpMid, 256)) &&
     (candidate.sdpMLineIndex == null || (Number.isInteger(candidate.sdpMLineIndex) && Number(candidate.sdpMLineIndex) >= 0 && Number(candidate.sdpMLineIndex) <= 100)) &&
-    optionalText(candidate.usernameFragment, 256);
+    (candidate.usernameFragment === null || optionalText(candidate.usernameFragment, 256));
 };
 // E.164, optionally with the calling code the person chose (it must start the number).
 const phoneNumber = (d: Record<string, unknown>) => typeof d.phone === "string" && /^\+[1-9]\d{5,14}$/.test(d.phone) &&
@@ -48,7 +48,8 @@ const notificationIds = (value: unknown) => Array.isArray(value) && value.length
 const isoTimestamp = (value: unknown) => typeof value === "string" && value.length <= 40 &&
   /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(value) &&
   Number.isFinite(Date.parse(value)) && new Date(`${value.slice(0, 10)}T00:00:00.000Z`).toISOString().slice(0, 10) === value.slice(0, 10);
-const notificationQuery = (data: Record<string, unknown>) => Object.keys(data).every(key => ["page", "limit", "q", "status", "audience", "since", "before", "sort", "requestId"].includes(key)) &&
+const notificationQuery = (data: Record<string, unknown>) => Object.keys(data).every(key => ["page", "limit", "q", "category", "status", "audience", "since", "before", "sort", "requestId"].includes(key)) &&
+  (data.category === undefined || (typeof data.category === "string" && ["all", "gifts", "calls", "follows", "payments"].includes(data.category))) &&
   (data.page === undefined || (Number.isInteger(data.page) && Number(data.page) >= 1 && Number(data.page) <= 10000)) &&
   (data.limit === undefined || (Number.isInteger(data.limit) && Number(data.limit) >= 1 && Number(data.limit) <= 100)) &&
   (data.q === undefined || (typeof data.q === "string" && data.q.length <= 100)) &&
@@ -85,6 +86,8 @@ export function parseWebMessage(raw: string): WebMessage | null {
   if (d.requestId !== undefined && (!Number.isSafeInteger(d.requestId) || Number(d.requestId) < 0)) return null;
   let valid = false;
   switch (message.type) {
+    case "diagnostics.event": valid = ["WEB_JS_ERROR", "WEB_UNHANDLED_REJECTION", "WEB_HANDLER_ERROR"].includes(String(d.code)) &&
+      (d.screen === undefined || typeof d.screen === "string" && /^[a-z][a-z-]{0,39}$/.test(d.screen)) && Object.keys(d).every(key => key === "code" || key === "screen"); break;
     case "ready": valid = boolean(d.demo); break;
     case "call.nativeResult": valid = typeof d.callId === "string" && /^[a-f\d]{24}$/i.test(d.callId) && typeof d.actionId === "string" && /^[A-Za-z0-9._:-]{1,160}$/.test(d.actionId) && (d.action === "open" || d.action === "answer") && (d.outcome === "handedOff" || d.outcome === "error") && Object.keys(d).every(key=>["callId","actionId","action","outcome"].includes(key)); break;
     case "app.exit.request": case "app.launched": valid = Object.keys(d).length === 0; break;

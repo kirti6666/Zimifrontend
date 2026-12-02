@@ -28,6 +28,10 @@ class BinzoMediaModule : Module() {
         BeautyController.PROCESSOR,
         VideoFrameProcessorFactoryInterface { FacebetterFrameProcessor() },
       )
+      ProcessorProvider.addProcessor(
+        BeautyController.SELFIE_PROCESSOR,
+        VideoFrameProcessorFactoryInterface { FacebetterFrameProcessor(true) },
+      )
     }
 
     OnDestroy {
@@ -43,6 +47,7 @@ class BinzoMediaModule : Module() {
     }
 
     Function("isBeautySupported") { BeautyController.supported }
+    Function("isCameraMirroringSupported") { true }
 
     OnActivityEntersForeground { activityVisible = true }
     OnActivityEntersBackground { activityVisible = false }

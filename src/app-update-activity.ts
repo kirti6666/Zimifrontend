@@ -4,6 +4,8 @@ const leases = new Map<number, { kind: UpdateActivity; key: string }>();
 const listeners = new Set<(busy: boolean) => void>();
 let sequence = 0;
 export const isUpdateActivityBusy = () => leases.size > 0;
+export const hasUpdateActivity = (kind: UpdateActivity, key: string) =>
+  [...leases.values()].some(lease => lease.kind === kind && lease.key === key);
 function changed() { for (const listener of listeners) { try { listener(isUpdateActivityBusy()); } catch { /* Isolate observers. */ } } }
 export function beginUpdateActivity(kind: UpdateActivity, key: string): () => void {
   const id = ++sequence, previouslyBusy = isUpdateActivityBusy();

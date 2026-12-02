@@ -46,10 +46,12 @@ window.ZimiChatGifts=(()=>{
     const local=message.mine&&giftIsVideo(media)&&window.ZimiCoins?.giftReceipt(receipt);
     const profile=Boolean(local&&local._view===S.v&&profilePeer()===peer);
     // History, other conversations and background arrivals never replay later.
-    if(!media||!available(peer,profile))return;
+    if(!available(peer,profile))return;
     const catalog=Home.gifts.find(item=>String(item.id)===String(gift.giftId));
     const catalogDuration=catalog&&giftMotionUrl(catalog.name,catalog.mediaUrl)===media?catalog.durationMs:undefined;
-    player.enqueue({peer,profile,media,poster:giftStillResource(gift.name,gift.mediaUrl||gift.image||'',gift.coverUrl),durationMs:gift.durationMs??catalogDuration,
+    // Artwork-free catalog gifts use the same plain emoji fallback as the
+    // sender's preview; the committed receipt still owns identity and timing.
+    player.enqueue({peer,profile,media,poster:giftStillResource(gift.name,gift.mediaUrl||gift.image||'',gift.coverUrl),emoji:gift.emoji,durationMs:gift.durationMs??catalogDuration,
       transferId:String(gift.transferId||receipt.id||message.id||receipt.idempotencyKey)});
   }
   Native.on('chat.message',message=>{
@@ -73,6 +75,7 @@ window.ZimiChatGifts=(()=>{
     if(!peer||typeof peer==='object')return;
     const gift=receipt.gift&&typeof receipt.gift==='object'?receipt.gift:{};
     accept(peer,{kind:'gift',gift:{...gift,transferId:receipt.id||receipt._id||gift.transferId,
+      giftId:receipt.giftId||gift.giftId||gift.id,emoji:receipt.emoji||gift.emoji,
       name:receipt.giftName||gift.name,mediaUrl:receipt.mediaUrl||gift.mediaUrl,coverUrl:receipt.coverUrl||gift.coverUrl,
       durationMs:receipt.durationMs??gift.durationMs}},receipt);
   });

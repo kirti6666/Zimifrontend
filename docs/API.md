@@ -28,6 +28,42 @@ Native.on("call.connected")      <--  postToWeb(...)
 The screens never call the server directly. The app adds the login token,
 handles errors and forwards live events.
 
+## Website APK acquisition
+
+`src/acquisition-runtime.ts` runs independently of login, calls and the WebView.
+It stores a separate OS-generated UUID in native SecureStore (`zimi.acquisition.v1`),
+and posts `{appInstanceId,platform:"android",appVersion?}` to
+`POST /acquisition/first-open`. This is a **first observed app instance**, including
+an existing installation that upgrades to a tracked build; it is not proof of a
+new install, a completed APK download, or a unique person. Clearing app data can
+create another instance. The server deduplicates the UUID and retains its original
+first-observed time. The app omits `installedAt` because it has no actual native
+installation timestamp.
+
+The website can hand off its opaque, 43-character base64url touch token through
+`binzolive://acquisition?token=...` after installation. Both cold and warm links
+are captured without opening a screen or disturbing an incoming/connected call.
+No URL, raw UTM fields, phone number, account ID or IP fingerprint is stored in the
+app's tracking record. A direct launcher open without this hand-off remains
+unattributed. Play Store referrer integration is deferred.
+
+The token is sent as `{touchToken,method:"app_link"}` on the same idempotent
+first-open request; the server may fill an unknown attribution until its first
+new registration binds it, and never replaces a known source. Local tokens expire
+after 30 days. Account changes retain the app-instance evidence; existing logins
+do not become registrations, and the backend alone snapshots attribution on a
+genuinely new signup.
+
+Only a `202 {success:true,data:{accepted:true,trackingVersion:1}}` response in the
+current process enables the optional OTP field
+`acquisition:{appInstanceId,touchToken?,method?:"app_link"}`. Old servers receive
+the original OTP body. OTP never waits for tracking. The public tracking transport
+sends no cookies or bearer token, has an eight-second timeout, retains its small
+native outbox after failures, and retries at most five times per foreground cycle
+with backoff. Backgrounding/cleanup aborts pending requests. It never touches the
+existing financial installation ID or first-launch permission state. Run
+`npm run test:acquisition` for transport, lifecycle, OTP and permission regressions.
+
 ## Host user directory
 
 An approved host's Home header has Members and Active Hosts tabs. Members shows
@@ -101,8 +137,8 @@ History, incoming `chat.message` and sender `chat.updated` echoes carry the same
 message ID. `gift.sent.message` supplies that canonical receipt when the HTTP
 confirmation wins the socket race; replaying an idempotency key keeps its ID.
 Historical backfills may use `orderAfterSequence` to retain their original place.
-Gift artwork uses the uploaded animation directly in the chat quick row, full
-picker, persistent receipts, call feedback and host gift targets. Transparent
+Chat quick rows, pickers, persistent receipts and host gift targets show still
+covers; sent and received effects play the original uploaded animation. Transparent
 GIF/WebP/SVG assets receive no added background, badge, glow, filter or effect.
 When a direct gift is confirmed in the open chat, its original animation also
 plays once at the center of the visible history. A separate non-interactive
@@ -111,6 +147,12 @@ order. Confirmed gifts queue by transfer identity and never overlap; history
 loads do not replay them. Leaving the chat, backgrounding or signing out clears
 pending playback. Timing starts after the artwork loads and uses the saved
 animation duration, with a finite fallback for older gifts without timing.
+Approved hosts chatting with members see the same seven catalog gifts and
+member Coin prices above the composer as a read-only list. It grants no gift
+sending or Coin-purchase access and does not change Diamond balances. Catalog
+loading and retry update only the shelf, preserving the message draft and caret.
+Received gifts without artwork use the same emoji fallback as sender previews;
+duplicate notifications and history reads still never replay them.
 Playback caches the original file bytes and uses a fresh, revoked-after-playback
 Blob URL for each transfer so a WebP already looping in the picker starts from
 its first frame. Public media GET CORS should allow the app's origin (or `*` with
@@ -550,6 +592,20 @@ installation status when the user returns, and payment still requires a tap.
 `resumeOrderId` verifies the owned order and matches its pack and idempotency key
 before restoring the summary. See [PayPlus's mobile checkout contract](https://new.payplus.live/docs/mobile-apps).
 
+Closing coin payment selection, cancelling its provider handoff, or leaving Add
+coins retires that checkout's presentation through `payments.checkout.closed`.
+This includes a preparation still waiting for its order ID: its idempotency key
+is retired, and a late response cannot restore old payment controls or notices.
+Reopening Add coins allows any current pack and creates a fresh payment identity.
+An in-place retry of an uncertain preparation still reuses the original identity.
+An incomplete external return clears the old controls and says only "You can start
+a new payment." A pending or unknown provider result is not labelled failed.
+The native owner-bound pending order cache and server ledger remain intact; late
+confirmation refreshes the authenticated balance without restoring old checkout
+cards. Confirmed transaction history remains available in Wallet & Activity.
+Verification failures for retired coin checkouts remain in diagnostics without
+showing stale error toasts; the current checkout still shows its own errors.
+
 Premium checkout discovers methods through [PayPlus's v2 routes API](https://new.payplus.live/docs/api-reference#payment-routes).
 `mode` is `SINGLE` or `ROTATION`; omitting `route` always leaves routing to PayPlus.
 Manual selection is permitted only when `routeChoice` is true, in either mode.
@@ -677,10 +733,23 @@ except earning inspiration, which requires opt-in. Quiet hours delay non-call
 pushes; expired or no-longer-relevant alerts are discarded. Android also exposes
 separate call, message, activity, update, availability and earning channels.
 
+The activity inbox queries `GET /notifications` with `category=all|gifts|calls|follows|payments`
+alongside its search, audience, read status and date filters. The API echoes
+`filterCategory` to confirm filtering occurred before pagination. Older responses
+without that field remain usable: the client checks one underlying page per
+Load more action, keeps its cursor, and only reports an empty category once all
+pages are exhausted. Loaded-match counts never substitute the unfiltered total.
+Payments includes only payment completed/failed and withdrawal completed/rejected
+events; earning inspiration does not count as a payment. Optional actor identity
+and gift snapshot metadata provide actual avatars, names and artwork; unavailable
+metadata falls back to the real notification text and category icon. New groups
+unread activity from the last 24 hours; remaining sections use local calendar dates.
+
 Payload navigation is limited to inbox, thread, call, post, creator, host and
 app-update targets. Native validates IDs, account ownership and expiry, then
-loads authenticated server state. A call tap never accepts the call; it displays
-only a still-ringing incoming call. Missed calls open the caller's profile.
+loads authenticated server state. Notification body/list taps open the associated
+person's profile, including calls that are still ringing; they never accept or
+decline a call. Explicit Answer/Decline retains the separate native call flow.
 Updates invoke the existing native update-policy check. Connected calls can be
 minimized before navigation without losing their media or timer.
 
@@ -702,6 +771,16 @@ The current client never posts a Team Chat message. Unmarked official-thread req
 
 Private help continues through Settings > **Help & support**, the `/support/tickets` APIs and **People > Support inbox** with existing assignment, read/write permissions and audit trails. The owner publishes Team Chat announcements from the admin Binzo Team Chat area; support replies are never broadcasts.
 
+**Report an issue** in Help & support opens the same authenticated support flow,
+with **App problem** selected and prompts for what happened, reproduction steps
+and when the issue occurred. It is available to members and hosts, including
+hosts awaiting approval. Reports and ordinary conversations retain separate
+session drafts and retry identities; neither is submitted by opening the form.
+Only a server receipt confirms submission. The conversation shows its reference,
+server-created submission date/time, status and subsequent support replies.
+Reports remain ordinary support tickets, visible to authorized admin support
+tools; no separate ticket schema or anonymous profile is created.
+
 `src/official-bridge.ts` owns read lifecycle, reconnect invalidation and active foreground polling. `web/official-chat.js` and `.css` provide the pinned chat-style row, header and incoming announcement bubbles without a composer. `web/support.js` remains the separate private support UI. Account, role and document changes retire Team Chat content, and native requests cannot treat the official identity as an ordinary person-chat target.
 
 Run `npm run test:official-chat`, `npm run test:support`, `npm run typecheck`, backend support/official-chat regressions, and dashboard tests. Responsive browser checks cover phone/tablet widths, Dark Mode, announcement reads/pagination, audience retirement, separate support navigation and account isolation. Support-specific suites verify member and pending-host send → staff claim/reply → read → resolve → reopen independently of Team Chat.
@@ -710,8 +789,6 @@ This feature requires the matching backend and dashboard changes plus the update
 
 ## Not covered yet
 
-- A full-screen native incoming-call screen while the app is closed. Android
-  currently shows a notification; tapping it opens the verified call in the app.
 - Coin purchases use PayPlus checkout. Coins are credited only by the server,
   after `POST /coins/purchase/verify` or the signed PayPlus webhook. Google
   Play's payments policy may require Play Billing (or its alternative billing

@@ -32,6 +32,10 @@ keeps it identical to the original Next.js version.
   and 4px joining corners on the sender's side of consecutive messages. Standalone
   emoji messages have no bubble background and break text-bubble groups. Seen
   labels use the server's original read timestamp and age in place while visible.
+  The chat-message reference uses `.zc-thread-reference`: a subtle static history
+  pattern, inline message times, day-only separators, neutral call cards, and no
+  per-message avatars. Keep its composer capsule and circular actions as scoped
+  corner exceptions; retain theme colors and light/dark readability.
   The reference coin-package geometry is a scoped exception: `.zw-reference`
   keeps the three-column cards, gold coin artwork and rounded pills. It follows
   the active account theme and Dark Mode using shared color tokens, including
@@ -103,17 +107,17 @@ keeps it identical to the original Next.js version.
   Home, where the reference has its LIVE button. Use the selected theme's
   colors. Filter hosts on the server before pagination.
 - Approved hosts use the same Following, Explore, For You and New Home feeds as
-  members. Their Search screen retains the separate Members and Active Hosts
-  directories. Members has name/public ID search and paginated rows with Chat,
-  Voice and Video actions. Active Hosts uses `hosts.active.load`/`data.activeHosts`
-  and the server's strict `mode=active` feed for connected, approved,
-  privacy-visible hosts; show profile and Chat actions without adding host-to-host
-  calls. Keep directory tab queries/pages separate and refresh stale Active Hosts
-  when returning after 30 seconds. Use `users.load`/`data.users`, current approved
-  host authority, real privacy-aware member presence and existing call/chat guards.
-  Include offline members, and filter blocked, inactive and undiscoverable accounts
-  on the server. Never normalize directory members into creator identities.
-- Every host list (Home grid, All Creators, Search) uses the square photo card
+  members. Search is the shared, server-paginated public profile directory for
+  both account roles. Its reference layout uses a bare Back chevron, filled search
+  field, All/Online pills, and unboxed avatar rows with name, actual account ID
+  and presence. Recent contains only profiles this account opened from Search
+  during the current session, is bounded to eight entries, and clears on logout
+  or account change. Hide it while searching or filtering Online. Never seed
+  recent identities or invent numeric public IDs. Include offline profiles in
+  All; retain server privacy/block filtering and distinguish member and host
+  identities when opening profiles. Search field, pills and Back are scoped
+  geometry exceptions; keep light/dark and account themes.
+- Host discovery lists (Home grid and All Creators) use the square photo card
   `homeTile` in `web/home.js`, matching the user's reference: an Online tag in
   the photo's top-left corner, then the name with the country flag (India as a
   rectangular CSS flag, other countries as the system flag emoji, never a
@@ -200,12 +204,31 @@ keeps it identical to the original Next.js version.
   Do not infer online status from a welcome: approved offline hosts participate.
   Never show/replay these previews in the matching open conversation, during a
   call, after backgrounding or across account changes. Banners never mark read.
+  The updated popup reference uses a compact 64px card with a 42px avatar,
+  name/time, preview and optional real gift artwork. Its 18px corners are a
+  scoped exception. Live, authenticated follow/like/comment/gift events may
+  share the popup; never fetch/replay notification history to create one.
+  Deduplicate a gift's notice, transfer and chat copies by transfer ID, respect
+  saved notification preferences, and never duplicate incoming-call UI.
+- The Notifications reference uses a centered heading, category pills
+  (All/Gifts/Calls/Followers/Payments), and New/Today/Yesterday/This week/Older
+  activity groups with real avatars and gift snapshots when supplied. Keep
+  search, date/read filters and bulk actions in the secondary controls.
+  Category filtering belongs before server pagination. For older servers that
+  omit `filterCategory`, retain the server cursor, filter each fetched page,
+  and offer Load more until exhausted; never label a partial scan as empty or
+  show an unfiltered total as a category count. Payments includes actual
+  transaction events only, never creator earnings reminders. Do not fabricate
+  Follow back or Call back actions from incomplete availability/relationship data.
 - Tapping a notification about another person (message, gift, call, follow,
   like, comment, creator online), in the tray or the Notifications inbox, opens
   that person's profile (`notificationPerson` in `src/notification-target.ts`,
-  `znPerson` in `web/notifications.js`). Only a still-ringing call shows its
-  incoming stage instead; account, update, Team Chat and support notices keep
-  their own screens. The in-app chat banner still opens the conversation.
+  `znPerson` in `web/notifications.js`), including a still-ringing call. The body
+  of an in-app message preview also opens the sender's profile. Explicit Answer,
+  Decline and Reply controls retain their respective call or chat actions;
+  keep the full-screen call UI unchanged. Account, update, Team Chat and support
+  notices without an associated person keep their own screens. Opening a
+  profile must preserve a ringing or connected call without accepting or ending it.
 - Private-chat history loads use `markRead=0`; acknowledge only visible incoming
   message IDs through `chat.read` while that conversation is in the foreground.
   Scrolling away, backgrounding or switching peers must not mark unseen messages.
@@ -254,6 +277,24 @@ keeps it identical to the original Next.js version.
   battery and manufacturer auto-launch settings: once a week on Home when
   something needs fixing, once a day when a host goes online, and from
   Notification preferences.
+  Incoming delivery is idempotent per recipient and call: once Answer is chosen,
+  late notification launches and repeated socket events must not restore Answer,
+  restart ringing, reset media preparation, or create a waiting banner for that
+  same call. Preserve the existing waiting choices for a different incoming call.
+  A reconnect's temporary host-approval check must retain an explicit answer
+  until fresh authority is known; confirmed revocation or account changes still
+  cancel it. Native capture waits for the app to regain foreground visibility.
+  Answer moves straight into the existing call canvas. Preparation, connection
+  status and retry stay there; do not show another incoming/Answer page or replay
+  launch artwork. Only server acceptance starts the call clock and connected UI.
+  Cold startup may cover the not-yet-mounted web call with a minimal call canvas;
+  remove that cover as soon as the matching call stage acknowledges mounting.
+  Answer or Open on a locked phone requests Android's normal keyguard dismissal
+  before handing the call to the app. A secure lock requires the user's system
+  authentication; never bypass it. Preserve the chosen action through successful
+  unlock, and never accept later after unlock was cancelled or the call expired.
+  Decline does not request unlock. Keep MainActivity's handoff hook and terminal
+  cleanup scoped to the same live call and recipient.
 - Outgoing calls (`dial` and `dialback`, both drawn by `vDial`) play a ringback
   tone drawn with Web Audio (`web/call-ringback.js`, no sound file) only while
   that screen shows and the app is in the foreground; any other view silences
@@ -306,12 +347,18 @@ keeps it identical to the original Next.js version.
   themes and embedded coin checkout unchanged. Reference gift names appear first
   when present, with all remaining real catalog gifts below. Selection reveals
   the explicit Send action; never invent gifts, prices or wallet balances.
-  Chat's bordered quick-gift row is the exception: tapping a displayed gift
+  Chat's unboxed quick-gift row is the exception: tapping a displayed gift
   sends it directly through the shared guarded send flow. Keep its price visible,
   block repeated taps while pending, and retain balance checks and retry identity.
-  Chat gift receipts (`zcGiftCard`) keep their thin-bordered card: "Gift sent" or
-  "Gift received" with the quantity, the still artwork, the gift's name and coins,
-  and "Delivered to"/"From" the other person (the user restored it 2026-11-30).
+  In approved-host chats with members, show the complete active gift catalog in
+  the horizontally scrolling shelf and an All gifts composer button. Its catalog
+  sheet is read-only, with real artwork, names and Coin prices; opening it refreshes
+  the catalog. It must not expose sending, Coin purchases or animation previews.
+  Keep drafts, received animations and host financial permissions unchanged.
+  The chat reference supplied on 2026-12-01 replaces bordered gift receipts with
+  standalone still artwork, the gift's name and coins, an optional quantity, and
+  a compact Sent/Received and timestamp footer. Keep the complete receipt in its
+  accessible label. Gift-sending controls remain subject to account permissions.
 - Show the Following/Explore/For You/New Home header only on Home. Chat, Profile and
   Settings use their existing page headings and actions. Keep primary tabs
   the same size across those main screens; All Creators, Notifications and Themes
@@ -337,10 +384,12 @@ keeps it identical to the original Next.js version.
   label includes the selected quantity and price. Get Coins opens payment-method
   selection before creating a new checkout. Use only server-supported routes,
   retain uncertain-request route/idempotency recovery, and leave premium checkout
-  separate. On return from an incomplete external coin payment, refresh the
-  balance/catalog, dismiss its pending and saved-method cards, show
-  "Your payment failed. You can try again." and allow any package with a fresh
-  method/checkout. Native order tracking continues for late server confirmation;
+  separate. Closing/cancelling a checkout or leaving recharge retires its visible
+  attempt, including a request whose order ID has not arrived yet. On return,
+  show fresh purchase choices without previous pending messages or old checkout
+  records. Refresh the balance/catalog after an external payment return; never
+  label an unknown or pending result as failed. Native order tracking and ledger
+  history remain available for late server confirmation;
   old callbacks must not restore a dismissed checkout or replace a newer attempt.
   Errors and recovery controls must remain scrollable and visible.
 - Wallet uses a compact balance card and recent activity. Approved creators see

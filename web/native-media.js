@@ -134,7 +134,9 @@
     const version = generation;
     const result = await request('prepare', { video: !!video });
     if (version !== generation) throw new Error('Camera request cancelled.');
-    state.hasVideo = !!video;
+    // A pending video-to-voice handoff still owns the current video track until
+    // server acceptance. Follow actual native capture, not the requested mode.
+    state.hasVideo = result?.hasVideo ?? !!video;
     lastControls = ''; lastBeauty = '';
     attach(); void refreshBeauty();
     return result;

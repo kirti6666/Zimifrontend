@@ -33,7 +33,7 @@ async function checkSelectedBorder(page,name,label){
 async function openGifts(page){
   await page.setViewportSize({width:320,height:740});
   await page.evaluate(target=>homeGifts(target),creator.id);
-  const loading=page.getByRole('status',{name:'Loading gifts',exact:true});
+  const loading=dialog(page).getByRole('status',{name:'Loading gifts',exact:true});
   await loading.waitFor();
   assert.equal(await loading.locator('.zh-skeleton-catalog>div').count(),12,'Catalog loading keeps the same twelve-cell gift geometry');
   assert.equal(await loading.locator('.zh-skeleton-catalog').evaluate(node=>getComputedStyle(node).gridTemplateColumns.split(' ').length),4,'Gift skeletons keep four columns');

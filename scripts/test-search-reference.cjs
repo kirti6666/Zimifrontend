@@ -1,0 +1,68 @@
+/* Search reference layout and real, session-scoped recent profile navigation. */
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const {pathToFileURL}=require('node:url');
+const {chromium}=require('playwright');
+const root=path.resolve(__dirname,'..');
+const owner='507f1f77bcf86cd799439011',otherOwner='507f1f77bcf86cd799439012';
+const session=id=>({user:{id,name:'Signed in user',role:'sender',serverRole:'user',hostStatus:'none',isPhoneVerified:true},verification:'none',requiresOnboarding:false});
+const names=['Aisha','Riya','Sana','Kavya','Meera','Ananya','Ishita','Neha','Maya','Tara'];
+const profiles=names.map((name,index)=>({id:(index+100).toString(16).padStart(24,'0'),name,role:index%2?'sender':'host',serverRole:index%2?'user':'host',verified:index%2===0,online:index%3!==1,availableForCall:true}));
+(async()=>{
+ const browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH}:{})});
+ try{
+  const page=await browser.newPage({viewport:{width:390,height:844},reducedMotion:'reduce'}),errors=[];
+  page.on('pageerror',e=>errors.push(e.message));await page.route('https://**/*',r=>r.abort());
+  await page.addInitScript(()=>{window.__sent=[];window.ReactNativeWebView={postMessage:raw=>__sent.push(JSON.parse(raw))}});
+  await page.goto(pathToFileURL(path.join(root,'assets/aurora.html')).href);
+  const receive=(type,data={})=>page.evaluate(message=>Native.receive(message),{type,data});
+  const result=(rows=profiles,q='',filter='all')=>receive('data.search',{hosts:rows,total:rows.length,page:1,q,filter});
+  const openSearch=async()=>{await page.evaluate(()=>go('search'));await result()};
+  await receive('session',session(owner));await openSearch();
+  assert.equal(await page.getByRole('heading',{name:'Recent',exact:true}).count(),0,'No fabricated recent profiles on first visit');
+  assert.equal(await page.getByRole('button',{name:'View Aisha profile',exact:true}).getAttribute('aria-description'),'ID '+profiles[0].id+' · Online','Full searchable ID and presence remain accessible when metadata is visually ellipsized');
+  await page.getByRole('button',{name:'View Aisha profile',exact:true}).click();
+  assert.deepEqual(await page.evaluate(()=>({view:S.v,name:H.find(p=>p.id===S.h)?.n})),{view:'host',name:'Aisha'},'Profile navigation preserves the normalized identity');
+  await openSearch();
+  assert.deepEqual(await page.locator('#home-search-recent .zh-user-identity strong').allInnerTexts(),['Aisha']);
+  await page.locator('#home-search-results').getByRole('button',{name:'View Riya profile',exact:true}).click();await openSearch();
+  assert.deepEqual(await page.locator('#home-search-recent .zh-user-identity strong').allInnerTexts(),['Riya','Aisha'],'Most recently opened profile is first');
+  await page.locator('#home-search-recent').getByRole('button',{name:'View Aisha profile',exact:true}).click();await openSearch();
+  assert.deepEqual(await page.locator('#home-search-recent .zh-user-identity strong').allInnerTexts(),['Aisha','Riya'],'Retapping a recent profile moves it without duplication');
+  const updated=profiles.map((profile,index)=>index?profile:{...profile,name:'Aisha Noor',online:false});await result(updated);
+  assert.equal(await page.locator('#home-search-recent .zh-user-identity strong').first().innerText(),'Aisha Noor','Recent metadata follows fresh API results');
+  assert.equal(await page.locator('#home-search-recent .zh-user-status').first().innerText(),' · Offline');
+  assert.equal(await page.locator('#home-search-recent .zh-user-avatar i').count(),0,'Offline recent profiles show no online dot');
+  await result();
+  fs.mkdirSync(path.join(root,'artifacts'),{recursive:true});
+  for(const dark of [false,true])for(const width of [390,320]){
+   await page.setViewportSize({width,height:844});await page.evaluate(value=>ZimiThemes.setDark(value),dark);
+   const layout=await page.evaluate(()=>{
+    const back=document.querySelector('.zh-search-header .zb-back'),field=document.querySelector('.zh-search-field'),row=document.querySelector('.zh-user-row'),avatar=row.querySelector('.zh-user-avatar'),filter=document.querySelector('[data-profile-filter="all"]'),section=document.querySelector('.zh-search');
+    return {overflow:document.documentElement.scrollWidth>innerWidth+1,backWidth:back.getBoundingClientRect().width,backBorder:getComputedStyle(back).borderTopWidth,fieldRadius:getComputedStyle(field).borderRadius,fieldHeight:field.getBoundingClientRect().height,rowHeight:row.getBoundingClientRect().height,avatarWidth:avatar.getBoundingClientRect().width,avatarRadius:getComputedStyle(avatar).borderRadius,gutter:section.getBoundingClientRect().left+parseFloat(getComputedStyle(section).paddingLeft),selectedInk:getComputedStyle(filter).backgroundColor===getComputedStyle(section).color,visibleTitle:document.querySelector('.zh-search h1').getBoundingClientRect().height>1,targets:[...document.querySelectorAll('.zh-profile-filters>button,.zh-user-person')].every(el=>el.getBoundingClientRect().height>=44),statusFits:[...document.querySelectorAll('.zh-user-status')].every(el=>el.getBoundingClientRect().right<=innerWidth-15)};
+   });
+   assert.deepEqual(layout,{overflow:false,backWidth:44,backBorder:'0px',fieldRadius:'999px',fieldHeight:44,rowHeight:68,avatarWidth:52,avatarRadius:'999px',gutter:16,selectedInk:true,visibleTitle:false,targets:true,statusFits:true},`Reference geometry at ${width}px ${dark?'dark':'light'}`);
+   await page.screenshot({path:path.join(root,`artifacts/search-reference-${width}-${dark?'dark':'light'}.png`)});
+  }
+  await page.getByRole('searchbox').fill('Aisha');
+  assert.equal(await page.getByRole('heading',{name:'Recent',exact:true}).count(),0,'A typed query hides unrelated recent profiles');
+  await page.waitForFunction(()=>__sent.some(message=>message.type==='profiles.search'&&message.data.q==='Aisha'));
+  await result([profiles[0]],'Aisha');
+  await page.getByRole('button',{name:'Online',exact:true}).click();
+  assert.equal(await page.locator('[data-profile-filter="online"] .zh-profile-filter-dot').count(),1);
+  assert.equal(await page.getByRole('heading',{name:'Online users',exact:true}).count(),1);
+  await result([profiles[0]],'Aisha','online');
+  await receive('session',session(otherOwner));await openSearch();
+  assert.equal(await page.getByRole('searchbox').inputValue(),'','Account switches clear previous queries');
+  assert.equal(await page.getByRole('button',{name:'All',exact:true}).getAttribute('aria-pressed'),'true');
+  assert.equal(await page.getByRole('heading',{name:'Recent',exact:true}).count(),0,'Account switches retire the previous account recent profiles');
+  for(const profile of profiles){await page.locator('#home-search-results').getByRole('button',{name:`View ${profile.name} profile`,exact:true}).click();await openSearch()}
+  assert.equal(await page.locator('#home-search-recent .zh-user-row').count(),8,'Recent history is bounded even after many real profile taps');
+  assert.deepEqual(await page.locator('#home-search-recent .zh-user-identity strong').allInnerTexts(),names.slice(-8).reverse());
+  await receive('session.none');await receive('session',session(otherOwner));await openSearch();
+  assert.equal(await page.getByRole('heading',{name:'Recent',exact:true}).count(),0,'Signing back into the same account does not restore retired history');
+  assert.deepEqual(errors,[]);await page.close();
+  console.log('PASS Search reference: 320/390 light/dark geometry, real recent profile taps, current metadata, bounded history, role navigation, account/logout isolation, query/Online controls; saved four screenshots');
+ }finally{await browser.close()}
+})().catch(error=>{console.error(error);process.exitCode=1});

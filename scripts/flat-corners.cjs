@@ -6,10 +6,12 @@
    grouped 18px/4px geometry listed in CHAT_CORNERS below. */
 const AVATARS = '.av,.ringorb,.zc-avatar,.zu-avatar,.zp-avatar,.zp-summary-avatar,.zh-creator-face,.zpc-avatar,.hc-identity-avatar,.zc-photo-avatar,.zh-precall-avatar,.zh-story-ring,.zh-live-ring,.pcav,.editavatar .pic,.zh-user-avatar';
 const ROUND = [
+  '.zn-categories button>span,.zn-avatar,.zn-avatar>img,.zn-unread-dot,.zn-header .zn-filter-toggle',
   '.zb-back,button[aria-label^="Back"],button[aria-label^="Close"],.zu-toolbar-more,.zu-icon-button,.zu-add-photo,.zr-round,.zb-lens-swatch',
   '.zh-creator-call,.voiceend,.ringact .accept,.ring-spinner,.zr-hangup,.zr-decline,.zr-call-topup,.hc-accept,.hc-decline',
   '.zh-user-actions>button,.zh-user-avatar,.zh-user-avatar>i',
-  '.hc-preview-tools>button,.zv-actions button,.zv-controls button,.zh-call-controls button,.incban button,.zc-thread-actions>button,.zc-voice-play',
+  '.zh-search-header>.zh-search-field,.zh-search .zh-profile-filters>button,.zh-profile-filter-dot',
+  '.hc-preview-tools>button,.zv-actions button,.zv-controls button,.zh-call-controls button,.incban button,.zc-thread-actions>button,.zc-voice-play,.zc-thread-reference .zc-composer-send,.zc-thread-reference .zc-call-icon,.zc-thread-reference .zc-gift-value',
   '.av,.ringorb,.zc-avatar,.zu-avatar,.zu-avatar-preview-media,.zu-avatar-preview-media>img,.zp-avatar,.zp-summary-avatar,.zh-creator-face,.zpc-avatar,.zpc-orbit,.zpc-avatar-badge',
   '.hc-identity-avatar,.hc-host-avatar,.zc-photo-avatar,.zh-precall-avatar,.zh-skeleton-avatar,.zt-mini-avatars>i',
   '.zh-story-ring,.zh-live-ring,.pcav,.editavatar,.editavatar .pic,.editavatar .mediaedit,.zu-owner-camera,.zh-verified,.zu-verified',
@@ -22,6 +24,9 @@ const STRAIGHT='html,body,.app,#top,#scroll-root,#screen,hr,[role=separator],.na
 // Specific groups precede the standalone fallback. Do not extend this exception
 // to .bub generally: call cards, voice, media and gifts retain their geometry.
 const CHAT_CORNERS = [
+  ['.zc-message-banner', [18, 18, 18, 18]],
+  ['.zc-thread-reference .zc-composer-field', [24, 24, 24, 24]],
+  ['.zc-thread-reference .zc-call-bubble', [18, 18, 18, 18]],
   ['.zc-msg.zc-receipt-boundary+.zc-msg.zc-receipt-boundary .zc-text-bubble', [18, 18, 18, 18]],
   ['.zc-msg.mine.zc-receipt-boundary:is(.zc-group-middle,.zc-group-end) .zc-text-bubble', [18, 4, 18, 18]],
   ['.zc-msg.theirs.zc-receipt-boundary:is(.zc-group-middle,.zc-group-end) .zc-text-bubble', [4, 18, 18, 18]],

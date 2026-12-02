@@ -28,6 +28,7 @@ export type BeautyCommand = [operation: string, args: Array<number | boolean>];
 
 declare class BinzoMediaNative extends NativeModule<{ onBeautyStatus: (event: { status: BeautyStatus }) => void; onCallServiceStopped: (event: { callId: string; lease: string }) => void }> {
   isBeautySupported(): boolean;
+  isCameraMirroringSupported?(): boolean;
   beginCallAudio(video: boolean): void;
   endCallAudio(): void;
   beginCallService(callId: string, video: boolean, lease: string): Promise<void>;
@@ -44,8 +45,14 @@ const native = requireOptionalNativeModule<BinzoMediaNative>("BinzoMedia");
 
 /** react-native-webrtc processor name for track._setVideoEffects. */
 export const BEAUTY_PROCESSOR = "facebetter";
+export const SELFIE_PROCESSOR = "facebetter-selfie";
 
 export const nativeMediaAvailable = !!native;
+// Older binaries do not register the outgoing selfie processor. Keep their
+// existing preview mirroring until the native capability is installed.
+export const nativeCameraMirroringAvailable = (() => {
+  try { return !!native?.isCameraMirroringSupported?.(); } catch { return false; }
+})();
 
 /** Own communication mode/focus only while a real call is connecting or active. */
 export function startCallAudio(video: boolean): void { native?.beginCallAudio(video); }

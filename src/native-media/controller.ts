@@ -1,9 +1,10 @@
 import { mediaDevices, MediaStream, RTCPeerConnection, type MediaStreamTrack } from "react-native-webrtc";
+import { AppState } from "react-native";
 import { api } from "../api/endpoints";
 import {
   applyBeauty, BEAUTY_PROCESSOR, beautySupported, configureBeauty, onBeautyStatus,
   releaseBeauty, setBeautyEnabled, startCallAudio, stopCallAudio, type BeautyCommand, type BeautyStatus,
-  startCallService, stopCallService, onCallServiceStopped,
+  startCallService, stopCallService, onCallServiceStopped, SELFIE_PROCESSOR, nativeCameraMirroringAvailable,
 } from "../../modules/binzo-media";
 
 export type NativeMediaMessage = { type: string; data?: Record<string, unknown> };
@@ -99,11 +100,18 @@ export function createNativeMedia(
     playbackMuted: false, status: "", quality: "good", beautyStatus: "idle",
   };
   let generation = 0, closed = false, capture: Promise<MediaStream> | null = null;
+  let foreground = AppState.currentState !== "background" && AppState.currentState !== "inactive";
+  const foregroundWaiters = new Set<(error?: Error) => void>();
+  const activitySubscription = AppState.addEventListener("change", next => {
+    foreground = next === "active";
+    if (foreground) for (const finish of [...foregroundWaiters]) finish();
+  });
   let retiring: Promise<void> = Promise.resolve(), mutations: Promise<unknown> = Promise.resolve();
   let session: Session | null = null, expectedCall: string | null = null, handoffCall: string | null = null;
   let earlySignals: Signal[] = [], beautyWanted = false, settings: BeautyCommand[] = [];
   let callService: { id: string; video: boolean; lease: string; ready: Promise<void> } | null = null;
   let beautyRequest: Promise<void> | null = null, beautyRevision = 0, beautyConfigured = false, beautyNeedsReset = false, processorTrack: MediaStreamTrack | null = null;
+  let processorName: string | null = null;
   let iceCache: { servers: IceServers; until: number } | null = null, iceRequest: Promise<IceServers> | null = null, iceEpoch = 0;
 
   /** Ringing prefetches the relay settings, so accepting does not add a server
@@ -172,6 +180,7 @@ export function createNativeMedia(
   }
   function stop() {
     generation++; beautyRevision++;
+    for (const finish of [...foregroundWaiters]) finish(cancelled());
     releaseCallService();
     disposePeer();
     const pendingCapture = capture;
@@ -199,8 +208,16 @@ export function createNativeMedia(
     state.remote?.getAudioTracks().forEach(track => track._setVolume(muted ? 0 : 1));
     publish({ playbackMuted: muted });
   }
+  function cameraProcessor(track: MediaStreamTrack | undefined, facing = state.facing) {
+    if (!track || !nativeCameraMirroringAvailable && (!beautyWanted || !beautySupported())) return;
+    const name = nativeCameraMirroringAvailable && facing === "user" ? SELFIE_PROCESSOR : BEAUTY_PROCESSOR;
+    if (processorTrack === track && processorName === name) return;
+    track._setVideoEffects([name]);
+    processorTrack = track; processorName = name;
+  }
   async function beauty() {
     const track = state.local?.getVideoTracks()[0];
+    cameraProcessor(track);
     if (!track || !beautyWanted || !beautySupported()) {
       setBeautyEnabled(false);
       if (track && beautyWanted && !beautySupported()) publish({ beautyStatus: "glUnsupported" });
@@ -208,7 +225,6 @@ export function createNativeMedia(
     }
     applyBeauty(settings);
     setBeautyEnabled(state.camera);
-    if (processorTrack !== track) { track._setVideoEffects([BEAUTY_PROCESSOR]); processorTrack = track; }
     if (beautyConfigured) return;
     if (beautyRequest) return beautyRequest;
     const version = generation, revision = beautyRevision;
@@ -280,12 +296,16 @@ export function createNativeMedia(
       publish({ local: null });
     }
     if (existing?.getAudioTracks().some(track => track.readyState === "live") && (!video || existing.getVideoTracks().some(track => track.readyState === "live"))) {
-      if (!video && existing.getVideoTracks().length) {
+      // Preparing a waiting voice call is not yet permission to alter the
+      // current video call. Confirmed connect clears handoffCall and retires
+      // video here, while a refused switch keeps the original tracks intact.
+      if (!video && existing.getVideoTracks().length && !(handoffCall && session?.id === handoffCall)) {
         beautyRevision++; beautyRequest = null; processorTrack = null; beautyConfigured = false; beautyNeedsReset = false;
         setBeautyEnabled(false); await releaseBeauty();
         if (version !== generation || state.local !== existing || closed) throw cancelled();
         existing.getVideoTracks().forEach(track => { track.stop(); existing.removeTrack(track); });
       }
+      if (video) cameraProcessor(existing.getVideoTracks()[0]);
       controls(state.camera, state.microphone);
       if (video) requestBeauty();
       return existing;
@@ -294,6 +314,20 @@ export function createNativeMedia(
     // mute state. Native getUserMedia accepts video-only acquisition.
     const task = (async () => {
       await retiring;
+      if (version !== generation || closed) throw cancelled();
+      // A notification Answer can reach warm JS before MainActivity resumes.
+      // Wait for that lifecycle transition instead of opening a background
+      // camera, failing preparation and sending the user back to Answer.
+      // Unknown startup state is not evidence that capture is in background.
+      foreground = AppState.currentState !== "background" && AppState.currentState !== "inactive";
+      if (!foreground) await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => finish(new Error("Return to BinzoLive to start your camera and microphone.")), 10000);
+        const finish = (error?: Error) => {
+          clearTimeout(timer); foregroundWaiters.delete(finish);
+          if (error) reject(error); else resolve();
+        };
+        foregroundWaiters.add(finish);
+      });
       if (version !== generation || closed) throw cancelled();
       const opened = await mediaDevices.getUserMedia({ audio: !existing, video: video ? { ...CAMERA, facingMode: state.facing } : false });
       if (version !== generation || closed) { stopStream(opened); throw cancelled(); }
@@ -311,6 +345,9 @@ export function createNativeMedia(
         opened.release(false);
         local = existing;
       }
+      // Set transmitted orientation before publishing the preview or adding the
+      // same camera track to RTP. This also runs when beauty is off/unavailable.
+      if (video) cameraProcessor(local.getVideoTracks()[0]);
       publish({ local, status: "Camera ready." });
       local.getTracks().forEach(track => {
         track.onended = () => { if (state.local === local) publish({ status: "Camera or microphone access ended. Leave and reconnect to continue." }); };
@@ -386,6 +423,17 @@ export function createNativeMedia(
     if (current.initiator && pc.signalingState === "have-local-offer") { resend(current); return; }
     current.candidates.forEach(candidate => signal(current, { candidate }));
   }
+  function resumeConnection(current: Session) {
+    if (!valid(current) || !current.pc || connected(current.pc)) return;
+    // A restored socket/foreground can deliver signaling now. Waiting for an
+    // already-running retry timer adds up to three seconds after that recovery.
+    // Replay the same SDP (including a possibly lost answer) and candidates;
+    // never replace ICE, reopen capture or extend this outage's deadline.
+    enqueue(current, async () => {
+      if (current.pc && !connected(current.pc)) resend(current);
+    });
+    recover(current);
+  }
   async function addCandidate(pc: RTCPeerConnection, candidate: Record<string, unknown>) {
     try { await pc.addIceCandidate(candidate); }
     catch { /* A late candidate can belong to the previous ICE generation. */ }
@@ -398,7 +446,10 @@ export function createNativeMedia(
       const description = await pc.createOffer(restart ? { iceRestart: true } : undefined);
       if (!valid(current)) return;
       await pc.setLocalDescription(description);
-      await tune(current, current.level);
+      // Camera flips and native encoder updates share a mutation queue. Neither
+      // optional quality configuration nor a slow camera driver may hold SDP:
+      // the remote peer needs it now to start ICE/DTLS and decode the first frame.
+      void tune(current, current.level).catch(() => {});
       if (valid(current) && pc.localDescription?.type === "offer") {
         current.sentDescription = { type: "offer", sdp: pc.localDescription.sdp };
       }
@@ -535,7 +586,11 @@ export function createNativeMedia(
           const elapsed = (now - before.sampledAt) / 1000, bytes = increase(snapshot.bytes, before.bytes);
           if (bytes !== undefined && elapsed > 0) sentBitrate = bytes * 8 / elapsed;
           if ((frames || 0) >= 8 || (sent || 0) >= 20) freshOutgoing = freshNetwork = true;
-          if (frames && frames >= 8) {
+          // The worst encoder stalls produce fewer than eight frames per poll.
+          // They still provide fresh work/encode-cost evidence; waiting for eight
+          // kept an overloaded device at full resolution precisely when it
+          // needed relief most. Two bad intervals still gate each reduction.
+          if (frames && frames > 0) {
             cpu ||= stat.qualityLimitationReason === "cpu" || encode !== undefined && encode / frames > 1 / PROFILES[current.level].maxFramerate;
             const source = report.get(stat.mediaSourceId), sourceFps = number(source?.framesPerSecond), encodedFps = elapsed > 0 ? frames / elapsed : undefined;
             if (stat.qualityLimitationReason === "bandwidth" && sourceFps !== undefined && sourceFps >= 18 && encodedFps !== undefined && encodedFps < sourceFps * .65) {
@@ -609,18 +664,24 @@ export function createNativeMedia(
         if (!valid(current)) return;
         if (data.description.type === "answer") current.remoteAnswer = data.description.sdp;
         const waiting = current.pending.splice(0);
-        for (const pending of waiting) if (pending.candidate) { await addCandidate(pc, pending.candidate); if (!valid(current)) return; }
         if (data.description.type === "offer") {
           current.remoteOffer = data.description.sdp;
           current.candidates = [];
           const answer = await pc.createAnswer();
           if (!valid(current)) return;
           await pc.setLocalDescription(answer);
-          await tune(current, current.level);
+          void tune(current, current.level).catch(() => {});
           if (valid(current) && pc.localDescription?.type === "answer") {
             current.sentDescription = { type: "answer", sdp: pc.localDescription.sdp };
             resend(current);
           }
+        }
+        // Send the answer before validating the buffered trickle candidates.
+        // A batch of native addIceCandidate calls must not serialize the peers'
+        // handshake; all candidates still enter the same ordered signal queue.
+        for (const pending of waiting) if (pending.candidate) {
+          if (!valid(current)) return;
+          await addCandidate(pc, pending.candidate);
         }
       }
       if (data.candidate && valid(current)) {
@@ -632,7 +693,7 @@ export function createNativeMedia(
   async function connect(data: Record<string, unknown>) {
     const callId = String(data.callId || ""), peerId = String(data.peerId || "");
     if (!callId || !peerId) throw new Error("The call participant could not be identified. Please try again.");
-    if (session?.id === callId) return session.started;
+    if (session?.id === callId) { resumeConnection(session); return session.started; }
     disposePeer();
     handoffCall = null; expectedCall = callId;
     const current: Session = {
@@ -724,6 +785,7 @@ export function createNativeMedia(
             const facing = state.facing === "user" ? "environment" : "user";
             await track.applyConstraints({ ...CAMERA, facingMode: facing });
             if (version !== generation || closed) return;
+            cameraProcessor(track, facing);
             publish({ facing });
           });
           // A different lens can select a different actual capture size. Apply
@@ -787,14 +849,18 @@ export function createNativeMedia(
         if (data.action === "rtc.signal" && session?.pc && !connected(session.pc)) recover(session);
         break;
       case "app.foreground": case "realtime.status": {
+        if (event.type === "app.foreground") {
+          foreground = true;
+          for (const finish of [...foregroundWaiters]) finish();
+        }
         if (session?.pc && (event.type === "app.foreground" || data.connected)) {
-          if (!connected(session.pc)) recover(session);
+          if (!connected(session.pc)) resumeConnection(session);
           else void sample(session);
         }
         break;
       }
     }
   }
-  function close() { if (closed) return; stop(); beautySubscription?.remove(); serviceSubscription?.remove(); closed = true; }
+  function close() { if (closed) return; stop(); beautySubscription?.remove(); serviceSubscription?.remove(); activitySubscription.remove(); closed = true; }
   return { handle, event, stop, close };
 }

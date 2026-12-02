@@ -18,6 +18,9 @@ import { IncomingCallScreen, useIncomingCall } from "./src/incoming-call-screen"
 import { createNativeMedia, type NativeMediaState } from "./src/native-media/controller";
 import { NATIVE_MEDIA_ENABLED, NativeMediaLayer } from "./src/native-media/view";
 import type { NativeMediaLayout } from "./src/native-media/protocol";
+import { reportDiagnostic } from "./src/diagnostics";
+import { startDiagnostics } from "./src/diagnostics-runtime";
+import { startAcquisition } from "./src/acquisition-runtime";
 
 /* Matches --canvas in web/aurora.css for each theme. */
 const CANVAS = { light: "#ffffff", dark: "#000000" } as const;
@@ -69,9 +72,14 @@ const withThemeCache = (page: string, cache: ThemeCache) =>
   page.replace("<head>", `<head><script>window.ZIMI_NATIVE_MEDIA=${NATIVE_MEDIA_ENABLED};window.__zimiThemeCache=${JSON.stringify(cache).replace(/</g, "\\u003c")};window.ZIMI_FACEBETTER_RUNTIME=${JSON.stringify(`${API_URL}/facebetter/runtime/2.2.1/`).replace(/</g, "\\u003c")}</script>`);
 
 export default function App() {
+  useEffect(() => startDiagnostics(), []);
+  useEffect(() => startAcquisition(), []);
   const updates = useAppUpdates();
   const incoming = useIncomingCall(updates.state);
   const priorityIncoming = !!incoming.action;
+  useEffect(() => {
+    if (incoming.verified && incoming.action?.action !== "decline") updates.resumeIncomingCall?.();
+  }, [incoming.verified, incoming.action?.action, updates.resumeIncomingCall]);
   const [startupReady, setStartupReady] = useState(priorityIncoming);
   const [startupVisible, setStartupVisible] = useState(!priorityIncoming);
   const contentReady = useCallback(() => setStartupReady(true), []);
@@ -79,7 +87,7 @@ export default function App() {
   useEffect(() => {
     // A trusted incoming-call surface owns the first frame. Do not put the
     // launch artwork back over it if the call arrives while policy is checked.
-    if (priorityIncoming) setStartupVisible(false);
+    if (priorityIncoming) { setStartupReady(true); setStartupVisible(false); }
     else if (!startupReady && (updates.state.status === "checking" || updates.state.status === "allowed")) setStartupVisible(true);
   }, [priorityIncoming, startupReady, updates.state.status]);
   useEffect(() => {
@@ -121,6 +129,11 @@ export function AppContent({priorityIncoming=false,startupCovered=false,onStartu
   const [webMounted, setWebMounted] = useState(true);
   const [launched, setLaunched] = useState(priorityIncoming);
   const [launchVisible, setLaunchVisible] = useState(!priorityIncoming && !startupCovered);
+  useEffect(() => {
+    // A call can arrive after this content mounted but before launch finished.
+    // Its handoff must never uncover or replay the launch artwork.
+    if (priorityIncoming) { setLaunched(true); setLaunchVisible(false); }
+  }, [priorityIncoming]);
   const webRef = useRef<WebView>(null);
   const webReady = useRef(false);
   const rendererFailures = useRef<number[]>([]);
@@ -158,6 +171,7 @@ export function AppContent({priorityIncoming=false,startupCovered=false,onStartu
     if (failure) return;
     const timer = setTimeout(() => {
       if (webReady.current) return;
+      reportDiagnostic({ category: "runtime", severity: "error", code: "WEBVIEW_STARTUP_TIMEOUT", action: "app.startup" });
       documentLoading();
       setFailure("The app could not load. Update Android System WebView and Chrome, then tap Retry.");
     }, DOCUMENT_READY_LIMIT_MS);
@@ -263,6 +277,7 @@ export function AppContent({priorityIncoming=false,startupCovered=false,onStartu
 
   // Without this a failed load is just a white screen with nothing in the logs.
   const onError = useCallback((event: { nativeEvent: { description?: string } }) => {
+    reportDiagnostic({ category: "runtime", severity: "error", code: "WEBVIEW_LOAD_FAILED", action: "app.startup" });
     documentLoading();
     setFailure(event.nativeEvent.description || "The BinzoLive bundle failed to load.");
   }, [documentLoading]);
@@ -294,6 +309,7 @@ export function AppContent({priorityIncoming=false,startupCovered=false,onStartu
     return true;
   }, [restartDocument]);
   const rendererGone = useCallback(() => {
+    reportDiagnostic({ category: "runtime", severity: "error", code: "WEBVIEW_RENDERER_TERMINATED", action: "app.renderer" });
     const now = Date.now();
     const recent = rendererFailures.current.filter(time => now - time < 60000);
     rendererFailures.current = [...recent, now];

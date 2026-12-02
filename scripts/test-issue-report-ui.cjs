@@ -1,0 +1,200 @@
+/* Real production WebView UI with a local bridge fixture; no live reports sent. */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const { chromium } = require('playwright');
+const root = path.resolve(__dirname, '..');
+const self = '507f1f77bcf86cd799439001', ticketId = '507f1f77bcf86cd799439010';
+const createdAt = '2026-12-02T06:30:00.000Z', replyAt = '2026-12-02T06:35:00.000Z';
+const receive = (page, type, data = {}) => page.evaluate(message => Native.receive(message), { type, data });
+const sent = (page, type) => page.evaluate(type => __sent.filter(message => message.type === type).map(message => message.data), type);
+const last = async (page, type) => (await sent(page, type)).at(-1);
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+const member = { user: { id: self, name: 'Report fixture', role: 'sender', serverRole: 'user', hostStatus: 'none', isPhoneVerified: true }, verification: 'none', requiresOnboarding: false };
+const roles = [member, ...['pending', 'approved'].map(hostStatus => ({ ...member, user: { ...member.user, role: 'host', serverRole: 'host', hostStatus, isVerifiedHost: hostStatus === 'approved' }, verification: hostStatus === 'approved' ? 'verified' : 'pending', hostAccess: { serverRole: 'host', hostStatus, approved: hostStatus === 'approved' } }))];
+function receipt(attempt, account, id = ticketId) {
+  const ticket = { id, subject: attempt.subject, category: attempt.category, status: 'open', priority: 'normal', requester: { id: self, name: account.user.name, role: account.user.serverRole, avatar: null }, assignee: null, lastMessage: { body: attempt.body, senderType: 'user', createdAt }, unreadUser: 0, unreadStaff: 1, createdAt, updatedAt: createdAt, lastMessageAt: createdAt };
+  const message = { id: '507f1f77bcf86cd799439011', ticketId: id, body: attempt.body, senderType: 'user', senderName: account.user.name, clientMessageId: attempt.clientMessageId, createdAt, sequence: 1 };
+  return { ticket, message, requestId: attempt.requestId };
+}
+async function audit(page, label) {
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, `${label}: no horizontal overflow`);
+  assert.equal(await page.locator('#nav').isVisible(), false, `${label}: support uses its own page`);
+}
+(async () => {
+  const browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } : {}) });
+  const errors = [], shots = path.join(root, 'artifacts', 'issue-reports');
+  fs.mkdirSync(shots, { recursive: true });
+  try {
+    for (const [index, account] of roles.entries()) {
+      const page = await browser.newPage({ viewport: { width: index === 1 ? 320 : 390, height: 844 }, reducedMotion: 'reduce', timezoneId: 'Asia/Kolkata' });
+      page.setDefaultTimeout(7000); page.on('pageerror', error => errors.push(error.message));
+      await page.route(/^https?:\/\//, route => route.abort());
+      await page.addInitScript(() => { window.__sent = []; window.ReactNativeWebView = { postMessage: raw => __sent.push(JSON.parse(raw)) }; });
+      await page.goto(pathToFileURL(path.join(root, 'assets/aurora.html')).href);
+      await receive(page, 'session', account);
+      await receive(page, 'data.home', { hosts: [], total: 0, page: 1, categories: [] });
+      await receive(page, 'wallet.balance', { coins: 0 });
+      await page.evaluate(dark => { ZimiThemes.setDark(dark); go('settings'); }, index === 1);
+      await button(page, 'Help & support').click();
+      const load = await last(page, 'support.load');
+      await receive(page, 'data.supportTickets', { tickets: [], total: 0, page: 1, limit: 20, unreadCount: 0, requestId: load.requestId });
+      assert.equal(await button(page, 'Report an issue').count(), 1, 'Members, pending hosts and approved hosts can report');
+      assert.equal((await sent(page, 'support.create')).length, 0, 'Opening support never submits a report');
+      await audit(page, `role ${index} support`);
+      await page.screenshot({ path: path.join(shots, `support-${index}.png`) });
+
+      await button(page, 'Start a support conversation').click();
+      await page.getByRole('heading', { name: 'New conversation', exact: true }).waitFor();
+      await page.getByLabel('Subject', { exact: true }).fill('Account question draft');
+      await page.getByLabel('Your message', { exact: true }).fill('Please keep this separate conversation draft.');
+      await page.getByLabel('What do you need help with?').selectOption('account');
+      await button(page, 'Back to support').click();
+      await button(page, 'Report an issue').click();
+      await page.getByRole('heading', { name: 'Report an issue', exact: true }).waitFor();
+      assert.equal(await page.getByLabel('What do you need help with?').inputValue(), 'technical');
+      assert.equal(await page.getByLabel('Subject', { exact: true }).inputValue(), '');
+      assert.match(await page.locator('#zsu-category-hint').innerText(), /steps to repeat.*when it occurred/);
+      assert.equal(await page.locator('[data-zsu-category="technical"]').getAttribute('aria-pressed'), 'true');
+      assert.match(await page.locator('#zsu-completion').innerText(), /Add a subject and issue details/);
+      await button(page, 'Calls').focus();
+      await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab');
+      assert.notEqual(await button(page, 'Calls').evaluate(element => getComputedStyle(element).outlineStyle), 'none', 'Keyboard category focus is visible');
+      await page.keyboard.press('Enter');
+      assert.equal(await page.getByLabel('What do you need help with?').inputValue(), 'calls');
+      assert.match(await page.locator('#zsu-category-hint').innerText(), /voice or video call/);
+      assert.equal(await page.getByLabel('Issue details', { exact: true }).inputValue(), '', 'Guidance never fills report text');
+      assert.equal(await button(page, 'Send report').isDisabled(), true);
+      await page.evaluate(() => zsuCreate());
+      assert.equal((await sent(page, 'support.create')).length, 0, 'Blank reports never reach native transport');
+      await page.evaluate(() => { zsuFormValue('subject', 'x'.repeat(121)); zsuFormValue('body', 'Details'); zsuCreate(); });
+      assert.match(await page.locator('#zsu-create-error').innerText(), /120 characters/);
+      assert.equal((await sent(page, 'support.create')).length, 0, 'Programmatically oversized reports also fail validation');
+      const subject = `Video starts late (${index})`, body = 'After answering a video call, the picture takes 8 seconds.\nSteps: open calls, answer, watch the screen.\nExpected: the picture appears quickly. Occurred today at noon. <img src=x>';
+      await page.getByLabel('Issue details', { exact: true }).fill('');
+      await page.evaluate(() => { window.__subjectNode = document.getElementById('zsu-subject'); window.__bodyNode = document.getElementById('zsu-body'); });
+      await page.getByLabel('Subject', { exact: true }).fill(subject);
+      assert.match(await page.locator('#zsu-completion').innerText(), /Add the issue details/);
+      assert.equal(await page.locator('#zsu-subject-check').getAttribute('data-complete'), 'true');
+      assert.equal(await page.locator('#zsu-body-check').getAttribute('data-complete'), 'false');
+      await page.getByLabel('Subject', { exact: true }).evaluate(element => element.setSelectionRange(6, 6));
+      await page.keyboard.type('test');
+      assert.deepEqual(await page.evaluate(() => ({ same: __subjectNode === document.getElementById('zsu-subject'), focused: document.activeElement === __subjectNode, caret: __subjectNode.selectionStart })), { same: true, focused: true, caret: 10 }, 'Live progress preserves input node, focus and caret');
+      await page.getByLabel('Subject', { exact: true }).fill(subject);
+      await page.getByLabel('Issue details', { exact: true }).fill(body);
+      assert.equal(await page.locator('#zsu-body-check').getAttribute('data-complete'), 'true');
+      assert.match(await page.locator('#zsu-completion').innerText(), /Ready to send/);
+      for (const [category, hint] of [['account', /account action/], ['coins', /recharge or balance/], ['payments', /payment step/], ['gifts', /gift/], ['payouts', /payout or earnings/], ['general', /What happened/]]) {
+        await page.getByLabel('What do you need help with?').selectOption(category);
+        assert.match(await page.locator('#zsu-category-hint').innerText(), hint);
+      }
+      await button(page, 'Calls').click();
+      assert.equal(await page.getByLabel('What do you need help with?').inputValue(), 'calls');
+      assert.equal(await page.locator('[data-zsu-category="calls"]').getAttribute('aria-pressed'), 'true');
+      assert.deepEqual(await page.evaluate(() => [__subjectNode === document.getElementById('zsu-subject'), __bodyNode === document.getElementById('zsu-body')]), [true, true], 'Category changes never rebuild form fields');
+      assert.equal(await page.getByLabel('Subject', { exact: true }).inputValue(), subject);
+      assert.equal(await page.getByLabel('Issue details', { exact: true }).inputValue(), body);
+      await button(page, 'Back to support').click();
+      await button(page, 'Start a support conversation').click();
+      assert.equal(await page.getByLabel('Subject', { exact: true }).inputValue(), 'Account question draft');
+      assert.equal(await page.getByLabel('Your message', { exact: true }).inputValue(), 'Please keep this separate conversation draft.');
+      assert.equal(await page.getByLabel('What do you need help with?').inputValue(), 'account');
+      await button(page, 'Back to support').click(); await button(page, 'Report an issue').click();
+      assert.equal(await page.getByLabel('Issue details', { exact: true }).inputValue(), body);
+      assert.equal(await page.getByLabel('What do you need help with?').inputValue(), 'calls');
+      await audit(page, `role ${index} report form`);
+      await page.screenshot({ path: path.join(shots, `form-${index}.png`) });
+      await button(page, 'Send report').click();
+      const first = await last(page, 'support.create');
+      assert.deepEqual(Object.keys(first).sort(), ['subject', 'body', 'category', 'clientMessageId', 'requestId'].sort());
+      assert.deepEqual([first.subject, first.body, first.category], [subject, body, 'calls']);
+      assert.equal(await button(page, 'Sending report…').isDisabled(), true);
+      assert.equal(await button(page, 'Sending report…').getAttribute('aria-busy'), 'true');
+      assert.equal(await button(page, 'Calls').isDisabled(), true);
+      assert.equal(await page.getByLabel('Issue details', { exact: true }).isDisabled(), true);
+      await page.evaluate(() => zsuCreate());
+      assert.equal((await sent(page, 'support.create')).length, 1, 'Repeated submit is ignored while pending');
+      assert.equal(await page.locator('.zsu-confirmation').count(), 0, 'No success before server acknowledgment');
+      await receive(page, 'operation.error', { action: 'support.create', requestId: first.requestId, message: 'Connection interrupted. Try again.' });
+      assert.equal(await page.getByLabel('Issue details', { exact: true }).inputValue(), body);
+      await button(page, 'Back to support').click(); await button(page, 'Report an issue').click();
+      assert.match(await page.locator('#zsu-create-error').innerText(), /Connection interrupted/);
+      await button(page, 'Retry report').click(); const retry = await last(page, 'support.create');
+      assert.equal(retry.clientMessageId, first.clientMessageId, 'Retry retains idempotency identity');
+      assert.notEqual(retry.requestId, first.requestId);
+      await receive(page, 'support.created', receipt(first, account));
+      assert.equal(await page.evaluate(() => S.v), 'support-new', 'Stale receipt cannot complete the current retry');
+      const confirmed = receipt(retry, account);
+      await receive(page, 'support.created', confirmed);
+      assert.equal(await page.evaluate(() => S.v), 'support-chat');
+      assert.match(await page.locator('.zsu-confirmation').innerText(), /Report sent/);
+      assert.equal(await page.getByLabel('Conversation reference', { exact: true }).inputValue(), ticketId);
+      assert.equal(await page.locator('.zsu-reference time').getAttribute('datetime'), createdAt);
+      assert.match(await page.locator('.zsu-reference time').innerText(), /2 Dec 2026.*12:00 pm/);
+      assert.equal(await page.locator('.zsu-message img').count(), 0, 'Report content is escaped');
+      await page.evaluate(mode => {
+        window.__copiedReference = '';
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: mode === 2 ? undefined : { writeText: value => { __copiedReference = value; return mode === 1 ? Promise.reject(new Error('Clipboard denied')) : new Promise(resolve => { window.__finishCopy = resolve; }); } } });
+        document.execCommand = command => mode === 2 && command === 'copy';
+      }, index);
+      await button(page, 'Copy conversation reference').click();
+      if (index === 0) {
+        assert.equal(await button(page, 'Copy conversation reference').isDisabled(), true);
+        assert.equal(await page.locator('#zsu-copy-status').innerText(), '', 'Copy does not claim success before clipboard acknowledgment');
+        assert.equal(await page.evaluate(() => __copiedReference), ticketId);
+        await page.evaluate(() => __finishCopy());
+      }
+      await page.waitForFunction(() => !!document.getElementById('zsu-copy-status')?.textContent);
+      assert.match(await page.locator('#zsu-copy-status').innerText(), index === 1 ? /Copy is unavailable.*Select and copy/ : /Reference copied/);
+      if (index === 1) assert.equal(await page.getByLabel('Conversation reference', { exact: true }).evaluate(element => element.selectionEnd - element.selectionStart), ticketId.length, 'Unavailable clipboard leaves a selectable full reference');
+
+      const staff = { id: '507f1f77bcf86cd799439012', ticketId, body: 'We are checking the call issue.', senderType: 'staff', senderName: 'Support team', clientMessageId: 'staff-response', createdAt: replyAt, sequence: 2 };
+      const ticket = { ...confirmed.ticket, status: 'in_progress', updatedAt: replyAt, lastMessageAt: replyAt, unreadUser: 1 };
+      await receive(page, 'data.supportTicket', { ticket, messages: [confirmed.message, staff], total: 2, hasMore: false, before: null, requestId: (await last(page, 'support.open')).requestId });
+      assert.match(await page.locator('.zsu-chat-status').innerText(), /In progress/);
+      assert.equal(await page.locator('.zsu-message.is-staff p').innerText(), staff.body);
+      assert.equal(await page.locator('.zsu-message.is-staff time').getAttribute('datetime'), replyAt);
+      await page.getByLabel('Message support', { exact: true }).fill('Thanks, I can repeat it on mobile data.');
+      await button(page, 'Send message to support').click(); const followup = await last(page, 'support.send');
+      await receive(page, 'operation.error', { action: 'support.send', requestId: followup.requestId, clientMessageId: followup.clientMessageId, message: 'Network unavailable.' });
+      assert.match(await page.locator('.zsu-message.is-failed').innerText(), /I can repeat it/);
+      await button(page, 'Retry').click(); const followupRetry = await last(page, 'support.send');
+      assert.equal(followupRetry.clientMessageId, followup.clientMessageId);
+      await receive(page, 'support.sent', { ticket, requestId: followupRetry.requestId, clientMessageId: followupRetry.clientMessageId, message: { ...confirmed.message, id: '507f1f77bcf86cd799439013', body: followup.body, clientMessageId: followup.clientMessageId, createdAt: replyAt, sequence: 3 } });
+      assert.equal(await page.locator('.zsu-message.is-failed').count(), 0);
+      await button(page, 'Mark resolved').click(); const status = await last(page, 'support.status');
+      assert.equal(status.status, 'resolved');
+      await receive(page, 'support.status', { ticket: { ...ticket, status: 'resolved' }, requestId: status.requestId });
+      assert.equal(await button(page, 'Reopen').count(), 1);
+      await audit(page, `role ${index} submitted report`);
+      await page.screenshot({ path: path.join(shots, `conversation-${index}.png`) });
+
+      await button(page, 'Back to support').click(); await button(page, 'Start a support conversation').click();
+      assert.equal(await page.getByLabel('Subject', { exact: true }).inputValue(), 'Account question draft', 'Report completion retains the other form draft');
+      await button(page, 'Start conversation').click(); const general = await last(page, 'support.create');
+      await button(page, 'Back to support').click(); await button(page, 'Report an issue').click();
+      await page.getByLabel('Subject', { exact: true }).fill('Next issue draft');
+      await receive(page, 'support.created', receipt(general, account, '507f1f77bcf86cd799439020'));
+      assert.equal(await page.evaluate(() => S.v), 'support-new', 'A background receipt cannot navigate away from the other form');
+      assert.equal(await page.getByLabel('Subject', { exact: true }).inputValue(), 'Next issue draft');
+      await page.evaluate(id => {
+        zsuOpenTicket(id);
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => new Promise(resolve => { window.__finishRetiredCopy = resolve; }) } });
+      }, ticketId);
+      await button(page, 'Copy conversation reference').click();
+      await receive(page, 'session.none'); await receive(page, 'session', { ...account, user: { ...account.user, id: '507f1f77bcf86cd799439099' } });
+      await page.evaluate(id => zsuOpenTicket(id), ticketId);
+      await receive(page, 'data.supportTicket', { ticket: { ...confirmed.ticket, requester: { ...confirmed.ticket.requester, id: '507f1f77bcf86cd799439099' } }, messages: [], total: 0, hasMore: false, before: null, requestId: (await last(page, 'support.open')).requestId });
+      await page.evaluate(() => __finishRetiredCopy());
+      assert.equal(await page.locator('#zsu-copy-status').innerText(), '', 'Late clipboard completion cannot update the same ticket ID in a new account');
+      await page.evaluate(() => { go('settings'); ZimiSupport.open('settings'); });
+      await button(page, 'Report an issue').click();
+      assert.equal(await page.getByLabel('Subject', { exact: true }).inputValue(), '', 'New accounts never inherit reports or drafts');
+      assert.equal(await page.evaluate(() => ZSupport.submittedReports.size), 0);
+      await page.close();
+    }
+    assert.deepEqual(errors, []);
+    console.log('PASS issue-report UI: member/pending-host/host entry, category guidance, live completion with stable focus/caret, validation, independent drafts, confirmed timestamps/reference, truthful clipboard + account retirement, retry identity, staff replies/status and responsive themes.');
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });

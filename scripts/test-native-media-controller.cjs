@@ -11,6 +11,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 
 function fixture(options = {}) {
   const calls = [], events = [], states = [], peers = [], captures = [], timers = new Map();
+  const activityListeners = new Set(); let activityState = Object.hasOwn(options, 'activityState') ? options.activityState : 'active';
   let now = 1000, trackId = 0, streamId = 0, requestId = 0, beautyListener, serviceStopped;
   class Track {
     constructor(kind, settings = {}) { this.id = `track-${++trackId}`; this.kind = kind; this.enabled = true; this.readyState = 'live'; this.settings = settings; this.effects = []; this.volume = 1; }
@@ -34,7 +35,7 @@ function fixture(options = {}) {
   class Peer {
     constructor(config) { this.config = config; this.handlers = {}; this.senders = []; this.addedCandidates = []; this.signalingState = 'stable'; this.connectionState = 'new'; this.iceConnectionState = 'new'; this.localDescription = this.remoteDescription = null; this.stats = new Map(); peers.push(this); }
     addTrack(track) {
-      const sender = { track, params: { encodings: [{ active: true }], degradationPreference: null }, getParameters() { return structuredClone(this.params); }, async setParameters(params) { this.params = params; calls.push(['parameters', track.kind, plain(params)]); } };
+      const sender = { track, params: { encodings: [{ active: true }], degradationPreference: null }, getParameters() { if (options.parametersFailure) throw new Error('Encoder configuration unavailable'); return structuredClone(this.params); }, async setParameters(params) { if (options.parameters) await options.parameters.promise; this.params = params; calls.push(['parameters', track.kind, plain(params)]); } };
       this.senders.push(sender); return sender;
     }
     getSenders() { return this.senders; }
@@ -44,12 +45,13 @@ function fixture(options = {}) {
     async createAnswer() { calls.push(['answer']); return { type: 'answer', sdp: 'native-answer' }; }
     async setLocalDescription(description) { if (options.description) await options.description.promise; this.localDescription = description; this.signalingState = description.type === 'offer' ? 'have-local-offer' : 'stable'; }
     async setRemoteDescription(description) { this.remoteDescription = description; this.signalingState = description.type === 'offer' ? 'have-remote-offer' : 'stable'; }
-    async addIceCandidate(candidate) { this.addedCandidates.push(candidate); }
+    async addIceCandidate(candidate) { if (options.candidate) await options.candidate.promise; this.addedCandidates.push(candidate); }
     getStats() { return Promise.resolve(this.stats); }
     close() { this.signalingState = this.connectionState = this.iceConnectionState = 'closed'; }
   }
   const beauty = {
-    BEAUTY_PROCESSOR: 'facebetter', beautySupported: () => options.supported !== false,
+    BEAUTY_PROCESSOR: 'facebetter', SELFIE_PROCESSOR: 'facebetter-selfie', nativeCameraMirroringAvailable: options.mirroring !== false,
+    beautySupported: () => options.supported !== false,
     applyBeauty: commands => calls.push(['beauty', plain(commands)]),
     setBeautyEnabled: enabled => calls.push(['beautyEnabled', enabled]),
     configureBeauty: token => calls.push(['configure', token]),
@@ -65,7 +67,7 @@ function fixture(options = {}) {
     beautyAuthAndroid: async () => { calls.push(['androidAuth']); if (options.authFailure) throw new Error('Unavailable'); return options.license ? options.license.promise : { licenseToken: 'fixture-token' }; },
   };
   const mediaDevices = {
-    getUserMedia: async constraints => { captures.push(plain(constraints)); return options.capture ? options.capture.promise : makeStream(!!constraints.video, !!constraints.audio); },
+    getUserMedia: async constraints => { captures.push(plain(constraints)); if (options.foregroundOnly && activityState !== 'active') throw new Error('Background capture is unavailable'); return options.capture ? options.capture.promise : makeStream(!!constraints.video, !!constraints.audio); },
   };
   const clock = { ...Date, now: () => now };
   const module = { exports: {} };
@@ -77,6 +79,7 @@ function fixture(options = {}) {
     setTimeout: (work, delay) => timeout(work, delay, false), setInterval: (work, delay) => timeout(work, delay, true),
     clearTimeout: id => timers.delete(id), clearInterval: id => timers.delete(id),
     require: name => {
+      if (name === 'react-native') return { AppState: { get currentState() { return activityState; }, addEventListener(_event, listener) { activityListeners.add(listener); return { remove() { activityListeners.delete(listener); } }; } } };
       if (name === 'react-native-webrtc') return { mediaDevices, MediaStream: Stream, RTCPeerConnection: Peer };
       if (name === '../api/endpoints') return { api };
       if (name === '../../modules/binzo-media') return beauty;
@@ -93,8 +96,33 @@ function fixture(options = {}) {
   async function rpc(action, data = {}) { const id = ++requestId; await controller.handle({ action, requestId: id, data }); return events.find(event => event.type === 'native.media.result' && event.data.requestId === id)?.data; }
   async function connect(data = {}) { controller.event({ type: 'call.connected', data: { callId: 'call-one', peerId: 'peer-one', initiator: true, ...data } }); await flush(); return peers.at(-1); }
   async function tick(delay) { now += delay; const found = [...timers].filter(([, timer]) => timer.delay === delay); found.forEach(([id, timer]) => { if (!timer.interval) timers.delete(id); timer.work(); }); await flush(); }
-  return { controller, rpc, connect, tick, calls, events, states, peers, captures, timers, makeStream, Track, Stream, beautyListener: status => beautyListener(status), serviceStopped: (id, lease = calls.filter(call => call[0] === 'startCallService' && call[1] === id).at(-1)?.[3]) => serviceStopped(id, lease), state: () => states.at(-1) };
+  return { controller, rpc, connect, tick, calls, events, states, peers, captures, timers, makeStream, Track, Stream, activityListeners, activity: async next => { activityState = next; activityListeners.forEach(listener => listener(next)); await flush(); }, beautyListener: status => beautyListener(status), serviceStopped: (id, lease = calls.filter(call => call[0] === 'startCallService' && call[1] === id).at(-1)?.[3]) => serviceStopped(id, lease), state: () => states.at(-1) };
 }
+
+test('notification answer waits for the Activity to resume before opening permissioned media', async () => {
+  const h = fixture({ activityState: 'background', foregroundOnly: true });
+  const preparation = h.rpc('prepare', { video: true }); await flush();
+  assert.equal(h.captures.length, 0, 'A warm notification action can reach JS before Android resumes the app');
+  await h.activity('active'); const result = await preparation;
+  assert.equal(result.error, undefined); assert.equal(result.result.hasVideo, true); assert.equal(h.captures.length, 1);
+  h.controller.close(); assert.equal(h.activityListeners.size, 0);
+});
+
+test('cancelling an answer while awaiting foreground releases it without capturing on later resume', async () => {
+  const h = fixture({ activityState: 'background', foregroundOnly: true });
+  const preparation = h.rpc('prepare', { video: true }); await flush();
+  h.controller.stop(); const result = await preparation;
+  assert.match(result.error, /cancelled/i); await h.activity('active'); assert.equal(h.captures.length, 0);
+  h.controller.close(); assert.equal(h.timers.size, 0); assert.equal(h.activityListeners.size, 0);
+});
+
+test('unknown startup activity state does not delay capture and a missing resume has a bounded retry', async () => {
+  const unknown = fixture({ activityState: null });
+  const ready = await unknown.rpc('prepare', { video: true }); assert.equal(ready.error, undefined); assert.equal(unknown.captures.length, 1); unknown.controller.close();
+  const inactive = fixture({ activityState: 'inactive', foregroundOnly: true });
+  const preparation = inactive.rpc('prepare', { video: true }); await flush(); await inactive.tick(10000);
+  assert.match((await preparation).error, /Return to BinzoLive/); assert.equal(inactive.captures.length, 0); assert.equal(inactive.timers.size, 0); inactive.controller.close();
+});
 
 test('permissioned preview and an unanswered incoming call do not start a foreground capture service', async () => {
   const h = fixture(); await h.rpc('prepare', { video: true });
@@ -178,7 +206,7 @@ test('native capture uses reference framing; preview and sender share one GPU-pr
   assert.equal(response.result.hasVideo, true);
   assert.deepEqual(h.captures, [{ audio: true, video: { width: 1920, height: 1440, frameRate: 30, facingMode: 'user' } }]);
   const local = h.state().local, video = local.getVideoTracks()[0], microphone = local.getAudioTracks()[0];
-  assert.deepEqual(video.effects, ['facebetter']);
+  assert.deepEqual(video.effects, ['facebetter-selfie']);
   assert.equal(h.calls.filter(call => call[0] === 'configure').length, 1);
   await h.rpc('prepare', { video: true }); await flush();
   assert.equal(h.captures.length, 1, 'Reusing preview does not open another camera');
@@ -194,17 +222,77 @@ test('native capture uses reference framing; preview and sender share one GPU-pr
   assert.equal(videoParameters.encodings[0].maxFramerate, 30);
   assert.equal(videoParameters.encodings[0].scaleResolutionDownBy, 1);
   assert.equal(videoParameters.degradationPreference, 'maintain-framerate');
-  assert.deepEqual(h.calls.find(call => call[0] === 'signaled')[2], plain(videoParameters), 'Full-source limits are applied before signaling the first offer');
+  assert.ok(h.calls.find(call => call[0] === 'signaled'), 'The offer is signaled while full-source sender limits are applied independently');
   assert.equal(h.calls.some(call => call[0] === 'parameters' && call[1] === 'audio'), false);
   await h.rpc('controls', { camera: false, microphone: false });
   assert.equal(video.enabled, false); assert.equal(microphone.enabled, false);
   const flip = await h.rpc('flipCamera');
   assert.equal(flip.result.facing, 'environment');
+  assert.deepEqual(video.effects, ['facebetter']);
   assert.equal(local.getVideoTracks()[0], video, 'Camera flip keeps the preview and RTP track stable');
   h.controller.close(); await flush();
   assert.equal(video.readyState, 'ended'); assert.equal(microphone.readyState, 'ended');
   assert.equal(h.timers.size, 0);
   assert.equal(h.calls.filter(call => call[0] === 'stopCallAudio').length, 1);
+});
+
+test('outgoing selfie orientation survives beauty off, unsupported devices and authorization failure on one shared track', async () => {
+  for (const mode of ['off', 'unsupported', 'authFailure', 'ready']) {
+    const h = fixture({ supported: mode !== 'unsupported', authFailure: mode === 'authFailure' });
+    if (mode !== 'off') await h.rpc('beauty', { enabled: true });
+    await h.rpc('prepare', { video: true }); await flush();
+    const local = h.state().local, camera = local.getVideoTracks()[0], microphone = local.getAudioTracks()[0];
+    assert.deepEqual(camera.effects, ['facebetter-selfie'], `${mode}: front frame orientation is independent of beauty availability`);
+    assert.equal(h.calls.filter(call => call[0] === 'effects').length, 1);
+    if (mode === 'off' || mode === 'unsupported') assert.equal(h.calls.some(call => call[0] === 'androidAuth'), false);
+    if (mode === 'authFailure') assert.equal(h.state().beautyStatus, 'authFailed');
+    const pc = await h.connect();
+    assert.equal(pc.getSenders().find(sender => sender.track.kind === 'video').track, camera);
+    await h.rpc('flipCamera');
+    assert.equal(h.state().facing, 'environment');
+    assert.deepEqual(camera.effects, ['facebetter'], `${mode}: the rear camera keeps natural orientation`);
+    await h.rpc('beauty', { enabled: false });
+    assert.deepEqual(camera.effects, ['facebetter']);
+    await h.rpc('flipCamera');
+    assert.equal(h.state().facing, 'user');
+    assert.deepEqual(camera.effects, ['facebetter-selfie']);
+    await h.rpc('controls', { camera: false, microphone: true });
+    await h.rpc('controls', { camera: true, microphone: true });
+    assert.deepEqual(camera.effects, ['facebetter-selfie']);
+    assert.equal(h.captures.length, 1, 'Orientation, beauty and mute changes never open another capture');
+    assert.equal(h.state().local, local); assert.equal(local.getAudioTracks()[0], microphone);
+    assert.equal(pc.getSenders().find(sender => sender.track.kind === 'video').track, camera);
+    assert.ok(local.getTracks().every(track => track.readyState === 'live'));
+    h.controller.close(); await flush();
+  }
+});
+
+test('a rejected camera flip does not change outgoing orientation or published facing', async () => {
+  const flip = deferred(), h = fixture({ flip });
+  await h.rpc('prepare', { video: true });
+  const camera = h.state().local.getVideoTracks()[0];
+  const changing = h.rpc('flipCamera'); await flush();
+  assert.equal(h.state().facing, 'user'); assert.deepEqual(camera.effects, ['facebetter-selfie']);
+  flip.reject(new Error('Camera unavailable'));
+  const response = await changing;
+  assert.equal(typeof response.error, 'string');
+  assert.equal(h.state().facing, 'user'); assert.deepEqual(camera.effects, ['facebetter-selfie']);
+  assert.equal(h.calls.filter(call => call[0] === 'effects').length, 1);
+  h.controller.close(); await flush();
+});
+
+test('older native binaries keep the supported beauty processor and never request an unregistered selfie effect', async () => {
+  const h = fixture({ mirroring: false });
+  await h.rpc('prepare', { video: true });
+  const camera = h.state().local.getVideoTracks()[0];
+  assert.deepEqual(camera.effects, []);
+  await h.rpc('beauty', { enabled: true }); await flush();
+  assert.deepEqual(camera.effects, ['facebetter']);
+  await h.rpc('flipCamera'); await h.rpc('flipCamera');
+  assert.deepEqual(camera.effects, ['facebetter']);
+  assert.equal(h.calls.filter(call => call[0] === 'effects').length, 1);
+  assert.equal(h.captures.length, 1);
+  h.controller.close(); await flush();
 });
 
 test('hangup during camera acquisition stops a late stream and rejects the pending RPC', async () => {
@@ -278,11 +366,73 @@ test('early ICE waits for the matching remote description; foreign callers canno
   assert.deepEqual(plain(pc.addedCandidates), [candidate]);
   assert.equal(pc.remoteDescription.sdp, 'remote-offer');
   assert.ok(h.events.some(event => event.type === 'rtc.signal' && event.data.description?.type === 'answer'));
-  const signaledAnswer = h.calls.find(call => call[0] === 'signaled' && call[1] === 'answer')[2];
-  assert.equal(signaledAnswer.encodings[0].maxBitrate, 2500000);
-  assert.equal(signaledAnswer.encodings[0].scaleResolutionDownBy, 1, 'The answering side starts at full source size too');
-  assert.equal(signaledAnswer.degradationPreference, 'maintain-framerate');
+  const answerParameters = pc.getSenders().find(sender => sender.track.kind === 'video').params;
+  assert.equal(answerParameters.encodings[0].maxBitrate, 2500000);
+  assert.equal(answerParameters.encodings[0].scaleResolutionDownBy, 1, 'The answering side retains full source quality too');
+  assert.equal(answerParameters.degradationPreference, 'maintain-framerate');
   const offerWrites = h.calls.filter(call => call[0] === 'offer'); assert.equal(offerWrites.length, 0);
+  h.controller.close(); await flush();
+});
+
+for (const initiator of [true, false]) test(`native ${initiator ? 'offer' : 'answer'} reaches the peer while encoder configuration is pending`, async () => {
+  const parameters = deferred(), h = fixture({ parameters });
+  const pc = await h.connect({ initiator });
+  if (!initiator) {
+    h.controller.event({ type: 'rtc.signal', data: { callId: 'call-one', from: 'peer-one', description: { type: 'offer', sdp: 'remote-offer' } } });
+    await flush();
+  }
+  const type = initiator ? 'offer' : 'answer';
+  assert.ok(h.events.some(event => event.type === 'rtc.signal' && event.data.description?.type === type), 'Optional native setParameters must not hold the SDP exchange');
+  assert.equal(h.calls.some(call => call[0] === 'parameters'), false);
+  if (initiator) {
+    h.controller.event({ type: 'rtc.signal', data: { callId: 'call-one', from: 'peer-one', description: { type: 'answer', sdp: 'remote-answer' } } });
+    await flush();
+    assert.equal(pc.remoteDescription.sdp, 'remote-answer', 'The signaling queue remains free while tuning waits');
+  }
+  parameters.resolve(); await flush();
+  assert.equal(pc.getSenders().find(sender => sender.track.kind === 'video').params.encodings[0].maxBitrate, 2500000, 'The quality ceiling is still applied');
+  assert.equal(h.captures.length, 1);
+  h.controller.close(); await flush();
+});
+
+test('native answer is sent before draining a slow batch of buffered ICE candidates', async () => {
+  const candidate = deferred(), h = fixture({ candidate });
+  const pc = await h.connect({ initiator: false });
+  for (let index = 0; index < 3; index++) h.controller.event({ type: 'rtc.signal', data: {
+    callId: 'call-one', from: 'peer-one', candidate: { candidate: `candidate:${index}`, sdpMid: '0', sdpMLineIndex: 0 },
+  } });
+  await flush();
+  h.controller.event({ type: 'rtc.signal', data: { callId: 'call-one', from: 'peer-one', description: { type: 'offer', sdp: 'remote-offer' } } });
+  await flush();
+  assert.ok(h.events.some(event => event.type === 'rtc.signal' && event.data.description?.type === 'answer'), 'ICE validation must not hold the answer');
+  assert.equal(pc.addedCandidates.length, 0);
+  candidate.resolve(); await flush();
+  assert.deepEqual(pc.addedCandidates.map(value => value.candidate), ['candidate:0', 'candidate:1', 'candidate:2']);
+  h.controller.close(); await flush();
+});
+
+test('a pending camera flip does not hold the native offer and cancellation discards queued tuning', async () => {
+  const flip = deferred(), h = fixture({ flip });
+  await h.rpc('prepare', { video: true });
+  const flipping = h.rpc('flipCamera'); await flush();
+  const pc = await h.connect();
+  assert.ok(h.events.some(event => event.type === 'rtc.signal' && event.data.description?.type === 'offer'));
+  h.controller.stop();
+  const signaled = h.events.filter(event => event.type === 'rtc.signal').length;
+  flip.resolve(); await flipping; await flush();
+  assert.equal(pc.connectionState, 'closed');
+  assert.equal(h.state().local, null);
+  assert.equal(h.calls.some(call => call[0] === 'parameters'), false, 'Queued quality work cannot touch a retired peer');
+  assert.equal(h.events.filter(event => event.type === 'rtc.signal').length, signaled, 'Late control work cannot signal after hangup');
+  h.controller.close();
+});
+
+test('unsupported sender configuration never fails an otherwise valid native negotiation', async () => {
+  const h = fixture({ parametersFailure: true });
+  const pc = await h.connect(); await flush();
+  assert.ok(h.events.some(event => event.type === 'rtc.signal' && event.data.description?.type === 'offer'));
+  assert.equal(h.events.some(event => event.type === 'call.end'), false);
+  assert.equal(pc.connectionState, 'new');
   h.controller.close(); await flush();
 });
 
@@ -406,6 +556,45 @@ test('handoff preserves camera and microphone; mismatched terminal events cannot
   h.controller.close(); await flush();
 });
 
+test('a failed waiting call keeps the native current call and its capture alive', async () => {
+  const h = fixture(), pc = await h.connect(); markConnected(pc);
+  const local = h.state().local, tracks = local.getTracks();
+  h.controller.event({ type: 'call.failed', data: { callId: 'waiting-call' } }); await flush();
+  assert.equal(pc.connectionState, 'connected'); assert.equal(h.state().local, local);
+  assert.ok(tracks.every(track => track.readyState === 'live'));
+  assert.equal(h.captures.length, 1);
+  h.controller.event({ type: 'call.failed', data: { callId: 'call-one' } }); await flush();
+  assert.equal(pc.connectionState, 'closed'); assert.equal(h.state().local, null);
+  assert.ok(tracks.every(track => track.readyState === 'ended'));
+  h.controller.close(); await flush();
+});
+
+test('video to voice handoff preserves the original video until acceptance and retires only video after connecting', async () => {
+  for (const accepted of [false, true]) {
+    const h = fixture(), pc = await h.connect(); markConnected(pc);
+    const local = h.state().local, camera = local.getVideoTracks()[0], microphone = local.getAudioTracks()[0];
+    await h.rpc('handoff', { callId: 'call-one' });
+    await h.rpc('prepare', { video: false });
+    assert.equal(pc.connectionState, 'connected'); assert.equal(camera.readyState, 'live');
+    assert.equal(camera.enabled, true); assert.equal(microphone.readyState, 'live');
+    assert.equal(h.state().local, local); assert.equal(h.captures.length, 1);
+    if (accepted) {
+      h.controller.event({ type: 'call.ended', data: { callId: 'call-one' } }); await flush();
+      const next = await h.connect({ callId: 'waiting-voice', voice: true });
+      assert.equal(camera.readyState, 'ended'); assert.equal(local.getVideoTracks().length, 0);
+      assert.equal(local.getAudioTracks()[0], microphone); assert.equal(microphone.readyState, 'live');
+      assert.deepEqual(next.getSenders().map(sender => sender.track.kind), ['audio']);
+      assert.equal(h.captures.length, 1);
+    } else {
+      h.controller.event({ type: 'call.failed', data: { callId: 'waiting-voice' } });
+      await h.rpc('handoff', { callId: null });
+      assert.equal(pc.connectionState, 'connected'); assert.equal(camera.readyState, 'live');
+      assert.equal(local.getVideoTracks()[0], camera); assert.equal(local.getAudioTracks()[0], microphone);
+    }
+    h.controller.close(); await flush();
+  }
+});
+
 test('only the initiator restarts ICE, recovery is bounded, and cleanup cancels timers', async () => {
   for (const initiator of [true, false]) {
     const h = fixture(), pc = await h.connect({ initiator });
@@ -449,6 +638,53 @@ test('initial negotiation retries a lost offer and answer without reapplying SDP
   assert.equal(describe(caller, 'offer').length, 3);
   assert.equal(describe(callee, 'answer').length, 2);
   caller.controller.close(); callee.controller.close(); await flush();
+});
+
+test('signaling return and foreground recovery immediately replay a lost handshake without replacing media', async () => {
+  for (const type of ['realtime.status', 'app.foreground', 'call.connected']) {
+    const caller = fixture(), callee = fixture();
+    const descriptions = (side, kind) => side.events.filter(event => event.type === 'rtc.signal' && event.data.description?.type === kind);
+    const callerPc = await caller.connect(), calleePc = await callee.connect({ initiator: false });
+    const resume = side => side.controller.event({ type, data: { connected: true, callId: 'call-one', peerId: 'peer-one', initiator: side === caller } });
+    const candidate = { candidate: 'candidate:fixture', sdpMid: '0', sdpMLineIndex: 0 };
+    callerPc.emit('icecandidate', { candidate: { toJSON: () => candidate } });
+    // First offer was lost. Resume without advancing the three-second timer.
+    resume(caller); await flush();
+    assert.equal(descriptions(caller, 'offer').length, 2);
+    assert.deepEqual(descriptions(caller, 'offer')[1].data.description, descriptions(caller, 'offer')[0].data.description);
+    assert.equal(caller.events.filter(event => event.type === 'rtc.signal' && event.data.candidate).length, 2, 'Local ICE is immediately replayed with SDP');
+    callee.controller.event(descriptions(caller, 'offer')[1]); await flush();
+    assert.equal(descriptions(callee, 'answer').length, 1);
+    // First answer was lost too. A callee reconnect need not wait for another offer.
+    resume(callee); await flush();
+    assert.equal(descriptions(callee, 'answer').length, 2);
+    caller.controller.event(descriptions(callee, 'answer')[1]); await flush();
+    markConnected(callerPc); markConnected(calleePc);
+    const before = [caller.events.length, callee.events.length].map((_, index) => [caller, callee][index].events.filter(event => event.type === 'rtc.signal').length);
+    resume(caller); resume(callee); await flush();
+    assert.deepEqual([caller, callee].map(side => side.events.filter(event => event.type === 'rtc.signal').length), before, 'Healthy RTP is never renegotiated on foreground/socket changes');
+    assert.deepEqual([caller.peers.length, callee.peers.length, caller.captures.length, callee.captures.length], [1, 1, 1, 1]);
+    assert.equal(caller.calls.filter(call => call[0] === 'offer').length, 1, 'Replay does not allocate another ICE generation');
+    assert.equal(callee.calls.filter(call => call[0] === 'answer').length, 1);
+    caller.controller.close(); callee.controller.close(); await flush();
+  }
+});
+
+test('repeated foreground and signaling recovery never extend the original failed-call deadline', async () => {
+  const h = fixture(); await h.connect();
+  for (let index = 0; index < 9; index++) {
+    await h.tick(3000);
+    h.controller.event({ type: 'realtime.status', data: { connected: true } });
+    h.controller.event({ type: 'app.foreground', data: {} }); await flush();
+  }
+  assert.equal(h.events.filter(event => event.type === 'call.end').length, 0);
+  await h.tick(3000);
+  assert.equal(h.events.filter(event => event.type === 'call.end').length, 1, 'The same outage still ends at30seconds');
+  assert.equal(h.peers.length, 1); assert.equal(h.captures.length, 1); assert.equal(h.timers.size, 0);
+  const sent = h.events.filter(event => event.type === 'rtc.signal').length;
+  h.controller.event({ type: 'app.foreground', data: {} }); await flush();
+  assert.equal(h.events.filter(event => event.type === 'rtc.signal').length, sent, 'Retired calls cannot be replayed');
+  h.controller.close(); await flush();
 });
 
 function qualityStats({ sample, feedback = sample, loss = 0, rtt = .1, jitter = 0, available = 4000000, delay = sample, frames = sample * 60, encode = sample * .18, reason = 'none', received = feedback * 1000, lost = 0, incoming, markers = true } = {}) {
@@ -683,4 +919,20 @@ test('startup or CPU-only receiver freezes do not become a poor-network warning 
   assert.equal(h.state().quality, 'poor', 'Repeated fresh receive freezes with high actual jitter remain visible');
   assert.equal(videoSender(pc).params.encodings[0].scaleResolutionDownBy, 1);
   h.controller.close(); await flush();
+});
+
+test('severely stalled but advancing encoders adapt below eight frames per interval without reopening capture', async () => {
+  for (const bottleneck of ['cpu', 'encode', 'bandwidth']) {
+    const h = fixture(), pc = await h.connect(); markConnected(pc);
+    for (let sample = 1; sample <= 3; sample++) {
+      pc.stats = qualityStats({ sample, frames: sample * 2,
+        reason: bottleneck === 'encode' ? 'none' : bottleneck,
+        encode: sample * (bottleneck === 'encode' ? .5 : .002) });
+      await h.tick(2000);
+    }
+    assert.ok(videoSender(pc).params.encodings[0].scaleResolutionDownBy > 1, `${bottleneck}: fresh 1fps output must reduce encoder load`);
+    assert.equal(h.state().quality, bottleneck === 'bandwidth' ? 'poor' : 'good');
+    assert.equal(h.captures.length, 1);
+    h.controller.close(); await flush();
+  }
 });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppState, Platform } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import { API_CONFIGURATION_ERROR, API_URL } from "./config";
@@ -6,8 +6,9 @@ import { configureAppUpdates, onAppUpdate } from "./app-update-events";
 import { fetchUpdatePolicy, parseUpdatePolicy } from "./app-update-policy";
 import { AppUpdateController, INITIAL_UPDATE_STATE, type UpdateState } from "./app-update-controller";
 import * as updater from "./native-apk-updater";
-import { isUpdateActivityBusy, onUpdateActivityChanged } from "./app-update-activity";
-import { getToken } from "./session";
+import { hasUpdateActivity, isUpdateActivityBusy, onUpdateActivityChanged } from "./app-update-activity";
+import { getSessionVersion, getToken } from "./session";
+import { getIncomingCallAction, getVerifiedIncomingCall } from "./incoming-call-actions";
 import { request } from "./api/client";
 
 const POLICY_KEY = "binzo.app.update-policy.v1";
@@ -29,6 +30,11 @@ export function useAppUpdates() {
     url: release => new URL(release.downloadPath, API_URL).href,
     download: updater.downloadRelease, receipt: updater.getVerifiedRelease,
     install: updater.installRelease, cancel: updater.cancelDownload,
+    verifiedIncoming: () => {
+      const action = getIncomingCallAction();
+      return !!action && action.action !== "decline" && hasUpdateActivity("call", action.callId) &&
+        !!getVerifiedIncomingCall(action.actionId, getSessionVersion());
+    },
     grace: async () => {
       if (!await getToken()) return { deferUntil: null, activities: [] };
       return request("GET", "/app/update-session");
@@ -50,5 +56,6 @@ export function useAppUpdates() {
     void controller.start();
     return () => { clearInterval(timer); stopProgress(); stopUpdates(); stopActivity(); activity.remove(); controller.close(); };
   }, [controller]);
-  return { state, check: () => { void controller?.check(true); }, update: () => { void controller?.update(); } };
+  const resumeIncomingCall = useCallback(() => controller?.resumeIncomingCall(), [controller]);
+  return { state, resumeIncomingCall, check: () => { void controller?.check(true); }, update: () => { void controller?.update(); } };
 }

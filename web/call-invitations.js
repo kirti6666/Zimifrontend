@@ -104,7 +104,7 @@ Native.on('call.topup.held',data=>{
   if(data.requestId!==CallInvitations.pending||CallInvitations.busy!=='hold'||S.memberRing?.callId!==data.callId||CallInvitations.ended.has(data.callId))return;
   CallInvitations.busy='';S.memberRing.topupUntil=data.until;CallInvitations.topup={kind:'incoming',callId:data.callId,owner:zciOwner(),until:data.until};zciWatchDeadline();window.ZimiMedia?.stop();go('coins');
 });
-Native.on('call.topup.error',data=>{if(data.requestId!==CallInvitations.pending)return;CallInvitations.busy='';CallInvitations.error=data.message||'The call could not be checked.';if(S.memberRing?.callId===data.callId)S.memberRing.error=CallInvitations.error;if(['incoming','coins'].includes(S.v))r()});
+Native.on('call.topup.error',data=>{if(data.requestId!==CallInvitations.pending)return;CallInvitations.busy='';CallInvitations.error=data.message||'The call could not be checked.';if(S.memberRing?.callId===data.callId)S.memberRing.error=CallInvitations.error;if(S.answering&&S.answering.callId===data.callId){S.answering.error=CallInvitations.error;r()}else if(['incoming','coins'].includes(S.v))r()});
 Native.on('call.topup.reviewed',data=>{
   const context=CallInvitations.topup;if(data.requestId!==CallInvitations.pending||context?.kind!=='incoming'||context.callId!==data.callId)return;CallInvitations.busy='';
   if(!data.ringing||CallInvitations.ended.has(data.callId)||!S.memberRing){context.ended=true;S.memberRing=null;r();return}

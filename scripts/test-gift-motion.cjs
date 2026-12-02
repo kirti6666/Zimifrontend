@@ -40,8 +40,8 @@ async function checkFullscreenGift(page, label) {
   assert.ok(geometry.painted.left>=geometry.room.left-1 && geometry.painted.right<=geometry.room.right+1 && geometry.painted.top>=geometry.room.top-1 && geometry.painted.bottom<=geometry.room.bottom+1,`${label}: all artwork edges stay visible`);
 }
 
-// Transparent exports must remain transparent through the cached blob and all
-// three display layers. An opaque fixture cannot catch an added square matte.
+// Transparent exports keep their source alpha above the full-surface dimming
+// backdrop. An opaque fixture cannot catch an added matte on the artwork.
 async function checkTransparentGift(page, label) {
   await checkFullscreenGift(page, label);
   const rendered = await stage(page).evaluate(async overlay => {
@@ -60,7 +60,7 @@ async function checkTransparentGift(page, label) {
   assert.equal(rendered.source,transparentArtwork,`${label}: playback preserves the supplied artwork bytes`);
   assert.deepEqual(rendered.corners,[0,0,0,0],`${label}: transparent canvas edges survive loading and playback`);
   assert.deepEqual(rendered.center,[234,75,175,255],`${label}: solid artwork retains its original color and alpha`);
-  for(const layer of rendered.layers)assert.deepEqual(layer,{background:'rgba(0, 0, 0, 0)',backgroundImage:'none',border:'0px',shadow:'none',filter:'none',mask:'none',clip:'none',blend:'normal'},`${label}: display layers add no box, mask or color processing`);
+  for(const [index,layer] of rendered.layers.entries())assert.deepEqual(layer,{background:index===0?'rgba(0, 0, 0, 0.22)':'rgba(0, 0, 0, 0)',backgroundImage:'none',border:'0px',shadow:'none',filter:'none',mask:'none',clip:'none',blend:'normal'},`${label}: only the screen backdrop dims; artwork has no matte, mask or color processing`);
 }
 
 (async () => {

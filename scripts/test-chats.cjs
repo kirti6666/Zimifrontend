@@ -357,7 +357,7 @@ const homeData = { hosts: [mira], stage: [mira], featured: mira, total: 1, page:
     // Calls with this person sit in the conversation at their time, from this account's side.
     const datedTimelineMarkers = await page.locator('#tf .zc-thread-time').allTextContents();
     assert.ok(datedTimelineMarkers.some(label => /Yesterday/.test(label)) && datedTimelineMarkers.some(label => /Today/.test(label)), 'Conversation time markers retain both dated sections');
-    assert.deepEqual(await page.locator('#tf .zc-msg').evaluateAll(nodes => nodes.map(node => node.classList.contains('zc-msg-call') ? node.getAttribute('aria-label') : node.querySelector('.bub').innerText.trim())),
+    assert.deepEqual(await page.locator('#tf .zc-msg').evaluateAll(nodes => nodes.map(node => node.classList.contains('zc-msg-call') ? node.getAttribute('aria-label') : node.querySelector('.zc-text-content').innerText.trim())),
       ['A real thread response', 'A new message in the active thread', 'An in-call message', 'Outgoing video call, Declined', 'Outgoing video call, 7:05', 'Seen already', 'Not seen yet', 'Reply from Mira'], 'Calls sit between dated messages by time');
     assert.equal(await page.locator('#tf .zc-msg-call [data-message-id], #tf .zc-msg-call .zc-tick').count(), 0, 'Call entries are not messages: no menu, reply or ticks');
     assert.equal(await page.locator('.zc-voice, .zc-gift-card, .zc-thread-live').count(), 0, 'Production threads show only server history, without preview content');
@@ -378,8 +378,10 @@ const homeData = { hosts: [mira], stage: [mira], featured: mira, total: 1, page:
     await page.evaluate(() => { S.msgs = []; });
     await settle('data.thread', { with: mira.id, messages: groupedMessages, readAt: new Date().toISOString() }, 'thread');
     const timeMarkers = page.locator('#tf .zc-thread-time');
-    assert.equal(await timeMarkers.count(), 3, 'Instagram-style time appears only at conversation start, a 15-minute gap and a day change');
-    assert.equal(await page.locator('#tf .zc-meta time').count(), 0, 'Individual message metadata never repeats a timestamp');
+    assert.equal(await timeMarkers.count(), 2, 'The timeline separates days without adding redundant time clusters');
+    assert.equal(await page.locator('#tf .zc-text-bubble time.zc-message-time').count(), groupedMessages.length, 'Every private text bubble contains its own timestamp');
+    assert.deepEqual(await page.locator('#tf .zc-text-bubble time.zc-message-time').evaluateAll(nodes => nodes.map(node => node.getAttribute('datetime'))), groupedMessages.map(message => message.createdAt), 'Inline clocks preserve message times and ordering');
+    assert.equal(await timeMarkers.evaluateAll(nodes => nodes.every(node => !/\d{1,2}:\d{2}/.test(node.textContent))), true, 'Day chips contain only the date label');
     assert.equal(await timeMarkers.evaluateAll(nodes => nodes.every(node => { const style = getComputedStyle(node); return style.textAlign === 'center' || style.justifyContent === 'center'; })), true, 'Conversation time markers stay centered');
     assert.deepEqual(await page.locator('#tf .zc-msg').evaluateAll(nodes => Object.fromEntries(nodes.map(node => [node.id, [...node.classList].filter(name => name.startsWith('zc-group-'))]))), {
       [`zc-m-${id('37')}`]: ['zc-group-start'],
@@ -390,7 +392,7 @@ const homeData = { hosts: [mira], stage: [mira], featured: mira, total: 1, page:
       [`zc-m-${id('42')}`]: ['zc-group-start'],
       [`zc-m-${id('43')}`]: ['zc-group-end'],
     }, 'Messages group only with the same sender inside five minutes');
-    assert.deepEqual(await page.locator('#tf .zc-msg-avatar').evaluateAll(nodes => nodes.map(node => node.closest('.zc-msg')?.id)), [`zc-m-${id('39')}`, `zc-m-${id('43')}`], 'Only the final incoming bubble in each group carries the real avatar');
+    assert.equal(await page.locator('#tf .zc-msg-avatar').evaluateAll(nodes => nodes.every(node => !node.getBoundingClientRect().width && !node.getBoundingClientRect().height)), true, 'Reference messages align to the history edge without repeated inline avatars');
     const timestampRules = await page.evaluate(() => {
       const start = '2026-11-21T10:05:00.000Z';
       return {
@@ -424,7 +426,8 @@ const homeData = { hosts: [mira], stage: [mira], featured: mira, total: 1, page:
     assert.equal(await page.locator('.zc-gift-card').count(), 0, 'A gift card waits for server confirmation');
     await receive('gift.sent', { to: mira.id, gift: rose.id, idempotencyKey: (await lastSent('gift.send')).idempotencyKey });
     assert.match(await page.locator('.zc-gift-card').getAttribute('aria-label'), /Gift sent: Rose/);
-    assert.match(await page.locator('.zc-gift-card').innerText(), /Gift sent[\s\S]*Rose[\s\S]*Delivered to/i, 'Confirmed gifts show their label, name and recipient');
+    assert.equal(await page.locator('.zc-gift-card h3').innerText(), 'Rose', 'Confirmed gifts show their recorded name');
+    assert.match(await page.locator('.zc-gift-card .zc-gift-receipt').innerText(), /Sent/, 'Confirmed gifts show the sent status below their artwork');
     await settle('data.thread', { with: mira.id, messages: [{ mine: false, text: 'Thank you!', createdAt: new Date().toISOString() }] }, 'thread');
     assert.equal(await page.locator('.zc-gift-card').count(), 1, 'A confirmed gift stays in the thread across history refreshes');
     assert.equal(await page.locator('#app-notice').textContent(), 'Gift sent!');

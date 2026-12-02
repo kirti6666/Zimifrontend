@@ -197,7 +197,12 @@ class BinzoNotificationsService : NotificationsService() {
         delegate.handleNotification(notification)
       }
       override fun handleNotificationResponse(response: NotificationResponse) {
-        BinzoNotifications.envelope(context, response.notification)?.takeIf { it.incoming }?.let { BinzoNotifications.closeRing(context, it.targetId) }
+        BinzoNotifications.envelope(context, response.notification)?.takeIf { it.incoming }?.let {
+          val callId = it.targetId ?: return@let
+          if (response.actionIdentifier == NotificationResponse.DEFAULT_ACTION_IDENTIFIER)
+            BinzoIncomingCalls.openProfile(context, callId, BinzoNotifications.data(response.notification)?.get("recipientId"))
+          else BinzoNotifications.closeRing(context, callId)
+        }
         delegate.handleNotificationResponse(response)
       }
       override fun handleNotificationsDropped() = delegate.handleNotificationsDropped()
@@ -269,6 +274,10 @@ class BinzoNotificationsModule(context: ReactApplicationContext) : ReactContextB
   @ReactMethod fun prepareAccount(accountId: String?, promise: Promise) {
     try { BinzoNotifications.prepareAccount(reactApplicationContext, accountId?.takeIf { BinzoNotificationPolicy.validId(it) });BinzoNotifications.channel(reactApplicationContext);promise.resolve(null) }
     catch (_: Exception) { promise.reject("NOTIFICATIONS_SETTINGS", "Notification settings could not be restored.") }
+  }
+  /** The answered lock-screen call ended: the keyguard covers the app again. */
+  @ReactMethod fun releaseLockScreenCall(callId: String?) {
+    if (callId == null || BinzoNotificationPolicy.validId(callId)) BinzoIncomingCalls.releaseLockScreen(callId)
   }
   @ReactMethod fun dismissCall(callId: String?, promise: Promise) {
     try { if (callId == null || BinzoNotificationPolicy.validId(callId)) BinzoNotifications.dismiss(reactApplicationContext, callId);promise.resolve(null) }

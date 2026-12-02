@@ -72,12 +72,12 @@ async function dismissCurrent(page) { await dismiss(page).click(); await settle(
     await incoming(page, 105, hosts[1], { text: 'A human message while Settings is open.' });
     assert.match(await open(page).innerText(), /A human message while Settings is open/);
     await open(page).click();
-    assert.equal(await page.evaluate(() => S.v), 'thread');
-    assert.equal(await page.evaluate(() => S.h), hosts[1].id, 'Tapping opens the exact host conversation');
-    await page.waitForFunction(peer => __sent.some(request => request.type === 'chat.open' && request.data.with === peer), hosts[1].id);
-    assert.equal((await requests(page, 'chat.open')).at(-1).with, hosts[1].id);
+    assert.equal(await page.evaluate(() => S.v), 'host');
+    assert.equal(await page.evaluate(() => S.h), hosts[1].id, 'Tapping the body opens the exact sender profile');
+    assert.equal((await requests(page, 'chat.open')).length, 0, 'Profile navigation never opens or reads the conversation');
     await absent(page, 'Opening the message dismisses its banner');
-    assert.equal(await page.locator('#ti').evaluate(node => node === document.activeElement), false, 'Tapping the message body opens the thread without focusing its composer');
+    assert.equal(await page.locator('#ti').count(), 0, 'The body tap does not create a conversation composer');
+    await page.evaluate(peer=>zcOpen(peer),hosts[1].id);
     await receive(page, 'data.thread', { with: hosts[1].id, messages: [], canSend: true });
     await incoming(page, 103, hosts[1]); await absent(page, 'The foreground matching conversation suppresses its banner');
     await incoming(page, 104, hosts[2]); assert.equal(await banner(page).isVisible(), true, 'Another peer can notify while a different conversation is open');
@@ -117,7 +117,7 @@ async function dismissCurrent(page) { await dismiss(page).click(); await settle(
     assert.equal(await queue.evaluate(() => S.h), hosts[0].id);
     assert.equal(await banner(queue).getAttribute('data-peer'), hosts[1].id, 'Opening one host retains another queued host notification');
     await incoming(queue, 262, hosts[0]);
-    assert.equal(await banner(queue).getAttribute('data-peer'), hosts[1].id, 'The opened host stays suppressed without discarding other queued previews');
+    assert.equal(await banner(queue).getAttribute('data-peer'), hosts[1].id, 'A profile-open action does not interrupt another queued preview');
     await dismissCurrent(queue);
     checks.push('one active banner, bounded per-host coalescing, swipe/Escape and retained other-peer queue after opening');
     await queue.close();
@@ -141,10 +141,10 @@ async function dismissCurrent(page) { await dismiss(page).click(); await settle(
       const geometry = await banner(safe).evaluate(node => {
         const css = getComputedStyle(node), box = node.getBoundingClientRect(), open = node.querySelector('.zc-banner-open').getBoundingClientRect(), close = node.querySelector('.zc-banner-dismiss').getBoundingClientRect(), reply = node.querySelector('.zc-banner-reply').getBoundingClientRect();
         const probe = document.createElement('span'); probe.style.color = 'var(--ink)'; probe.style.backgroundColor = 'var(--raised)'; document.body.appendChild(probe);
-        const token = getComputedStyle(probe), result = { x: box.x, right: box.right, bottom: box.bottom, radius: css.borderRadius, shadow: css.boxShadow, textShadow: css.textShadow, color: css.color, ink: token.color, background: css.backgroundColor, surface: token.backgroundColor, animation: css.animationName, transition: css.transitionDuration, closeWidth: close.width, closeHeight: close.height, replyWidth: reply.width, replyHeight: reply.height, overlap: open.right > Math.min(close.x, reply.x) + 1, actionsOverlap: close.x < reply.right && close.right > reply.x && close.y < reply.bottom && close.bottom > reply.y, overflow: document.documentElement.scrollWidth > innerWidth + 1 }; probe.remove(); return result;
+        const token = getComputedStyle(probe), result = { x: box.x, right: box.right, bottom: box.bottom, height:box.height, radius: css.borderRadius, shadow: css.boxShadow, textShadow: css.textShadow, color: css.color, ink: token.color, background: css.backgroundColor, surface: token.backgroundColor, animation: css.animationName, transition: css.transitionDuration, closeWidth: close.width, closeHeight: close.height, replyWidth: reply.width, replyHeight: reply.height, overlap: open.right > Math.min(close.x, reply.x) + 1, actionsOverlap: close.x < reply.right && close.right > reply.x && close.y < reply.bottom && close.bottom > reply.y, overflow: document.documentElement.scrollWidth > innerWidth + 1 }; probe.remove(); return result;
       });
       assert.ok(geometry.x >= 0 && geometry.right <= width && geometry.bottom < 160, 'The compact top banner remains within the narrow viewport');
-      assert.equal(geometry.radius, '10px'); assert.equal(geometry.shadow, 'none'); assert.equal(geometry.textShadow, 'none');
+      assert.equal(geometry.radius, '18px'); assert.equal(geometry.height,64); assert.equal(geometry.x,8); assert.equal(geometry.right,width-8); assert.equal(geometry.shadow, 'none'); assert.equal(geometry.textShadow, 'none');
       assert.equal(geometry.color, geometry.ink); assert.equal(geometry.background, geometry.surface);
       assert.equal(geometry.animation, 'none', 'Reduced motion disables banner animation');
       assert.ok(geometry.transition.split(',').every(value => parseFloat(value) === 0), 'Reduced motion disables banner transitions');
@@ -167,7 +167,7 @@ async function dismissCurrent(page) { await dismiss(page).click(); await settle(
     for (const [number, payload, preview] of [
       [320, { kind: 'image', text: '', imageUrl: 'https://media.fixture.test/photo.jpg' }, 'Photo'],
       [321, { kind: 'voice', text: '', audioUrl: 'https://media.fixture.test/voice.m4a', durationMs: 12000 }, 'Voice message'],
-      [322, { kind: 'gift', text: '', gift: { giftId: id(80), name: 'Rose', coins: 99, quantity: 1 } }, 'Gift'],
+      [322, { kind: 'gift', text: '', gift: { giftId: id(80), name: 'Rose', coins: 99, quantity: 1 } }, 'Sent you Rose'],
     ]) {
       await incoming(media, number, hosts[0], payload);
       assert.match(await banner(media).locator('.zc-banner-text').innerText(), new RegExp('^' + preview), 'Empty media body still has a readable preview');
@@ -178,6 +178,75 @@ async function dismissCurrent(page) { await dismiss(page).click(); await settle(
     await incoming(media, 324, { id: member.user.id, name: member.user.name }); await absent(media, 'Self echoes never create an incoming banner');
     checks.push('photo/voice/gift previews without a text body, no preview reads and no self echo');
     await media.close();
+
+    const social = await makePage(browser, errors);
+    const socialNotice = (number, patch={}) => ({ id:id(number), recipientId:member.user.id, audience:'personal', actorId:hosts[0].id, category:'follows', targetType:'creator', targetId:hosts[0].id, title:'Mira North followed you', body:'Open their profile to see who connected with you.', createdAt:new Date().toISOString(), ...patch });
+    const loadsBefore=(await requests(social,'notifications.load')).length;
+    await receive(social,'data.notifications',{items:[socialNotice(700)],total:1,unreadCount:1,totalCount:1,page:1});
+    await absent(social,'Inbox history never creates a foreground popup');
+    await receive(social,'notification.received',socialNotice(701));
+    assert.equal(await banner(social).getAttribute('data-kind'),'follows');
+    assert.equal(await banner(social).locator('.zc-banner-text').innerText(),'Followed you','A known name retains the real social action beneath it');
+    assert.equal(await reply(social).isVisible(),false,'A follow is not a message reply');
+    assert.equal(await banner(social).getByRole('button',{name:'Follow back',exact:true}).count(),0,'No follow action is invented without authoritative relationship state');
+    for(const dark of [false,true]){await social.evaluate(value=>ZimiThemes.setDark(value),dark);await settle(social);await social.screenshot({path:path.join(artifacts,`follow-${dark?'dark':'light'}-390.png`)})}
+    await open(social).click(); assert.equal(await social.evaluate(()=>S.h),hosts[0].id);
+    assert.equal((await requests(social,'notifications.read')).length,0,'Opening a popup does not mark inbox rows read');
+    await social.evaluate(()=>go('home'));
+    const unknown=id(799);
+    await receive(social,'notification.received',socialNotice(702,{actorId:unknown,targetId:unknown,title:'Someone followed you'}));
+    assert.equal(await banner(social).locator('.zc-banner-name').innerText(),'Someone followed you');
+    assert.equal(await banner(social).locator('.zc-banner-initial').count(),0,'Notice copy never becomes a fabricated person or initials');
+    assert.equal(await banner(social).locator('.zc-banner-avatar svg').count(),1,'Unavailable identity uses a neutral notification icon');
+    await dismissCurrent(social);
+    for(const patch of [{recipientId:id(2)},{audience:'announcements'},{category:'calls',targetType:'call'},{category:'messages'},{createdAt:new Date(Date.now()-125000).toISOString()},{expiresAt:new Date(Date.now()-1000).toISOString()}]){
+      await receive(social,'notification.received',socialNotice(703,patch));await absent(social,'Invalid, stale, broadcast and call notifications do not create overlays');
+    }
+    await social.evaluate(account=>{ZProfile.data={profile:{id:account},preferences:{pushNotifications:true,notificationPreferences:{follows:false}}}},member.user.id);
+    await receive(social,'notification.received',socialNotice(704));await absent(social,'Saved category preferences suppress live previews');
+    await social.evaluate(()=>{ZProfile.data.preferences.notificationPreferences.follows=true;ZProfile.data.preferences.pushNotifications=false});
+    await receive(social,'notification.received',socialNotice(705));await absent(social,'Saved master notification preference suppresses previews');
+    await social.evaluate(()=>{const hour=Number(new Intl.DateTimeFormat('en',{timeZone:'UTC',hour:'numeric',hourCycle:'h23'}).format(new Date()));ZProfile.data.preferences={pushNotifications:true,notificationPreferences:{quietHours:{enabled:true,startHour:hour,endHour:(hour+1)%24,timeZone:'UTC'}}}});
+    await receive(social,'notification.received',socialNotice(706));await absent(social,'Current account quiet hours suppress previews');
+    await social.evaluate(()=>{ZProfile.data=null});
+    await receive(social,'app.background');await receive(social,'notification.received',socialNotice(707));await receive(social,'app.foreground');await receive(social,'notification.received',socialNotice(707));await absent(social,'Background social events never replay after foreground');
+    await social.evaluate(()=>{S.bgCall={}});await receive(social,'notification.received',socialNotice(708));await absent(social,'A parked incoming or active call suppresses social overlays');await social.evaluate(()=>{S.bgCall=null});
+    assert.equal((await requests(social,'notifications.load')).length,loadsBefore,'A live popup never fetches notification history');
+    checks.push('live social profile routing, no fabricated follow authority, no inbox-history replay or reads/fetches, owner/age/category/preferences/background/call suppression');
+    await social.close();
+
+    const gifts = await makePage(browser, errors);
+    const giftCover='https://banner-gift.fixture.test/cheers.svg?key=real&version=1';
+    await gifts.route('https://banner-gift.fixture.test/**',route=>route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><path d="M11 8h17v19a9 9 0 0 1-17 0zM36 8h17v19a9 9 0 0 1-17 0z" fill="#edbd4c"/><path d="M19 36v18m-8 2h16m17-20v18m-8 2h16" stroke="#edbd4c" stroke-width="4"/></svg>'}));
+    const giftPayload=(number)=>({id:id(number),from:hosts[0].id,scope:'chat',createdAt:new Date().toISOString(),senderName:hosts[0].name,gift:'Cheers',giftName:'Cheers',coins:80,quantity:1,emoji:'🥂',mediaUrl:giftCover,coverUrl:giftCover});
+    const deliverGift=async(number,order)=>{
+      const payload=giftPayload(number),notice=socialNotice(number+20,{category:'gifts',targetType:'thread',sourceId:payload.id,title:'Mira North sent you a gift',body:'Mira North sent Cheers worth 80 coins. Say thanks!'});
+      const event=()=>receive(gifts,'gift.received',payload),chat=()=>incoming(gifts,number+40,hosts[0],{kind:'gift',text:'Gift: Cheers',gift:{transferId:payload.id,giftId:id(80),name:'Cheers',coins:80,quantity:1,mediaUrl:giftCover,coverUrl:giftCover,emoji:'🥂'}}),notification=()=>receive(gifts,'notification.received',notice);
+      const send={event,chat,notification};for(const channel of order)await send[channel]();
+      return send;
+    };
+    let giftNumber=800;
+    for(const order of [['notification','event','chat'],['event','chat','notification'],['chat','notification','event']]){
+      const send=await deliverGift(giftNumber,order);giftNumber+=100;
+      assert.equal(await banner(gifts).count(),1);assert.equal(await banner(gifts).locator('.zc-banner-text').innerText(),'Sent you Cheers · 80 coins');
+      assert.equal(await reply(gifts).isVisible(),false);await gifts.waitForFunction(()=>document.querySelector('.zc-banner-gift img')?.naturalWidth>0);
+      assert.equal(await banner(gifts).locator('.zc-banner-gift img').evaluate(node=>node.src),giftCover);
+      if(order[0]==='notification')for(const dark of [false,true])for(const width of [390,320]){
+        await gifts.setViewportSize({width,height:844});await gifts.evaluate(value=>ZimiThemes.setDark(value),dark);await settle(gifts);
+        const box=await banner(gifts).boundingBox();assert.equal(box.height,64);assert.equal(box.width,width-16);
+        assert.equal(await gifts.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+        await gifts.screenshot({path:path.join(artifacts,`gift-${dark?'dark':'light'}-${width}.png`)});
+      }
+      await dismissCurrent(gifts);for(const channel of order)await send[channel]();await absent(gifts,'All three copies of a dismissed committed gift stay deduped');
+    }
+    await receive(gifts,'gift.received',{...giftPayload(1200),callId:id(1234),scope:'call'});await absent(gifts,'Call-scoped gifts never duplicate the call UI');
+    await receive(gifts,'gift.received',{...giftPayload(1201),streamId:id(1235),scope:'stream'});await absent(gifts,'Stream gifts never leak into private notifications');
+    await receive(gifts,'gift.received',{...giftPayload(1202),mediaUrl:'javascript:alert(1)',coverUrl:'javascript:alert(2)'});
+    assert.equal(await banner(gifts).locator('.zc-banner-gift img').count(),0,'Unsafe gift artwork cannot enter image sources');
+    assert.equal(await banner(gifts).locator('.zc-banner-gift').innerText(),'🥂');
+    await receive(gifts,'session',{...member,user:{...member.user,id:id(2)}});await absent(gifts,'Switching account retires gift popups');
+    checks.push('gift transfer dedupe across notification/message/reliable-event arrival orders, truthful artwork/price, 320/390px light/dark gift screenshots and safe fallback');
+    await gifts.close();
 
     const replying = await makePage(browser, errors);
     const unseen = { id: id(71), name: 'Nisha Kapoor' }, unseenAvatar = 'https://reply-avatar.fixture.test/unseen.svg?key=x&token=y';

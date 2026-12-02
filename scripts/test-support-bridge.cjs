@@ -17,7 +17,7 @@ function fixture(){
   function load(relative){
     const file=path.resolve(root,relative);if(modules.has(file))return modules.get(file).exports;const module={exports:{}};modules.set(file,module);
     const source=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
-    const requireMock=name=>name==='./api/client'||name==='./client'?{ApiError,errorMessage:error=>error.message||'Please try again.'}:load(path.relative(root,path.resolve(path.dirname(file),name+'.ts')));
+    const requireMock=name=>name==='react-native'?{Platform:{OS:'android'},NativeModules:{}}:name==='./api/client'||name==='./client'?{ApiError,errorMessage:error=>error.message||'Please try again.'}:load(path.relative(root,path.resolve(path.dirname(file),name+'.ts')));
     vm.runInNewContext(source,{module,exports:module.exports,require:requireMock,console,URL,Date,setTimeout:(fn,ms)=>{timers.set(++timerId,{fn,ms});return timerId;},clearTimeout:id=>timers.delete(id)});return module.exports;
   }
   const bridge=load('src/support-bridge.ts').createSupportBridge({api,emit:event=>events.push(plain(event)),snapshot:()=>({...state})});

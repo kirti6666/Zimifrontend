@@ -273,7 +273,9 @@
       if (requestedAt !== generation) throw new Error('Camera request cancelled. Start again when you are ready.');
     }
     if (local && local.getAudioTracks().some(track => track.readyState === 'live') && (!video || local.getVideoTracks().some(track => track.readyState === 'live'))) {
-      if (!video) {
+      // Keep the current video call intact until the waiting call is accepted.
+      // connectCall clears the handoff and retires video for the confirmed voice call.
+      if (!video && !(handoffCall && active?.kind === 'call' && active.id === handoffCall)) {
         releaseBeauty();
         local.getVideoTracks().forEach(track => { track.stop(); local.removeTrack(track); });
       }
@@ -560,7 +562,7 @@
       const report = await peer.pc.getStats();
       if (active !== session || peers.get(id) !== peer) return;
       let poor = navigator.onLine === false, outgoingPoor = poor, severe = false;
-      let freshReport = poor;
+      let freshReport = poor, heldPoor = false, heldOutgoingPoor = false;
       let cpuLimited = false, availableBitrate;
       const current = peer.tuned ?? VIDEO_START_LEVEL;
       const sampledAt = performance.now();
@@ -599,12 +601,16 @@
             const received = Math.max(0, (stat.packetsReceived || 0) - before.received);
             const lost = Math.max(0, (stat.packetsLost || 0) - before.lost);
             if (typeof stat.packetsReceived === 'number' && received + lost >= 20) loss = Math.max(loss, lost / (received + lost));
-            if (stat.freezeCount > before.freezes) impaired = true;
+            // Decoder/CPU freezes alone do not establish network impairment.
+            if (stat.freezeCount > before.freezes && stat.jitter > .08) impaired = true;
           }
           if (loss > .08) impaired = true;
-          if (impaired) poor = true;
+          // Ordinary mobile jitter may justify a gentler sender ceiling, but
+          // only loss, severe jitter or jitter-correlated freezes warns the user.
+          const warn = fresh && (loss > .08 || stat.jitter > .2 || before && stat.freezeCount > before.freezes && stat.jitter > .08);
+          if (warn) poor = true;
           // Receiving bad video must not also blur the video we send back.
-          let remotePoor = false, remoteSevere = false, impairedUntil = 0;
+          let remotePoor = false, remoteSevere = false, remoteWarn = false, impairedUntil = 0;
           if (stat.type === 'remote-inbound-rtp') {
             // Receiver reports arrive less often than local encoder/ICE stats.
             // A healthy local poll cannot erase recent receiver-observed loss.
@@ -612,12 +618,21 @@
             if (fresh) {
               remotePoor = impaired;
               remoteSevere = loss > .2;
+              remoteWarn = warn;
               impairedUntil = impaired ? sampledAt + REMOTE_IMPAIRMENT_MS : 0;
             } else if (before?.impairedUntil > sampledAt) {
-              remotePoor = !!before.remotePoor;remoteSevere = !!before.remoteSevere;impairedUntil = before.impairedUntil;
+              remotePoor = !!before.remotePoor;remoteSevere = !!before.remoteSevere;remoteWarn = !!before.remoteWarn;impairedUntil = before.impairedUntil;
             }
-            if (remotePoor) poor = outgoingPoor = true;
-            if (remoteSevere) severe = true;
+            if (fresh) {
+              if (remotePoor) outgoingPoor = true;
+              if (remoteSevere) severe = true;
+            } else {
+              // Holding one RTCP report prevents premature recovery. It must
+              // not become several bad intervals as unrelated ICE/RTP polls
+              // advance, repeatedly shrinking video or flashing a warning.
+              heldOutgoingPoor ||= remotePoor;
+              heldPoor ||= remoteWarn;
+            }
           }
           if (fresh && stat.roundTripTime > 1.2) poor = true;
           nextStats.set(stat.id, {
@@ -625,20 +640,21 @@
             freezes: stat.freezeCount || 0, fractionLost: stat.fractionLost, jitter: stat.jitter,
             roundTripTime: stat.roundTripTime, reportsReceived: stat.reportsReceived,
             roundTripTimeMeasurements: stat.roundTripTimeMeasurements, remoteTimestamp: stat.remoteTimestamp,
-            remotePoor, remoteSevere, impairedUntil
+            remotePoor, remoteSevere, remoteWarn, impairedUntil
           });
         }
         if (stat.type === 'outbound-rtp' && (stat.kind === 'video' || stat.mediaType === 'video')) {
           const before = peer.stats.get(stat.id), videoOn = cameraEnabled() && stat.active !== false;
-          if (!before || stat.timestamp == null || before.timestamp == null || stat.timestamp > before.timestamp) freshReport = true;
-          if (videoOn) {
+          const updated = !before || stat.timestamp == null || before.timestamp == null || stat.timestamp > before.timestamp;
+          if (updated) freshReport = true;
+          if (videoOn && updated) {
             if (stat.qualityLimitationReason === 'cpu') cpuLimited = true;
             // These counters are cumulative. Use only a fresh, non-reset
             // interval so old keyframes and camera changes cannot hold a call
             // at low quality after the device has recovered.
             if (before && !(stat.timestamp <= before.timestamp)) {
               const frames = stat.framesEncoded - before.frames, encode = stat.totalEncodeTime - before.encode;
-              if (frames >= 8 && encode >= 0 && encode / frames > 1 / VIDEO_PROFILES[current].maxFramerate) cpuLimited = true;
+              if (frames > 0 && encode >= 0 && encode / frames > 1 / VIDEO_PROFILES[current].maxFramerate) cpuLimited = true;
               const packets = stat.packetsSent - before.packets, delay = stat.totalPacketSendDelay - before.delay;
               if (packets >= 20 && delay >= 0 && delay / packets > .12) {
                 poor = outgoingPoor = true;
@@ -664,11 +680,11 @@
       // A low bandwidth estimate alone is not a failure: reducing our ceiling
       // again can prevent the estimator from probing upward after a brief dip.
       // Use it to size a reduction only when loss, jitter or delay confirms one.
-      peer.poorSamples = poor ? peer.poorSamples + 1 : 0;
-      peer.goodSamples = poor ? 0 : peer.goodSamples + 1;
-      if (peer.poorSamples >= 2 || peer.goodSamples >= 3) {
-        setQuality(poor ? 'poor' : 'good');
-      }
+      if (poor) { peer.poorSamples++; peer.goodSamples = 0; }
+      else if (!heldPoor) { peer.poorSamples = 0; peer.goodSamples++; }
+      if (peer.poorSamples >= 2) setQuality('poor');
+      else if (peer.goodSamples >= 3) setQuality('good');
+      if (heldOutgoingPoor && !outgoingPoor && !cpuLimited) { await tuneVideo(peer, current); return; }
       const target = outgoingPoor ? severe || availableBitrate < 600000 ? 0 : 1 : cpuLimited ? Math.max(0, current - 1) : 2;
       peer.targetSamples = peer.targetLevel === target ? peer.targetSamples + 1 : 1;
       peer.targetLevel = target;
@@ -684,11 +700,26 @@
     return pc.connectionState === 'connected' && !['disconnected', 'failed'].includes(pc.iceConnectionState);
   }
   function connectedPeer(session, peer) {
+    const recovering = !!peer.recoveryStarted || quality === 'reconnecting';
     clearTimeout(peer.recoveryTimer); peer.recoveryTimer = null; peer.recoveryStarted = 0;
     peer.wasConnected = true; peer.restarts = 0;
-    setQuality('good');
+    if (recovering) {
+      // Pre-outage packet counters and warning samples belong to the old
+      // interval. Require fresh evidence after connectivity returns.
+      peer.stats.clear(); peer.poorSamples = peer.goodSamples = peer.targetSamples = 0;
+      setQuality('good');
+    }
     status(session.kind === 'stream' && session.hosting ? 'You are live.' : 'Connected');
     if (session.kind === 'call') void tuneVideo(peer, peer.videoLevel ?? VIDEO_START_LEVEL);
+  }
+  function resumePeer(session, id, peer) {
+    if (active !== session || peers.get(id) !== peer || peerConnected(peer.pc)) return;
+    // Resume the existing handshake immediately when signaling is available;
+    // the recurring recovery timer and its original deadline still apply.
+    enqueue(session, id, async current => {
+      if (!peerConnected(current.pc)) resendDescription(session, current, true);
+    });
+    recoverPeer(session, id, peer);
   }
   function recoverPeer(session, id, peer, initial = false) {
     if (active !== session || peers.get(id) !== peer || peer.recoveryTimer) return;
@@ -804,10 +835,12 @@
       const description = await peer.pc.createOffer();
       if (active !== session) return;
       await peer.pc.setLocalDescription(description);
-      if (session.kind === 'call') await tuneVideo(peer, peer.videoLevel);
       if (active !== session || peers.get(id) !== peer) return;
       rememberDescription(peer);
       resendDescription(session, peer);
+      // Optional encoder tuning shares the track-replacement queue with beauty
+      // and camera changes. Let ICE/DTLS proceed while that work completes.
+      if (session.kind === 'call') void tuneVideo(peer, peer.videoLevel).catch(() => {});
     });
   }
   function receive(kind, data) {
@@ -840,17 +873,19 @@
         }
         await peer.pc.setRemoteDescription(description);
         if (description.type === 'answer') peer.remoteAnswer = description.sdp;
-        while (peer.pending.length) await addCandidate(session, peer, peer.pending.shift());
         if (description.type === 'offer') {
           peer.remoteOffer = description.sdp;
           if (session.kind === 'call') peer.candidates.length = 0;
           const answer = await peer.pc.createAnswer();
           await peer.pc.setLocalDescription(answer);
-          if (session.kind === 'call') await tuneVideo(peer, peer.videoLevel);
           if (active !== session || peers.get(from) !== peer) return;
           rememberDescription(peer);
           resendDescription(session, peer);
+          if (session.kind === 'call') void tuneVideo(peer, peer.videoLevel).catch(() => {});
         }
+        // Candidates gathered before SDP are still applied in order, but their
+        // processing must not delay the answer needed by the other peer.
+        while (peer.pending.length && active === session && peers.get(from) === peer) await addCandidate(session, peer, peer.pending.shift());
       }
       if (data.candidate) {
         if (peer.pc.remoteDescription) await addCandidate(session, peer, data.candidate);
@@ -902,7 +937,10 @@
   Native.on('call.incoming', data => { prefetchIceConfig(); if (!active) pendingCall = data.callId; });
   async function connectCall(data) {
     if (typeof DEMO !== 'undefined' && DEMO) return;
-    if (active && active.kind === 'call' && active.id === data.callId) return;
+    if (active && active.kind === 'call' && active.id === data.callId) {
+      peers.forEach((peer, id) => resumePeer(active, id, peer));
+      return;
+    }
     handoffCall = null;
     clearPeers();
     const session = { kind: 'call', id: data.callId, peerId: data.peerId, initiator: !!data.initiator, voice: !!data.voice, ready: false, signals: [] };
@@ -911,6 +949,7 @@
     try {
       const hasAudio = local?.getAudioTracks().some(track => track.readyState === 'live');
       const hasVideo = local?.getVideoTracks().some(track => track.readyState === 'live');
+      if (session.voice && hasAudio && hasVideo) await prepare(false);
       // A verification accept receipt can fail just before the authoritative
       // socket acceptance arrives. Its retry UI releases capture for privacy;
       // reacquire only once the server confirms that this call connected.
@@ -940,13 +979,15 @@
     }
     if ((active && active.kind === 'call' && active.id === data.callId) || (!active && pendingCall === data.callId)) stop();
   });
-  Native.on('call.failed', () => { if (!active || active.kind === 'call') stop(); });
+  Native.on('call.failed', data => {
+    if (!active || active.kind === 'call' && (!data?.callId || active.id === data.callId)) stop();
+  });
   ['stream.closed', 'stream.ended'].forEach(type => Native.on(type, data => { if (active && active.kind === 'stream' && active.id === data.streamId) stop(); }));
   ['session.none', 'session.expired'].forEach(type => Native.on(type, stop));
   Native.on('realtime.status', data => {
     if (active?.kind === 'call') {
       if (data.connected) peers.forEach((peer, id) => {
-        if (!peerConnected(peer.pc)) recoverPeer(active, id, peer);
+        if (!peerConnected(peer.pc)) resumePeer(active, id, peer);
       });
       return;
     }
@@ -993,7 +1034,7 @@
     if (document.hidden) return;
     attach();
     if (active?.kind === 'call') peers.forEach((peer, id) => {
-      if (!peerConnected(peer.pc)) recoverPeer(active, id, peer);
+      if (!peerConnected(peer.pc)) resumePeer(active, id, peer);
       else void sampleQuality(active, id, peer);
     });
   }

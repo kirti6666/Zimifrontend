@@ -13,7 +13,8 @@ const root = path.resolve(__dirname, '..');
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', route => route.abort());
     await page.setContent('<main><div id="top"></div><div id="screen"></div><div id="nav"></div></main>');
-    await page.addScriptTag({ content: 'window.ZIMI_DEMO=false; window.ReactNativeWebView={postMessage(){}}; window.__xss=0;' });
+    // Build-time payment artwork is unrelated to text escaping; supply its source token.
+    await page.addScriptTag({ content: 'window.ZIMI_DEMO=false; window.ReactNativeWebView={postMessage(){}}; window.__PAYMENT_ICONS__={}; window.__xss=0;' });
     for (const file of ['bridge.js', 'onboarding.js', 'aurora-runtime.js', 'gift-stickers.js', 'host-access.js', 'loading.js', 'pull-refresh.js', 'coins.js']) {
       await page.addScriptTag({ content: fs.readFileSync(path.join(root, 'web', file), 'utf8') });
     }
@@ -63,7 +64,7 @@ const root = path.resolve(__dirname, '..');
       return { rendererResults, safeId, feedSafe, imageSafe, editSafe, gallerySafe, searchSafe, giftGlyphSafe, traySafe, executions: window.__xss };
     });
     // The conversation thread is rendered by the chats layer, which builds on the home layer.
-    for (const file of ['home.js', 'chats.js']) {
+    for (const file of ['home.js', 'chat-order.js', 'chats.js']) {
       await page.addScriptTag({ content: fs.readFileSync(path.join(root, 'web', file), 'utf8') });
     }
     Object.assign(result, await page.evaluate(() => {
@@ -73,7 +74,7 @@ const root = path.resolve(__dirname, '..');
       const host = H[0];
       host.stream = { id: 'stream-1', title: attack, viewers: 12 };
       S.v = 'thread'; S.h = host.id; ContentLoading.thread.loading = false;
-      S.msgs = [{ mine: false, text: attack, time: attack }, { mine: true, text: normal, time: '10:00', status: 'read' }, { kind: 'gift', mine: true, gift: { name: attack, emoji: attack, coins: 5 } }, { kind: 'gift', mine: false, gift: { name: attack, html: attack, coins: 5 } }];
+      S.msgs = [{ mine: false, text: attack, time: attack, at: attack }, { mine: true, text: normal, time: '10:00', status: 'read' }, { kind: 'gift', mine: true, gift: { name: attack, emoji: attack, coins: 5 } }, { kind: 'gift', mine: false, gift: { name: attack, html: attack, coins: 5 } }];
       testRoot.innerHTML = zcThread();
       paint();
       const chatText = document.getElementById('tf').textContent;

@@ -106,7 +106,8 @@ const feed=(hosts=creators.slice(0,5),page=1,total=hosts.length,limit=20)=>({hos
   await page.evaluate(()=>go('search'));
   assert.deepEqual((await sent('profiles.search')).at(-1),{q:'',page:1,filter:'all'});
   assert.equal(await page.getByRole('status',{name:'Finding profiles',exact:true}).count(),1,'Search exposes its initial loading state');
-  assert.equal(await page.getByRole('heading',{name:'Users',exact:true}).count(),1);
+  assert.equal(await page.getByRole('heading',{name:'Search',exact:true}).count(),1);
+  assert.equal(await page.getByRole('heading',{name:'All users',exact:true}).count(),1);
   assert.equal(await page.getByPlaceholder('Search by name or ID').getAttribute('maxlength'),'100');
   assert.deepEqual(await page.getByRole('group',{name:'Availability'}).getByRole('button').allInnerTexts(),['All','Online']);
   assert.equal(await page.getByRole('button',{name:'All',exact:true}).getAttribute('aria-pressed'),'true');
@@ -121,12 +122,12 @@ const feed=(hosts=creators.slice(0,5),page=1,total=hosts.length,limit=20)=>({hos
   assert.deepEqual(await page.locator('.zh-user-row').evaluateAll(rows=>rows.map(row=>row.dataset.profileRole)),['user','host'],'One list keeps both profile roles');
   assert.equal(await page.locator('.zh-user-identity strong').first().innerText(),'Riya <img src=x onerror=alert(1)>');
   assert.equal(await page.locator('.zh-user-identity img').count(),0,'Names remain escaped text');
-  assert.deepEqual(await page.locator('.zh-user-identity small').allInnerTexts(),['Offline','Online']);
+  assert.deepEqual(await page.locator('.zh-user-identity small').allTextContents(),mixed.map(profile=>'ID '+profile.id+' · '+(profile.online?'Online':'Offline')));
   assert.equal(await page.locator('.zh-user-actions,[aria-label^="Chat with"],[aria-label^="Voice call"],[aria-label^="Video call"]').count(),0,'Rows contain profile navigation only');
   for(const width of [320,390,600]){
    await page.setViewportSize({width,height:844});
    const layout=await page.locator('.zh-user-row').evaluateAll(rows=>rows.map(row=>{const box=row.getBoundingClientRect(),avatar=row.querySelector('.zh-user-avatar').getBoundingClientRect();return {fits:box.left>=0&&box.right<=innerWidth&&row.scrollWidth<=row.clientWidth+1,height:Math.round(box.height),avatar:Math.round(avatar.width),round:getComputedStyle(row.querySelector('.zh-user-avatar')).borderRadius,buttons:row.querySelectorAll('button').length}}));
-   assert.equal(layout.every(row=>row.fits&&row.height<=60&&row.avatar===36&&row.round==='999px'&&row.buttons===1),true,'Compact Search rows fit '+width+'px');
+   assert.equal(layout.every(row=>row.fits&&row.height===68&&row.avatar===52&&row.round==='999px'&&row.buttons===1),true,'Reference Search rows fit '+width+'px');
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,'Search never overflows at '+width+'px');
   }
   await page.setViewportSize({width:390,height:844});
@@ -187,7 +188,7 @@ const feed=(hosts=creators.slice(0,5),page=1,total=hosts.length,limit=20)=>({hos
   await page.evaluate(()=>go('search'));
   assert.deepEqual((await sent('profiles.search')).at(-1),{q:'',page:1,filter:'all'});
   await profiles([person(userId,'Riya'),creator(hostId,'A creator',false)],2);
-  assert.equal(await page.getByRole('heading',{name:'Users',exact:true}).count(),1);
+  assert.equal(await page.getByRole('heading',{name:'Search',exact:true}).count(),1);
   assert.deepEqual(await page.locator('.zh-user-row').evaluateAll(rows=>rows.map(row=>row.dataset.profileRole)),['user','host']);
   assert.equal(await page.locator('.zh-host-tabs').count(),0);
   assert.deepEqual(errors,[]);await page.close();

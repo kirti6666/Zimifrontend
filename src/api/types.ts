@@ -243,9 +243,10 @@ export interface HomeData {
   bonus: Mission | null;
   unreadCount: number;
 }
-export interface AppNotification { id: string; title: string; body: string; read: boolean; createdAt: string; audience: "personal" | "announcements"; category?: import("../notification-preferences").NotificationCategory; targetType?: import("../notification-target").NotificationTarget["targetType"]; targetId?: string; actorId?: string; recipientId?: string; expiresAt?: string; }
-export interface NotificationsQuery { page?: number; limit?: number; q?: string; status?: "all" | "unread" | "read"; audience?: "all" | "personal" | "announcements"; since?: string; before?: string; sort?: "newest" | "oldest"; }
-export interface NotificationsData { items: AppNotification[]; total: number; unreadCount: number; totalCount: number; page: number; limit: number; }
+export type NotificationFilterCategory = "all" | "gifts" | "calls" | "follows" | "payments";
+export interface AppNotification { id: string; title: string; body: string; read: boolean; createdAt: string; audience: "personal" | "announcements"; category?: import("../notification-preferences").NotificationCategory; event?: string; targetType?: import("../notification-target").NotificationTarget["targetType"]; targetId?: string; actorId?: string; recipientId?: string; expiresAt?: string; actor?: { id: string; name: string; avatarUrl: string }; gift?: { name: string; coverUrl: string; emoji: string; quantity: number; coins: number }; }
+export interface NotificationsQuery { page?: number; limit?: number; q?: string; category?: NotificationFilterCategory; status?: "all" | "unread" | "read"; audience?: "all" | "personal" | "announcements"; since?: string; before?: string; sort?: "newest" | "oldest"; }
+export interface NotificationsData { items: AppNotification[]; total: number; unreadCount: number; totalCount: number; page: number; limit: number; filterCategory?: NotificationFilterCategory; hasMore?: boolean; }
 export interface NotificationReadPatch { ids?: string[]; all?: true; read: boolean; }
 export interface NotificationReadResult { count: number; unreadCount: number; totalCount: number; }
 export const OFFICIAL_CHAT_ID = "bingo-live-official";
@@ -338,7 +339,7 @@ export interface UpiIntentRouting {
 export interface Purchase { purchaseId: string; merchantOrderId: string; status: string; paymentUrl?: string; kind?: "coins" | "premium"; packId?: string; idempotencyKey?: string; requestedRoute?: string; route?: string; pageStyle?: string; currency?: "INR"; coins?: number; amountPaise?: number; payableAmountPaise?: number; expiresAt?: string; upiIntent?: string; upiIntentRouting?: UpiIntentRouting; isIntentSupported?: boolean; upiPlatform?: UpiPlatform; upiAppsInstalled?: UpiAppsInstalled; }
 export interface RtcPayload {
   description?: { type: "offer" | "answer"; sdp: string };
-  candidate?: { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null; usernameFragment?: string };
+  candidate?: { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null; usernameFragment?: string | null };
 }
 export interface RtcConfig { iceServers: { urls: string[]; username?: string; credential?: string }[]; }
 

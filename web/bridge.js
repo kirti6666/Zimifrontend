@@ -26,10 +26,22 @@ const Native = {
   },
   receive(msg) {
     (this.handlers[msg.type] || []).forEach((fn) => {
-      try { fn(msg.data || {}); } catch (e) { console.error(e); }
+      try { fn(msg.data || {}); } catch (e) { reportWebDiagnostic('WEB_HANDLER_ERROR'); console.error(e); }
     });
   },
 };
 
 /* The shell calls this through injectJavaScript. */
 window.zimiReceive = (msg) => Native.receive(typeof msg === "string" ? JSON.parse(msg) : msg);
+
+// Send fixed diagnostic codes, never exception text, URLs or private content.
+function reportWebDiagnostic(code) {
+  if (DEMO) return;
+  try {
+    let screen;
+    try { if (typeof S === 'object' && /^[a-z][a-z-]{0,39}$/.test(S.v)) screen = S.v; } catch (_) {}
+    Native.send('diagnostics.event', { code, ...(screen ? { screen } : {}) });
+  } catch (_) { /* Reporting must not cause another runtime error. */ }
+}
+window.addEventListener('error', event => { if (event.error || event.message) reportWebDiagnostic('WEB_JS_ERROR'); });
+window.addEventListener('unhandledrejection', () => reportWebDiagnostic('WEB_UNHANDLED_REJECTION'));

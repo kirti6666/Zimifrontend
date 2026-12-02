@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { RTCView } from "react-native-webrtc";
-import { nativeMediaAvailable } from "../../modules/binzo-media";
+import { nativeCameraMirroringAvailable, nativeMediaAvailable } from "../../modules/binzo-media";
 import type { NativeMediaState } from "./controller";
 import type { NativeMediaLayout } from "./protocol";
 
@@ -22,7 +22,7 @@ export function NativeMediaLayer({ state, layout, onDimensions }: {
       if (!stream || slot.kind === "local" && !state?.camera) return null;
       return <View key={slot.kind} style={{ position: "absolute", left: slot.x * scale, top: slot.y * scale, width: slot.width * scale, height: slot.height * scale, borderRadius: slot.radius * scale, overflow: "hidden" }}>
         <RTCView style={StyleSheet.absoluteFill} streamURL={stream.toURL()} objectFit={slot.fit}
-          mirror={slot.kind === "local" && state?.facing === "user"} zOrder={index === 0 ? 0 : 1}
+          mirror={!nativeCameraMirroringAvailable && slot.kind === "local" && state?.facing === "user"} zOrder={index === 0 ? 0 : 1}
           onDimensionsChange={event => onDimensions(slot.kind, event.nativeEvent.width, event.nativeEvent.height)} />
       </View>;
     })}

@@ -99,7 +99,7 @@ html:root .zpay-reward-ring,html:root .zpay-reward-ring::before{border-radius:99
 .zpay-reward .zpay-restart{margin-top:7px}.zpay-page .zpay-reward .zpay-restart>p{font-size:12px;line-height:17px}.zpay-reward .zpay-restart>.zpay-secondary{height:40px;font-size:12px}
 
 .zpay-kyc-header{gap:8px}.zpay-kyc-header h1{min-width:0;flex:1;font-size:24px}.zpay-header-status{flex:none;padding:4px 7px;background:color-mix(in srgb,#d49300 22%,var(--canvas));color:#d49300;font-size:10px;font-weight:800;line-height:14px;white-space:nowrap}.zpay-header-status.is-verified{background:color-mix(in srgb,var(--accent) 16%,var(--canvas));color:var(--accent-ink)}.zpay-header-status.is-rejected{background:color-mix(in srgb,#db5269 18%,var(--canvas));color:#db5269}
-.zpay-kyc-page{display:flex;flex-direction:column;min-height:calc(100dvh - 66px);padding-top:4px;padding-bottom:0}
+.zpay-kyc-page{display:flex;flex-direction:column;min-height:calc(100vh - 66px);min-height:calc(100dvh - 66px);padding-top:4px;padding-bottom:0}
 .zpay-kyc-hero{display:flex;gap:9px;padding:11px;background:var(--raised)}
 .zpay-kyc-shield{display:flex;flex:none;align-items:center;justify-content:center;width:30px;height:30px;background:color-mix(in srgb,#d49300 20%,var(--surface));color:#d49300}
 html:root .zpay-kyc-shield{border-radius:999px!important}

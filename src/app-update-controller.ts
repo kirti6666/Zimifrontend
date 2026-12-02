@@ -19,6 +19,8 @@ export interface UpdateDependencies {
   install(receiptId: string): Promise<ApkInstallResult>;
   cancel(id: string, discard?: boolean): Promise<void>;
   grace?(identity: UpdateIdentity, release: AppRelease): Promise<{ deferUntil: string | null; activities: ("call" | "purchase")[] }>;
+  /** Fresh authenticated incoming snapshot and the matching native call lease. */
+  verifiedIncoming?(): boolean;
 }
 export const INITIAL_UPDATE_STATE: UpdateState = { status: "checking", phase: "idle", progress: 0, checking: true, deferred: false };
 /** Check failures preserve the installed app; a verified mandatory release
@@ -38,6 +40,10 @@ export class AppUpdateController {
   private graceUntil = 0;
   private graceTimer?: ReturnType<typeof setTimeout>;
   private receipt?: VerifiedApkReceipt;
+  private startupPolicyLoaded = false;
+  private incomingRequested = false;
+  private incomingRecovery?: Promise<boolean>;
+  private recoveryRevision = 0;
   constructor(private deps: UpdateDependencies, private changed: (state: UpdateState) => void) {}
   private set(patch: Partial<UpdateState>) {
     if (this.closed) return;
@@ -55,7 +61,7 @@ export class AppUpdateController {
       // The restored bridge now owns the real operation's lifetime.
       this.recovering = false; this.graceUntil = 0; clearTimeout(this.graceTimer);
     }
-    if (!busy) this.finishDeferral();
+    if (!busy) { this.incomingRequested = false; this.finishDeferral(); }
   }
   private finishDeferral(): void {
     if (this.closed || this.protected() || !this.state.deferred) return;
@@ -64,12 +70,42 @@ export class AppUpdateController {
     this.set({ status, deferred: false });
     if (status === "checking" && !this.checking) void this.check(true);
   }
-  private async recover(identity: UpdateIdentity, release: AppRelease): Promise<boolean> {
-    if (!this.deps.grace || (this.admitted && !this.recovering)) return false;
+  /** Called only after the incoming screen verifies the signed-in recipient.
+   * A public update lookup must not sit in front of an explicit call answer. */
+  resumeIncomingCall(): void {
+    this.incomingRequested = true;
+    if (this.closed || !this.busy || !this.state.installed || this.state.status === "allowed") return;
+    if (this.deps.verifiedIncoming?.()) {
+      // GET /calls/:id/incoming already verified this live call and recipient.
+      // A second update-session or public-policy round trip adds no authority
+      // to answering it. The native lease owns deferral until terminal cleanup.
+      // Retire older bootstrap/grace reads: their response cannot reopen the
+      // gate after this call's actual lease has already finished.
+      this.recoveryRevision++;
+      this.admitted = true; this.recovering = false; this.graceUntil = 0;
+      clearTimeout(this.graceTimer);
+      if (this.state.release) this.pendingLock = "required";
+      else if (!this.startupPolicyLoaded) this.pendingLock = "checking";
+      this.set({ status: "allowed", deferred: !!this.pendingLock, error: undefined });
+      return;
+    }
+    if (!this.startupPolicyLoaded) return;
+    if (this.state.release) {
+      if (this.incomingRecovery) return;
+      const attempt = this.recover(this.state.installed, this.state.release, true);
+      this.incomingRecovery = attempt;
+      void attempt.catch(() => false).finally(() => { if (this.incomingRecovery === attempt) this.incomingRecovery = undefined; });
+    } else this.set({ status: "allowed", error: undefined });
+  }
+  private async recover(identity: UpdateIdentity, release: AppRelease, incoming = false): Promise<boolean> {
+    if (!this.deps.grace || (this.admitted && !this.recovering && !incoming)) return false;
+    const revision = this.recoveryRevision;
     const grace = await this.deps.grace(identity, release);
     const until = typeof grace?.deferUntil === "string" ? Date.parse(grace.deferUntil) : NaN;
-    if (this.closed || !Number.isFinite(until) || until <= Date.now() || until > Date.now() + 24 * 60 * 60 * 1000 ||
-      !Array.isArray(grace.activities) || !grace.activities.length || grace.activities.some(kind => kind !== "call" && kind !== "purchase")) return false;
+    if (this.closed || revision !== this.recoveryRevision || incoming && !this.busy || this.state.release && this.state.release.versionCode > release.versionCode ||
+      !Number.isFinite(until) || until <= Date.now() || until > Date.now() + 24 * 60 * 60 * 1000 ||
+      !Array.isArray(grace.activities) || !grace.activities.length || grace.activities.some(kind => kind !== "call" && kind !== "purchase") ||
+      incoming && !grace.activities.includes("call")) return false;
     // A verified native ring may own its real lease before this read completes.
     // Hand over immediately so ending it does not wait for the bootstrap deadline.
     this.admitted = true; this.recovering = !this.busy; this.graceUntil = this.busy ? 0 : until; this.pendingLock = "required";
@@ -87,6 +123,7 @@ export class AppUpdateController {
         throw new Error("This build cannot install updates. Please install the latest BinzoLive build.");
       if (this.closed) return;
       this.deps.configure(installed); this.set({ installed });
+      if (this.incomingRequested) this.resumeIncomingCall();
       try {
         const cached = await this.deps.load(installed);
         if (this.closed) return;
@@ -101,6 +138,8 @@ export class AppUpdateController {
           this.set({ status: "allowed", deferred: false, error: undefined });
         }
       } catch { /* A missing or unreadable cache does not block a fresh check. */ }
+      this.startupPolicyLoaded = true;
+      if (this.incomingRequested) this.resumeIncomingCall();
       await this.check();
     } catch (error) { this.set({ status: "error", checking: false, error: this.message(error) }); }
   }

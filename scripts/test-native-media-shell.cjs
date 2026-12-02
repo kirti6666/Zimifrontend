@@ -8,8 +8,10 @@ const test = require('node:test');
 const ts = require('typescript');
 const root = path.resolve(__dirname, '..');
 const plain = value => JSON.parse(JSON.stringify(value));
-function shell() {
+function shell(options = {}) {
   const hooks = [], pendingEffects = [], posts = [], serverWrites = [], calls = [], activities = [], incoming = [];
+  const contentProps = {}, factories = { bridge: 0, media: 0 };
+  let incomingState = {};
   let cursor = 0, receiveServer, nativeSend, nativeState;
   const hooksEqual = (a, b) => !!a && !!b && a.length === b.length && a.every((value, index) => value === b[index]);
   const react = {
@@ -47,8 +49,8 @@ function shell() {
       if (name === 'expo-status-bar') return { StatusBar: 'StatusBar' };
       if (name === 'expo-screen-capture') return { preventScreenCaptureAsync: async () => {}, allowScreenCaptureAsync: async () => {} };
       if (name === './assets/aurora-bundle') return { __esModule: true, default: '<html><head></head><body>Fixture</body></html>' };
-      if (name === './src/bridge') return { createBridge: emit => { receiveServer = emit; return bridge; }, postToWeb: (_reference, message) => posts.push(plain(message)) };
-      if (name === './src/native-media/controller') return { createNativeMedia: (send, onState) => { nativeSend = send; nativeState = onState; return media; } };
+      if (name === './src/bridge') return { createBridge: emit => { factories.bridge++; receiveServer = emit; return bridge; }, postToWeb: (_reference, message) => posts.push(plain(message)) };
+      if (name === './src/native-media/controller') return { createNativeMedia: (send, onState) => { factories.media++; nativeSend = send; nativeState = onState; return media; } };
       if (name === './src/native-media/view') return { NATIVE_MEDIA_ENABLED: true, NativeMediaLayer: 'NativeMediaLayer' };
       if (name === './src/native-media/camera-test') return { NATIVE_CAMERA_TEST: false, NativeCameraTest: 'NativeCameraTest' };
       if (name === './src/launch-screen') return { LaunchScreen: 'LaunchScreen' };
@@ -56,24 +58,47 @@ function shell() {
       if (name === './src/theme-cache') return { readThemeCache: () => ({ default: { colors: { primary: '#123456' } } }) };
       if (name === './src/config') return { API_URL: 'https://api.example.test/api/v1' };
       if (name === './src/app-update') return { useAppUpdates: () => ({ state: { status: 'allowed' } }) };
+      if (name === './src/diagnostics-runtime') return { startDiagnostics: () => () => {} };
       if (name === './src/app-update-screen') return { AppUpdateScreen: 'AppUpdateScreen' };
-      if (name === './src/incoming-call-screen') return { IncomingCallScreen: 'IncomingCallScreen', useIncomingCall: () => ({}) };
+      if (name === './src/incoming-call-screen') return { IncomingCallScreen: 'IncomingCallScreen', useIncomingCall: () => incomingState };
       if (name === './api/support') return { SUPPORT_CATEGORIES: [], SUPPORT_STATUSES: [] };
       if (name === './api/official') return { officialCursor: () => false, officialMessageId: () => false };
       if (name.startsWith('.')) return load(path.relative(root, path.resolve(path.dirname(filename), `${name}.ts`)));
       throw new Error(`Unexpected dependency ${name}`);
     };
-    vm.runInNewContext(code, { module, exports: module.exports, require: requireMock, console, setTimeout: (work, delay) => { const id = Symbol(); timers.set(id, { work, delay }); return id; }, clearTimeout: id => timers.delete(id) }, { filename });
+    vm.runInNewContext(code, { module, exports: module.exports, require: requireMock, console, AbortController, setTimeout: (work, delay) => { const id = Symbol(); timers.set(id, { work, delay }); return id; }, clearTimeout: id => timers.delete(id) }, { filename });
     return module.exports;
   };
   const app = load('App.tsx');
   const all = node => !node || typeof node !== 'object' ? [] : [node, ...[node.props?.children].flat(Infinity).flatMap(all)];
-  function render() { cursor = 0; const tree = app.AppContent({ onIncomingEvent: message => incoming.push(plain(message)) }); pendingEffects.splice(0).forEach(work => work()); return tree; }
+  function render() { cursor = 0; const tree = options.root ? app.default() : app.AppContent({ ...contentProps, onIncomingEvent: message => incoming.push(plain(message)) }); pendingEffects.splice(0).forEach(work => work()); return tree; }
   const find = (tree, type) => all(tree).find(node => node.type === type || typeof node.type === 'function' && node.type.name === type);
   const send = (type, data = {}, url = 'https://aurora.localhost/') => find(render(), 'WebView').props.onMessage({ nativeEvent: { url, data: JSON.stringify({ type, data }) } });
   function unmount() { hooks.forEach(hook => hook?.cleanup?.()); }
-  return { render, find, send, unmount, posts, calls, media, serverWrites, activities, incoming, server: message => receiveServer(message), nativeSend: message => nativeSend(message), state: value => nativeState(value), timers };
+  return { render, find, send, unmount, posts, calls, media, serverWrites, activities, incoming, factories, setProps: next => Object.assign(contentProps, next), setIncoming: next => { incomingState = next; }, server: message => receiveServer(message), nativeSend: message => nativeSend(message), state: value => nativeState(value), timers };
 }
+
+test('a warm incoming handoff removes startup artwork without replacing the WebView or native controller', () => {
+  const h = shell(); let tree = h.render();
+  assert.ok(h.find(tree, 'LaunchScreen'));
+  const original = h.find(tree, 'WebView');
+  h.setProps({ priorityIncoming: true });h.render();tree = h.render();
+  assert.equal(h.find(tree, 'LaunchScreen'), undefined, 'A late incoming action owns the already mounted startup surface');
+  h.setProps({ priorityIncoming: false });h.render();tree = h.render();
+  assert.equal(h.find(tree, 'LaunchScreen'), undefined, 'Acknowledging the mounted call stage never restores the logo');
+  const after = h.find(tree, 'WebView');assert.equal(after.key, original.key);assert.equal(after.props.source, original.props.source);
+  assert.deepEqual(h.factories, { bridge: 1, media: 1 });assert.deepEqual(h.calls, [], 'The accepted handoff does not stop or retire native media');h.unmount();
+});
+
+test('the root launch cover stays retired after an incoming call arrives during ordinary startup', () => {
+  const h = shell({ root: true });let tree = h.render();
+  assert.ok(h.find(tree, 'LaunchScreen'));const before = h.find(tree, 'AppContent');
+  h.setIncoming({ action: { actionId: 'answer-during-startup', action: 'answer' } });h.render();tree = h.render();
+  assert.equal(h.find(tree, 'LaunchScreen'), undefined);assert.equal(h.find(tree, 'AppContent').props.priorityIncoming, true);
+  h.setIncoming({ action: null });h.render();tree = h.render();
+  assert.equal(h.find(tree, 'LaunchScreen'), undefined, 'A completed incoming handoff is not a new app launch');
+  assert.equal(h.find(tree, 'AppContent').type, before.type);assert.equal(h.find(tree, 'AppContent').props.startupCovered, false);h.unmount();
+});
 
 test('renderer death replaces the native WebView, retires media and bounds repeated recovery', () => {
   const h = shell();

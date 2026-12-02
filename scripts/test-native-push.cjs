@@ -10,7 +10,7 @@ const plugin = require('../plugins/with-notifications');
 const root = path.resolve(__dirname, '..'), owner = '507f1f77bcf86cd799439011', call = '507f1f77bcf86cd799439012';
 const plain = value => JSON.parse(JSON.stringify(value));
 function wrapper(osName = 'android', available = true, prepare = true) {
-  const calls = [], native = { protocol: 'binzo.push.v1', ...(prepare ? { prepareAccount: async id => calls.push(['prepare', id]) } : {}), setAccount: async (...args) => calls.push(['account', ...plain(args)]), setActiveConversation: async (...args) => calls.push(['conversation', ...plain(args)]), dismissCall: async id => calls.push(['dismiss', id]) };
+  const calls = [], native = { protocol: 'binzo.push.v1', ...(prepare ? { prepareAccount: async id => calls.push(['prepare', id]), releaseLockScreenCall: id => calls.push(['release', id]) } : {}), setAccount: async (...args) => calls.push(['account', ...plain(args)]), setActiveConversation: async (...args) => calls.push(['conversation', ...plain(args)]), dismissCall: async id => calls.push(['dismiss', id]) };
   const cache = new Map();
   const load = relative => {
     const filename = path.resolve(root, relative);if (cache.has(filename)) return cache.get(filename).exports;
@@ -62,6 +62,40 @@ function jar(group, artifact, version) {
   assert.equal(incoming['android:showWhenLocked'], 'true');assert.equal(incoming['android:turnScreenOn'], 'true');assert.equal(incoming['android:excludeFromRecents'], 'true');
   const application = plugin.registerPackage('PackageList(this).packages.apply {\n}');assert.equal(plugin.registerPackage(application), application);
   const gradle = plugin.configureGradle('dependencies {}');assert.equal(plugin.configureGradle(gradle), gradle);
+  // A call answered on a locked phone shows the app over the lock screen for that call only.
+  h.api.releaseLockScreenCall(call);assert.deepEqual(h.calls.at(-1), ['release', call]);
+  h.api.releaseLockScreenCall();assert.deepEqual(h.calls.at(-1), ['release', null]);
+  const released = h.calls.length;h.api.releaseLockScreenCall('invalid');assert.equal(h.calls.length, released, 'Malformed call IDs never reach native');
+  assert.doesNotThrow(() => legacy.api.releaseLockScreenCall(call), 'Older native modules without the method are ignored');
+  const template = 'class MainActivity : ReactActivity() {\n  override fun onCreate(savedInstanceState: Bundle?) {\n    SplashScreenManager.registerOnActivity(this)\n    super.onCreate(null)\n  }\n\n  override fun getMainComponentName(): String = "main"\n}\n';
+  const activity = plugin.configureMainActivity(template);
+  assert.equal(plugin.configureMainActivity(activity), activity, 'MainActivity wiring is idempotent');
+  assert.equal(activity.split('BinzoIncomingCalls.showOverLockScreen(this, intent)').length - 1, 2, 'Cold (onCreate) and warm (onNewIntent) launches are both handled');
+  assert.match(activity, /super\.onCreate\(null\)\n    BinzoIncomingCalls\.showOverLockScreen\(this, intent\)\n  \}/);
+  assert.match(activity, /override fun onNewIntent\(intent: android\.content\.Intent\) \{\n    super\.onNewIntent\(intent\)\n    BinzoIncomingCalls\.showOverLockScreen/);
+  assert.throws(() => plugin.configureMainActivity('class MainActivity : ReactActivity() {}'), /onCreate/, 'An unexpected template fails the build instead of silently skipping');
+  const kotlinCalls = fs.readFileSync(path.join(root, 'plugins/android/BinzoIncomingCalls.kt'), 'utf8');
+  assert.match(kotlinCalls, /createNotificationResponseIntent\(context, notification,\s*NotificationAction\(NotificationResponse\.DEFAULT_ACTION_IDENTIFIER, null, true\)\)/, 'The call card body uses Expo person navigation');
+  assert.match(kotlinCalls, /setContentIntent\(profile\)/);
+  assert.match(kotlinCalls, /setFullScreenIntent\(open, true\)/, 'The existing full-screen ringing surface remains separate');
+  const profileTap = kotlinCalls.slice(kotlinCalls.indexOf('fun openProfile('), kotlinCalls.indexOf('@JvmOverloads'));
+  assert.match(profileTap, /pending\.optString\("action"\) != "open"/);
+  assert.doesNotMatch(profileTap, /dismiss\(|decision",|queue\(/, 'A body tap neither ends the call nor chooses Answer/Decline');
+  const kotlinNotifications=fs.readFileSync(path.join(root,'plugins/android/BinzoNotifications.kt'),'utf8');
+  const responseHook=kotlinNotifications.slice(kotlinNotifications.indexOf('override fun handleNotificationResponse('),kotlinNotifications.indexOf('override fun handleNotificationsDropped()'));
+  assert.match(responseHook,/if \(response\.actionIdentifier == NotificationResponse\.DEFAULT_ACTION_IDENTIFIER\)\s*BinzoIncomingCalls\.openProfile[^\n]*\n\s*else BinzoNotifications\.closeRing/, 'A cold body tap keeps the native CallStyle Answer available without waiting for socket replay');
+  assert.match(kotlinCalls, /if \(action != "decline"\) launch\.putExtra\(BinzoIncomingCalls\.OVER_LOCK, callId\)/, 'Only Answer/Open carries the unlock-verified handoff');
+  assert.match(kotlinCalls, /it\.optString\("callId"\) == id &&\s*it\.optString\("actionId"\)\.isNotEmpty\(\) && valid\(activity, it, it\.optString\("action"\)\)/, 'Only the live owner-bound action queued by the ringing screen can show over the lock screen');
+  assert.match(kotlinCalls, /if \(launchingAction == value\.optString\("actionId"\)\) return@synchronized null/, 'A concurrent JS pending query cannot acknowledge an action before native launch completes');
+  assert.match(kotlinCalls, /queue\(this, callId, recipient, action, dispatch = action == "decline"\)/, 'Answer/Open defer JS delivery until the app launch hook; Decline keeps its existing delivery');
+  const launchHook = kotlinCalls.slice(kotlinCalls.indexOf('fun showOverLockScreen('), kotlinCalls.indexOf('/** Retained for older JS bridges'));
+  assert.ok(launchHook.indexOf('isLocked(activity)') < launchHook.indexOf('launchingAction = null'), 'A relock routes back to native authentication before queries/events can consume the answer');
+  assert.doesNotMatch(launchHook, /setShowWhenLocked|showWhenLocked/, 'MainActivity never exposes private app screens over a secure lock');
+  assert.match(launchHook, /main\.post \{ if \(pending\(activity\)\?\.get\("actionId"\) == action\.optString\("actionId"\)\) emit\(map\(action\)\) \}/, 'Only the still-current launch action is emitted after lock-screen setup');
+  assert.match(kotlinCalls, /value\.optString\("action"\) != "decline" && isLocked\(context\)/, 'Pending Answer/Open cannot leak across process recreation while locked');
+  assert.match(kotlinCalls, /override fun onDismissCancelled\(\) \{ completed\(false\) \}/, 'System unlock cancellation does not accept');
+  assert.match(kotlinCalls, /revision != unlockRevision/, 'Late unlock callbacks cannot operate on a newer or terminal call');
+  assert.match(kotlinCalls, /if \(!resumed \|\| !hasWindowFocus\(\) \|\| unlockStarted/, 'System unlock waits for the resumed, focused native window and only requests once');
   // The direct native foreground path relies on Expo not also presenting these
   // envelopes. An Expo upgrade changing that contract needs deliberate review.
   const expoHandler = fs.readFileSync(path.join(root, 'node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/notifications/handling/NotificationsHandler.kt'), 'utf8');
@@ -76,6 +110,16 @@ fun main() {
  val now = 1_800_000_000_000L
  val owner = "${owner}"
  val call = "${call}"
+ val swipe = BinzoNotificationPolicy.AnswerGesture(40f)
+ swipe.begin(0, 100f, 200f);check(swipe.end(0, 105f, 140f))
+ check(!swipe.end(0, 105f, 100f)) // A gesture only answers once.
+ swipe.begin(0, 100f, 200f);check(!swipe.end(0, 100f, 200f)) // Tap stays on Android's click path.
+ swipe.begin(0, 100f, 200f);check(!swipe.end(0, 100f, 170f)) // Small movement is not a swipe.
+ swipe.begin(0, 100f, 200f);check(!swipe.end(0, 100f, 260f)) // Downward drag never answers.
+ swipe.begin(0, 100f, 200f);check(!swipe.end(0, 200f, 150f)) // Horizontal drag never answers.
+ swipe.begin(0, 100f, 200f);swipe.cancel();check(!swipe.end(0, 100f, 100f))
+ swipe.begin(0, 100f, 200f);check(!swipe.end(1, 100f, 100f)) // Another finger cannot finish it.
+ swipe.begin(3, 100f, 200f);check(swipe.end(3, 100f, 160f)) // Density-scaled threshold is inclusive.
  check(BinzoNotificationPolicy.preservesAccountPreferences(owner, owner))
  check(!BinzoNotificationPolicy.preservesAccountPreferences(owner, call))
  check(!BinzoNotificationPolicy.preservesAccountPreferences(null, owner))

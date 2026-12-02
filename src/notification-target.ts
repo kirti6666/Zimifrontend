@@ -19,6 +19,9 @@ export function notificationTargetFrom(value: unknown): NotificationTarget | nul
   const target: NotificationTarget = { targetType, ...(id(raw.notificationId) ? { notificationId: raw.notificationId } : {}),
     ...(id(raw.recipientId) ? { recipientId: raw.recipientId } : {}), ...(id(raw.actorId) ? { actorId: raw.actorId } : {}),
     ...(NOTIFICATION_CATEGORIES.includes(raw.category as NotificationCategory) ? { category: raw.category as NotificationCategory } : {}) };
+  // Older call payloads named the same navigation hint callerId. It is never
+  // used as call authority; the profile endpoint still checks visibility.
+  if (!target.actorId && targetType === "call" && id(raw.callerId)) target.actorId = raw.callerId;
   if (raw.expiresAt !== undefined) {
     if (typeof raw.expiresAt !== "string" || raw.expiresAt.length > 40 || !/^\d{4}-\d\d-\d\dT/.test(raw.expiresAt) || !Number.isFinite(Date.parse(raw.expiresAt))) return { ...target, targetType: "inbox" };
     target.expiresAt = raw.expiresAt;

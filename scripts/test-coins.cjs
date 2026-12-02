@@ -99,15 +99,14 @@ const payment = (order, status = 'PENDING') => ({ purchaseId: 'purchase-' + orde
     assert.deepEqual(await last(page, 'wallet.payment.open'), { merchantOrderId: 'order-one', method: 'hosted' }, 'Payment opens the prepared order');
     assert.equal((await last(page, 'wallet.checkout')).idempotencyKey, firstCheckout.idempotencyKey, 'Opening payment does not create a new order');
     await receive(page, 'operation.error', { action: 'wallet.payment.open', merchantOrderId: 'order-one', message: 'Could not open payment. Try again.' });
-    await closePaymentSummary(page);
-    await button(page, 'Check payment status').click();
+    await page.evaluate(() => homeVerifyPayment());
     await page.evaluate(() => homeVerifyPayment());
     assert.equal((await sent(page, 'wallet.verify')).length, 1, 'Verification remains single-flight');
     assert.equal((await last(page, 'wallet.verify')).merchantOrderId, 'order-one');
     await receive(page, 'wallet.purchase', payment('old-unrelated-order', 'FAILED'));
     assert.equal(await page.evaluate(() => Home.checkout.merchantOrderId), 'order-one', 'A late result cannot replace the active payment');
     await receive(page, 'operation.error', { action: 'wallet.verify', merchantOrderId: 'order-one', message: 'Could not check the payment. Try again.' });
-    await button(page, 'Check payment status').click();
+    await page.evaluate(() => homeVerifyPayment());
     await receive(page, 'wallet.purchase', payment('order-one', 'SUCCESS'));
     assert.equal(await page.evaluate(() => S.bal), 1000, 'A successful payment event alone cannot invent a balance');
     await receive(page, 'wallet.purchase', payment('order-one', 'PENDING'));
@@ -389,8 +388,12 @@ const payment = (order, status = 'PENDING') => ({ purchaseId: 'purchase-' + orde
     assert.ok((await sent(closing, 'payments.checkout.closed')).some(message => message.kind === 'coins' && message.idempotencyKey === closingAttempt.idempotencyKey), 'Leaving Coins closes its correlated pending POST without claiming a payment outcome');
     await go(closing, 'coins'); await settleCatalog(closing);
     await receive(closing, 'wallet.checkout', { ...payment('closed-ui-order'), idempotencyKey: closingAttempt.idempotencyKey, packId: small.id });
+    assert.equal(await closing.evaluate(() => Home.checkout), null, 'The late abandoned POST cannot restore checkout on recharge');
+    await purchase(closing, 'Get 200 coins');
+    const nextClosingAttempt = await last(closing, 'wallet.checkout');
+    await receive(closing, 'wallet.checkout', { ...payment('next-closed-ui-order'), idempotencyKey: nextClosingAttempt.idempotencyKey, packId: small.id });
     await go(closing, 'home');
-    assert.ok((await sent(closing, 'payments.checkout.closed')).some(message => message.kind === 'coins' && message.merchantOrderId === 'closed-ui-order'), 'Leaving a pending order releases the UI lifetime by order ID');
+    assert.ok((await sent(closing, 'payments.checkout.closed')).some(message => message.kind === 'coins' && message.merchantOrderId === 'next-closed-ui-order'), 'Leaving a pending order releases the UI lifetime by order ID');
     await closing.close();
 
     const closingGift = await open();
@@ -404,11 +407,12 @@ const payment = (order, status = 'PENDING') => ({ purchaseId: 'purchase-' + orde
     assert.equal(await closingGift.evaluate(() => S.callId), 'close-topup-call', 'Closing checkout deferral leaves the ongoing call alone');
     await button(giftDialog(closingGift), 'Add coins').click(); await settleCatalog(closingGift);
     await purchase(closingGift, 'Get 200 coins');
-    assert.deepEqual(await sent(closingGift, 'wallet.checkout'), [topupAttempt, topupAttempt], 'An in-call top-up retries the original prepare after returning to gifts');
+    assert.equal((await sent(closingGift, 'wallet.checkout')).length, 2);
+    assert.notEqual((await last(closingGift, 'wallet.checkout')).idempotencyKey, topupAttempt.idempotencyKey, 'Returning to gift top-up starts a fresh payment after explicit exit');
     await closePaymentSummary(closingGift);
     const beforeClose = (await sent(closingGift, 'payments.checkout.closed')).length;
     await button(closingGift, 'Close gifts').click();
-    assert.ok((await sent(closingGift, 'payments.checkout.closed')).length > beforeClose, 'Closing an embedded top-up also retires its pending checkout UI');
+    assert.equal((await sent(closingGift, 'payments.checkout.closed')).length, beforeClose, 'Closing gifts does not restore or retire the already closed payment again');
     assert.equal(await closingGift.evaluate(() => S.callId), 'close-topup-call'); await closingGift.close();
 
     const closingPremium = await open(); await go(closingPremium, 'themes');

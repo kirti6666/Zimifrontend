@@ -97,6 +97,37 @@ async function run() {
     assert.equal(await page.locator('.zp-summary-stats [aria-label="Gifts received: 9"]').count(), 1);
     assert.doesNotMatch(await profile().innerText(), /Aditi Rao|VIP Tier|Host Score|858350921|12\.4k|\$38\.50/i, 'Production never substitutes screenshot identity, scores, or an invented exchange rate');
     assert.equal(await row('1:1 Call Studio').count(), 0);
+
+    // A startup list failure can arrive before navigating to Settings. Once a
+    // retry succeeds, remove its banner without waiting for another page render.
+    const listFailure='The server returned an unexpected response. Try again.';
+    await receive(page, 'data.error', { message: listFailure });
+    await page.evaluate(() => r());
+    await page.locator('#app-network-note').filter({ hasText: listFailure }).waitFor();
+    const reloads=await sentCount(page,'data.reload');
+    await page.locator('#app-network-note').getByRole('button',{name:'Retry',exact:true}).click();
+    assert.equal(await sentCount(page,'data.reload'),reloads+1);
+    await page.evaluate(() => { window.__settingsPage=document.querySelector('.zp-page'); });
+    await receive(page, 'data.loaded');
+    assert.equal(await page.locator('#app-network-note').count(),0,'A successful reload immediately removes the Settings banner');
+    assert.equal(await page.evaluate(() => document.querySelector('.zp-page')===__settingsPage),true,'Removing the banner preserves the Settings page');
+    await openMenu('General');
+    await row('Language & Region').click();
+    await detail('Language & Region').waitFor();
+    const noticeDraft=detail('Language & Region').getByLabel('City / region',{exact:true});
+    await noticeDraft.fill('Draft city');
+    await noticeDraft.focus();
+    await page.evaluate(() => { window.__settingsInput=document.activeElement; });
+    await receive(page,'data.error',{message:listFailure});
+    assert.equal(await page.locator('#app-network-note').innerText(),listFailure+'\nRetry','A failure appears immediately on a Settings detail page');
+    await receive(page,'realtime.status',{connected:false,message:'Live updates are reconnecting…'});
+    await receive(page,'data.loaded');
+    assert.equal(await page.locator('#app-network-note').innerText(),'Live updates are reconnecting…');
+    assert.equal(await page.locator('#app-network-note button').count(),0,'Recovered data does not leave an unrelated reload button on a realtime notice');
+    await receive(page,'realtime.status',{connected:true});
+    assert.equal(await page.locator('#app-network-note').count(),0,'Realtime recovery clears its detail-page banner immediately');
+    assert.equal(await page.evaluate(() => document.activeElement===__settingsInput&&__settingsInput.isConnected&&__settingsInput.value==='Draft city'),true,'Connection notices preserve the focused Settings input and unsaved draft');
+    await readyProfile();
     await loading(page, 'profileSettings', true);
     assert.equal(await page.locator('.zp-summary-stats .zh-skeleton-shape').count(), 1, 'Reload replaces cached profile statistics with skeletons');
     await loading(page, 'profileSettings', false, { error: 'Account settings are temporarily unavailable' });
@@ -324,6 +355,8 @@ async function run() {
     assert.equal(await page.evaluate(() => S.v), 'notifications', 'A personal inbox push opens Notifications');
     await receive(page, 'push.opened', { targetType: 'official' });
     assert.equal(await page.evaluate(() => S.v), 'official-chat');
+    // First-load requests start after the loading skeleton has had a paint.
+    await page.waitForFunction(() => window.__sent.some(message => message.type === 'official.load'));
     assert.ok(await sentCount(page, 'official.load') > 0, 'An official push opens the verified Team Chat');
     await readyProfile();
     console.log('PASS profile: capability-aware notifications, blocked account loading/unblock recovery, real privacy saves, gift history and support pages');

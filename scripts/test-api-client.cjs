@@ -67,7 +67,7 @@ function harness(options = {}) {
     return module.exports;
   }
   return {
-    session: load('src/session.ts'), client: load('src/api/client.ts'), config: load('src/config.ts'),
+    session: load('src/session.ts'), client: load('src/api/client.ts'), config: load('src/config.ts'), diagnostics: load('src/diagnostics.ts'),
     disk, calls, logs, setFetch: (fetch) => { network = fetch; },
   };
 }
@@ -75,6 +75,42 @@ function harness(options = {}) {
 test('native installation evidence is sent only on refresh and stays out of ordinary API headers/body',async()=>{
   const installationId='5ee7ef02-1d49-4bd9-a280-f25996f77111',h=harness({installationId});await h.session.setSessionTokens(tokens());let first=true;
   h.setFetch((url,init)=>{if(url.endsWith('/auth/refresh')){assert.equal(JSON.parse(init.body).installationId,installationId);return ok({tokens:tokens('rotated')})}assert.equal(JSON.stringify(init).includes(installationId),false);if(first){first=false;return unauthorized()}return ok({coins:100})});await h.client.request('GET','/wallet');assert.equal(h.disk.get('zimi.installation.v1'),installationId);assert.equal(JSON.stringify(h.logs).includes(installationId),false);
+});
+
+test('technical API failures emit safe diagnostics without reporting policy refusals or credentials', async () => {
+  const h = harness(), events = [];
+  await h.session.setSessionTokens(tokens());
+  const stop = h.diagnostics.installDiagnosticSink(event => events.push(JSON.parse(JSON.stringify(event))));
+  h.setFetch(() => json(503, { success: false, message: 'password=private', stack: 'secret' }));
+  await assert.rejects(h.client.request('GET', '/users/private-name/messages?token=secret'));
+  assert.deepEqual(events, [{ category: 'api', severity: 'error', code: 'API_FAILURE', action: 'get.users.item.messages', statusCode: 503 }]);
+  h.setFetch(() => json(403, { success: false, message: 'Not available' }));
+  await assert.rejects(h.client.request('POST', '/wallet/checkout', { password: 'private' }));
+  assert.equal(events.length, 1);
+  h.setFetch(() => new Response('private invalid HTML', { status: 200 }));
+  await assert.rejects(h.client.request('GET', '/calls'));
+  assert.equal(events[1].code, 'INVALID_RESPONSE');
+  await assert.rejects(h.client.request('POST', '/diagnostics/events', {}));
+  assert.equal(events.length, 2, 'Diagnostic failures cannot report themselves');
+  assert.doesNotMatch(JSON.stringify(events), /secret|private|password|access|refresh/);
+  stop();
+});
+
+test('diagnostics from an old request cannot be attributed to a replacement account', async () => {
+  for (const outcome of ['server', 'network', 'invalid']) {
+    const h = harness(), pending = deferred(), events = [];
+    await h.session.setSessionTokens(tokens('alice'));
+    const stop = h.diagnostics.installDiagnosticSink(event => events.push(event));
+    h.setFetch(() => pending.promise);
+    const request = h.client.request('GET', '/wallet'); request.catch(() => {}); await flush();
+    await h.session.setSessionTokens(tokens('bob'));
+    if (outcome === 'network') pending.reject(new Error('offline'));
+    else pending.resolve(outcome === 'server' ? json(503, { success: false }) : new Response('invalid', { status: 200 }));
+    let failure; try { await request; } catch (error) { failure = error; }
+    assert.ok(failure); h.diagnostics.reportDiagnosticError(failure, 'wallet.load');
+    assert.equal(events.length, 0, `${outcome}: neither transport nor a later bridge catch may report the retired owner's failure`);
+    stop();
+  }
 });
 
 test('payout no-reservation proof requires an explicit committed stale-key envelope',async()=>{

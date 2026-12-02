@@ -296,6 +296,24 @@ const voice = 'data:audio/webm;codecs=opus;base64,' + voiceBytes.toString('base6
   assert.equal(signedIn.balance, undefined); assert.equal(signedIn.earned, undefined); assert.equal(signedIn.requiresOnboarding, true);
   installationId='5ee7ef02-1d49-4bd9-a280-f25996f77111';
   expect('POST','/auth/otp/verify',{user,tokens:{accessToken:'access',refreshToken:'refresh',expiresIn:900,refreshExpiresIn:3600},isNewUser:false,requiresOnboarding:false},body=>assert.equal(body.installationId,installationId));await api.verifyOtp('+919876543210','123456');installationId=undefined;
+  const acquisition = load('src/acquisition.ts'), acquisitionToken = 'a'.repeat(43);
+  let trackingSupported = false;
+  const stopAcquisition = acquisition.installAcquisitionContext(() => trackingSupported ? { appInstanceId: '5ee7ef02-1d49-4bd9-a280-f25996f77222', touchToken: acquisitionToken, method: 'app_link' } : undefined);
+  for (const supported of [false, true]) {
+    trackingSupported = supported;
+    expect('POST', '/auth/otp/verify', { user, tokens: { accessToken: 'access', refreshToken: 'refresh', expiresIn: 900, refreshExpiresIn: 3600 }, isNewUser: supported, requiresOnboarding: supported }, (body, options) => {
+      assert.equal(options.auth, false);
+      if (supported) assert.deepEqual(plain(body.acquisition), { appInstanceId: '5ee7ef02-1d49-4bd9-a280-f25996f77222', touchToken: acquisitionToken, method: 'app_link' });
+      else assert.equal(Object.hasOwn(body, 'acquisition'), false, 'Older strict OTP endpoints receive no extra acquisition field');
+      assert.equal(body.installationId, undefined, 'Analytics must not synthesize financial/device evidence');
+    });
+    const result = await api.verifyOtp('+919876543210', '123456'); assert.equal(result.isNew, supported);
+    assert.equal(Object.hasOwn(result, 'acquisition'), false, 'Native tracking evidence never enters the public account payload');
+  }
+  stopAcquisition();
+  const stopBrokenAcquisition = acquisition.installAcquisitionContext(() => { throw Error('optional storage unavailable'); });
+  expect('POST', '/auth/otp/verify', { user, tokens: { accessToken: 'access', refreshToken: 'refresh', expiresIn: 900, refreshExpiresIn: 3600 }, isNewUser: false, requiresOnboarding: false }, body => assert.equal(Object.hasOwn(body, 'acquisition'), false));
+  await api.verifyOtp('+919876543210', '123456'); stopBrokenAcquisition();
   for (const code of ['0123', '01234567']) {
     expect('POST', '/auth/otp/verify', { user, tokens: { accessToken: 'access', refreshToken: 'refresh', expiresIn: 900, refreshExpiresIn: 3600 }, isNewUser: false, requiresOnboarding: false }, body => {
       assert.equal(body.otp, code, 'Provider OTP length and leading zeroes survive the native API');
@@ -720,6 +738,42 @@ const voice = 'data:audio/webm;codecs=opus;base64,' + voiceBytes.toString('base6
     ['host-id', 'outgoing', 'video', 'ended', '2:05', 120, chatAt],
     ['host-id', 'incoming', 'voice', 'missed', '0:00', null, chatAt],
     ['host-id', 'incoming', 'video', null, '0:00', null, null]], 'Unknown statuses and missing times are left out');
+  // MongoDB retains call records after a participant is purged; populated
+  // callerId/calleeId then becomes null. One unavailable peer must not reject
+  // the remaining history or create an uncallable, fabricated profile.
+  for (const selfRole of ['user', 'host']) {
+    const member = { _id: 'member-id', role: 'user', name: 'Asha' };
+    const host = { _id: 'host-id', role: 'host', hostStatus: 'approved', isVerifiedHost: true, name: 'Mira' };
+    const self = selfRole === 'host' ? host : member, peer = selfRole === 'host' ? member : host;
+    const outgoing = { callerId: self, calleeId: peer, status: 'ended', kind: 'video', durationSeconds: 125, coins: 120, createdAt: chatAt };
+    const incoming = { callerId: peer, calleeId: self, status: 'missed', kind: 'audio', createdAt: chatAt };
+    const deletedOutgoing = { ...outgoing, calleeId: null }, deletedIncoming = { ...incoming, callerId: null };
+    const existing = { items: [outgoing, incoming, { ...outgoing, calleeId: peer._id }] };
+    const retained = { items: [deletedOutgoing, outgoing, deletedIncoming, incoming, existing.items[2]] };
+    const expectedHistory = plain(adapters.callsFrom(existing, self._id));
+    const expectedMissed = plain(adapters.missedFrom(existing, self._id));
+    assert.deepEqual(plain(adapters.callsFrom(retained, self._id)), expectedHistory, `${selfRole}: deleted peers do not discard valid incoming/outgoing history`);
+    assert.deepEqual(plain(adapters.missedFrom(retained, self._id)), expectedMissed, `${selfRole}: a deleted caller does not discard other missed calls`);
+    assert.deepEqual(expectedHistory.calls.map(call => [call.user.id, call.direction, call.kind]), [[peer._id, 'outgoing', 'video'], [peer._id, 'incoming', 'voice'], [peer._id, 'outgoing', 'video']]);
+    assert.equal(expectedMissed.calls.length, 1);
+    for (const adapter of [adapters.callsFrom, adapters.missedFrom]) {
+      assert.deepEqual(plain(adapter({ items: [deletedOutgoing, deletedIncoming] }, self._id)), { calls: [] });
+      for (const malformed of [undefined, null, [], {}, { items: undefined }, { items: null }, { items: {} }, { items: [undefined] }, { items: [null] }, { items: [[]] }])
+        assert.throws(() => adapter(malformed, self._id), error => error instanceof ApiError && error.status === 502, 'Only an explicitly null populated peer may be omitted');
+      for (const malformedPeer of [undefined, [], 7, false])
+        assert.throws(() => adapter({ items: [{ ...incoming, callerId: malformedPeer }] }, self._id), error => error instanceof ApiError && error.status === 502, 'Malformed incoming peer data is still rejected');
+    }
+    for (const malformedPeer of [undefined, [], 7, false])
+      assert.throws(() => adapters.callsFrom({ items: [{ ...outgoing, calleeId: malformedPeer }] }, self._id), error => error instanceof ApiError && error.status === 502, 'Malformed outgoing peer data is still rejected');
+    if (selfRole === 'user') {
+      expect('GET', '/calls?limit=100', retained);
+      assert.deepEqual(plain(await api.callHistory()), expectedHistory, 'The HTTP history path tolerates populated deleted participants');
+      expect('GET', '/calls?limit=100', retained);
+      assert.deepEqual(plain(await api.missedCalls()), expectedMissed, 'The HTTP missed-call path tolerates a deleted caller');
+    }
+  }
+  assert.throws(() => adapters.record(null), /unexpected response/, 'Record validation remains strict outside call-history handling');
+  assert.throws(() => adapters.hostFrom(null), /unexpected response/, 'Deleted peers are not normalized into anonymous callable users');
   expect('GET', '/wallet', { coins: 200, earningsPaise: 12345, reservedPaise: 2000 });
   const wallet = await api.wallet(); assert.equal(wallet.earningsPaise, 12345); assert.equal(wallet.earned, undefined);
   assert.throws(() => adapters.walletFrom({ coins: '200', earningsPaise: 0 }), /wallet/);
@@ -1072,7 +1126,22 @@ const voice = 'data:audio/webm;codecs=opus;base64,' + voiceBytes.toString('base6
     total: 21, unreadCount: 25, totalCount: 40, page: 2, limit: 20,
   });
   const filteredNotes = await api.notifications({ page: 2, q: 'event & music', status: 'unread', audience: 'personal', since: noteSince, sort: 'oldest' });
-  assert.deepEqual(plain(filteredNotes), { items: [{ id: 'personal-note', title: 'Event', body: 'A personal update', read: false, createdAt: noteSince, audience: 'personal', recipientId: 'member-id' }], total: 21, unreadCount: 25, totalCount: 40, page: 2, limit: 20 });
+  assert.deepEqual(plain(filteredNotes), { items: [{ id: 'personal-note', title: 'Event', body: 'A personal update', read: false, createdAt: noteSince, audience: 'personal', recipientId: 'member-id' }], total: 21, unreadCount: 25, totalCount: 40, page: 2, limit: 20, hasMore: false });
+  const noticeActorId = '507f1f77bcf86cd799439091';
+  const richNotice = { _id: 'rich-note', userId: 'member-id', category: 'gifts', event: 'gift.received', targetType: 'thread', targetId: noticeActorId, actorId: noticeActorId,
+    actor: { id: noticeActorId, name: 'Asha', avatarUrl: 'https://cdn.example.test/asha.jpg' }, gift: { name: 'Rose', coverUrl: 'https://cdn.example.test/rose.png', emoji: '🌹', quantity: 2, coins: 50 } };
+  expect('GET', '/notifications?limit=20&category=gifts', { items: [richNotice], total: 1, page: 1, limit: 20, filterCategory: 'gifts' });
+  const richNotes = await api.notifications({ category: 'gifts' });
+  assert.equal(richNotes.filterCategory, 'gifts'); assert.equal(richNotes.hasMore, false);
+  assert.deepEqual(plain(richNotes.items[0].actor), richNotice.actor); assert.deepEqual(plain(richNotes.items[0].gift), richNotice.gift);
+  assert.equal(richNotes.items[0].event, 'gift.received');
+  const unsafeNote = adapters.notificationsFrom({ items: [{ ...richNotice, actor: { ...richNotice.actor, avatarUrl: 'javascript:alert(1)' }, gift: { ...richNotice.gift, coverUrl: 'https://user:pass@example.test/image' } }] }).items[0];
+  assert.equal(unsafeNote.actor.avatarUrl, ''); assert.equal(unsafeNote.gift.coverUrl, '', 'Unsafe image metadata never reaches the WebView');
+  const foreignActorNote = adapters.notificationsFrom({ items: [{ ...richNotice, actor: { ...richNotice.actor, id: '507f1f77bcf86cd799439099' }, gift: { ...richNotice.gift, quantity: -1 } }] }).items[0];
+  assert.equal(foreignActorNote.actor, undefined); assert.equal(foreignActorNote.gift, undefined, 'Malformed optional presentation metadata does not remove the real notice');
+  const hiddenPage = adapters.notificationsFrom({ items: [{ _id: 'hidden-note', userId: 'other-id', category: 'gifts' }], total: 21, page: 1, limit: 20 }, 'member-id');
+  assert.equal(hiddenPage.items.length, 0); assert.equal(hiddenPage.hasMore, true, 'A discarded page preserves its server pagination cursor');
+  assert.equal(hiddenPage.filterCategory, undefined, 'Legacy API responses do not claim category filtering support');
   assert.equal(adapters.notificationsFrom({ items: [{ _id: 'global-note', userId: null }] }).items[0].audience, 'announcements');
   const guardedNotes = adapters.notificationsFrom({ items: [
     { _id: 'own-like', userId: 'member-id', recipientId: 'member-id', category: 'likes', title: 'Liked', read: false },
@@ -1103,6 +1172,45 @@ const voice = 'data:audio/webm;codecs=opus;base64,' + voiceBytes.toString('base6
   const catalog = await api.catalog(); assert.equal(catalog.gifts[0].id, giftId); assert.equal(catalog.packs[0].pricePaise, 9900); assert.equal(catalog.paymentsAvailable, true);
   assert.equal(catalog.packs[0].bonusPercent,100,'The catalog retains an authoritative purchase bonus');
   assert.equal(catalog.packs[0].badge,'hot','The catalog retains a supported promotion badge');
+  const giftPage = Array.from({length:100},(_,index)=>({_id:(index+1).toString(16).padStart(24,'0'),name:`Gift ${index+1}`,coins:index}));
+  const lastGift={_id:'f'.repeat(24),name:'Last active gift',coins:999,media:{url:'https://cdn.example.test/last.webm',coverUrl:'https://cdn.example.test/last.webp',durationMs:5200}};
+  const catalogSessionVersion=version;
+  expect('GET','/gifts?limit=100',{items:giftPage,page:1,limit:100});
+  expect('GET','/coins/packs',{items:[],paymentsAvailable:false});
+  expect('GET','/gifts?limit=100&page=2',{items:[giftPage[99],lastGift],page:2,limit:100});
+  const completeCatalog=await api.catalog();
+  assert.equal(completeCatalog.gifts.length,101,'All active gifts beyond the first100 are retained and overlapping IDs appear once');
+  assert.equal(completeCatalog.gifts.at(-1).coverUrl,lastGift.media.coverUrl);assert.equal(completeCatalog.gifts.at(-1).durationMs,5200);
+  finished();
+  expect('GET','/gifts?limit=100',{items:giftPage,page:1,limit:100});
+  expect('GET','/coins/packs',{items:[]});
+  expect('GET','/gifts?limit=100&page=2',{items:[],page:2,limit:100});
+  assert.equal((await api.catalog()).gifts.length,100,'An exactly full catalog reads the empty terminal page');finished();
+  expect('GET','/gifts?limit=100',{items:giftPage,page:1,limit:100});
+  expect('GET','/coins/packs',{items:[]});
+  expect('GET','/gifts?limit=100&page=2',undefined,undefined,{error:new ApiError('Catalog connection lost',503)});
+  await assert.rejects(api.catalog(),/Catalog connection lost/,'A later page failure never delivers the first page as the complete catalog');finished();
+  expect('GET','/gifts?limit=100',{items:giftPage,page:1,limit:100});
+  expect('GET','/coins/packs',{items:[]});
+  expect('GET','/gifts?limit=100&page=2',{items:giftPage,page:2,limit:100});
+  await assert.rejects(api.catalog(),/catalog could not be loaded completely/,'A repeated full page cannot loop or masquerade as completion');finished();
+  expect('GET','/gifts?limit=100',{items:giftPage,page:1,limit:100});
+  expect('GET','/coins/packs',{items:[]});
+  expect('GET','/gifts?limit=100&page=2',{items:[lastGift],page:1,limit:100});
+  await assert.rejects(api.catalog(),/catalog could not be loaded completely/,'A server that ignores page2 is rejected');finished();
+  expect('GET','/gifts?limit=100',{items:giftPage,page:1,limit:100});
+  expect('GET','/coins/packs',{items:[]});
+  expect('GET','/gifts?limit=100&page=2',{items:giftPage,page:2,limit:100},undefined,{run:()=>version++});
+  await assert.rejects(api.catalog(),/sign-in changed/,'A session change retires the entire catalog and stops further paging');finished();
+  version=catalogSessionVersion; // Restore the surrounding fixture's authenticated account.
+  expect('GET','/gifts?limit=100',{items:giftPage.slice(0,20),page:1,limit:20});
+  expect('GET','/coins/packs',{items:[]});
+  expect('GET','/gifts?limit=20&page=2',{items:[lastGift],page:2,limit:20});
+  assert.equal((await api.catalog()).gifts.length,21,'Older servers that cap their page size are followed using the returned limit');finished();
+  expect('GET','/gifts?limit=100',{items:giftPage.slice(0,20),page:1,limit:20});
+  expect('GET','/coins/packs',{items:[]});
+  expect('GET','/gifts?limit=20&page=2',{items:[lastGift],page:2,limit:100});
+  await assert.rejects(api.catalog(),/catalog could not be loaded completely/,'A changed page size cannot silently skip gifts21–100');finished();
   for(const bonusPercent of [1,125,1000])assert.equal(adapters.catalogFrom({items:[]},{items:[{_id:packId,name:'Pack',coins:200,pricePaise:9899,bonusPercent}]}).packs[0].bonusPercent,bonusPercent,'Bounded positive integer bonus metadata is retained');
   for(const badge of ['hot','popular'])assert.equal(adapters.catalogFrom({items:[]},{items:[{_id:packId,name:'Pack',coins:200,pricePaise:9899,badge}]}).packs[0].badge,badge);
   for(const metadata of [{bonusPercent:0},{bonusPercent:-1},{bonusPercent:1001},{bonusPercent:12.5},{bonusPercent:'150'},{bonusPercent:null},{badge:'featured'},{badge:'<img src=x onerror=alert(1)>'},{badge:100}]){
@@ -1572,6 +1680,28 @@ const voice = 'data:audio/webm;codecs=opus;base64,' + voiceBytes.toString('base6
   socket.connected = true; socket.emitServer('connect');
   assert.deepEqual(socket.emitted, [{ name: 'app:activity', data: { active: false } }], 'A session opened in background never starts a welcome schedule');
   backgroundStop();
+  const popupOwner='000000000000000000000001',popupActor='000000000000000000000014',popupEvents=[];
+  const popupStop=connectRealtime(token,event=>popupEvents.push(event),popupOwner);
+  const popupNotice={_id:'000000000000000000000301',userId:popupOwner,recipientId:popupOwner,actorId:popupActor,targetType:'creator',targetId:popupActor,category:'follows',event:'profile.followed',title:'Mira followed you',body:'Open their profile to see who connected with you.',createdAt:new Date().toISOString(),expiresAt:new Date(Date.now()+60000).toISOString()};
+  const popupCount=()=>popupEvents.filter(event=>event.type==='notification.received').length;
+  const beforePopupRequests=requests.length;
+  socket.emitServer('notification:new',popupNotice);
+  assert.equal(popupCount(),1,'A current owned live follow provides a foreground preview');
+  const livePopup=popupEvents.find(event=>event.type==='notification.received').data;
+  assert.equal(livePopup.actorId,popupActor);assert.equal(livePopup.recipientId,popupOwner);assert.equal(livePopup.title,popupNotice.title);
+  assert.equal(livePopup.actor,undefined,'Missing actor identity is not fabricated from notice title');
+  for(const patch of [{recipientId:'000000000000000000000002'},{userId:'000000000000000000000002'},{userId:undefined,recipientId:undefined},{category:'calls',event:'call.incoming',targetType:'call'},{category:'messages',event:'message.new',targetType:'thread'},{event:'profile.unrelated'},{targetType:'official',officialChat:true},{createdAt:new Date(Date.now()-125000).toISOString()},{createdAt:new Date(Date.now()+60000).toISOString()},{expiresAt:new Date(Date.now()-1000).toISOString()},{createdAt:'invalid'},{actorId:undefined},{title:'x'.repeat(301)}]){
+    socket.emitServer('notification:new',{...popupNotice,...patch});assert.equal(popupCount(),1,'Foreign, malformed, stale, broadcast, unknown-event and call notices cannot become a live popup');
+  }
+  for(const [category,event,targetType]of[['likes','post.liked','post'],['comments','post.commented','post'],['gifts','gift.received','thread']]){
+    socket.emitServer('notification:new',{...popupNotice,category,event,targetType,sourceId:'000000000000000000000401'});
+    assert.equal(popupEvents.filter(value=>value.type==='notification.received').at(-1).data.category,category);
+  }
+  assert.equal(popupEvents.filter(value=>value.type==='notification.received').at(-1).data.sourceId,'000000000000000000000401','Gift transfer identity reaches cross-channel presentation dedupe');
+  popupStop.setActive(false);const beforeBackgroundPopup=popupCount();socket.emitServer('notification:new',popupNotice);assert.equal(popupCount(),beforeBackgroundPopup,'Background socket notices never queue a popup');
+  popupStop.setActive(true);assert.equal(popupCount(),beforeBackgroundPopup,'Foregrounding does not replay the previous background event');
+  popupStop();socket.emitServer('notification:new',popupNotice);assert.equal(popupCount(),beforeBackgroundPopup,'A retired account connection cannot emit a popup');
+  assert.equal(requests.length,beforePopupRequests,'Realtime previews never fetch notification history or a profile');
   expect('POST', '/notifications/devices', undefined, body => assert.deepEqual(plain(body), { token: 'legacy-device', platform: 'android' }));
   await api.registerPushDevice('legacy-device');
   installationId='5ee7ef02-1d49-4bd9-a280-f25996f77111';expect('POST','/notifications/devices',undefined,body=>assert.deepEqual(plain(body),{token:'known-installation-device',platform:'android',installationId}));await api.registerPushDevice('known-installation-device');installationId=undefined;
