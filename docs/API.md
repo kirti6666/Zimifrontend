@@ -702,6 +702,16 @@ The current client never posts a Team Chat message. Unmarked official-thread req
 
 Private help continues through Settings > **Help & support**, the `/support/tickets` APIs and **People > Support inbox** with existing assignment, read/write permissions and audit trails. The owner publishes Team Chat announcements from the admin Binzo Team Chat area; support replies are never broadcasts.
 
+**Report an issue** in Help & support opens the same authenticated support flow,
+with **App problem** selected and prompts for what happened, reproduction steps
+and when the issue occurred. It is available to members and hosts, including
+hosts awaiting approval. Reports and ordinary conversations retain separate
+session drafts and retry identities; neither is submitted by opening the form.
+Only a server receipt confirms submission. The conversation shows its reference,
+server-created submission date/time, status and subsequent support replies.
+Reports remain ordinary support tickets, visible to authorized admin support
+tools; no separate ticket schema or anonymous profile is created.
+
 `src/official-bridge.ts` owns read lifecycle, reconnect invalidation and active foreground polling. `web/official-chat.js` and `.css` provide the pinned chat-style row, header and incoming announcement bubbles without a composer. `web/support.js` remains the separate private support UI. Account, role and document changes retire Team Chat content, and native requests cannot treat the official identity as an ordinary person-chat target.
 
 Run `npm run test:official-chat`, `npm run test:support`, `npm run typecheck`, backend support/official-chat regressions, and dashboard tests. Responsive browser checks cover phone/tablet widths, Dark Mode, announcement reads/pagination, audience retirement, separate support navigation and account isolation. Support-specific suites verify member and pending-host send → staff claim/reply → read → resolve → reopen independently of Team Chat.

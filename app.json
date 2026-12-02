@@ -3,7 +3,7 @@
     "name": "BinzoLive",
     "slug": "aurora-live-app",
     "scheme": "binzolive",
-    "version": "1.3.3-test.2",
+    "version": "1.3.3-test.4",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "icon": "./assets/brand/icon.png",
@@ -33,7 +33,7 @@
     },
     "android": {
       "package": "com.aurora.liveapp",
-      "versionCode": 67,
+      "versionCode": 69,
       "adaptiveIcon": {
         "foregroundImage": "./assets/brand/adaptive-icon.png",
         "backgroundColor": "#00000000"

@@ -85,6 +85,8 @@ export function parseWebMessage(raw: string): WebMessage | null {
   if (d.requestId !== undefined && (!Number.isSafeInteger(d.requestId) || Number(d.requestId) < 0)) return null;
   let valid = false;
   switch (message.type) {
+    case "diagnostics.event": valid = ["WEB_JS_ERROR", "WEB_UNHANDLED_REJECTION", "WEB_HANDLER_ERROR"].includes(String(d.code)) &&
+      (d.screen === undefined || typeof d.screen === "string" && /^[a-z][a-z-]{0,39}$/.test(d.screen)) && Object.keys(d).every(key => key === "code" || key === "screen"); break;
     case "ready": valid = boolean(d.demo); break;
     case "call.nativeResult": valid = typeof d.callId === "string" && /^[a-f\d]{24}$/i.test(d.callId) && typeof d.actionId === "string" && /^[A-Za-z0-9._:-]{1,160}$/.test(d.actionId) && (d.action === "open" || d.action === "answer") && (d.outcome === "handedOff" || d.outcome === "error") && Object.keys(d).every(key=>["callId","actionId","action","outcome"].includes(key)); break;
     case "app.exit.request": case "app.launched": valid = Object.keys(d).length === 0; break;

@@ -31,6 +31,7 @@ import { notifyAppUpdate } from "./app-update-events";
 import { openDevicePermissionSettings, readDevicePermissions, requestDevicePermissions, type DevicePermissions } from "./device-permissions";
 import { createSupportBridge, type SupportWebMessage, type SupportAppMessage } from "./support-bridge";
 import type { NativeMediaMessage, NativeMediaEvent } from "./native-media/protocol";
+import { reportDiagnostic, reportDiagnosticError } from "./diagnostics";
 
 /* The screens (web/, shown in the WebView) and the app talk in small JSON
    messages: { type, data }. The screens never call the server themselves;
@@ -40,6 +41,7 @@ import type { NativeMediaMessage, NativeMediaEvent } from "./native-media/protoc
 
 /* Screens -> app. */
 export type WebMessage =
+  | { type: "diagnostics.event"; data: { code: "WEB_JS_ERROR" | "WEB_UNHANDLED_REJECTION" | "WEB_HANDLER_ERROR"; screen?: string } }
   | NativeMediaMessage
   | SupportWebMessage
   | OfficialWebMessage
@@ -593,6 +595,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
     ...(error instanceof ApiError ? { code: error.code, retryAfterSeconds: error.retryAfterSeconds } : {}),
   });
   const operationError = (error: unknown, action?: string, context: { to?: string; id?: string; requestId?: number; clientId?: string; gift?: string; idempotencyKey?: string; packId?: string; merchantOrderId?: string; q?: string; page?: number } = {}) => {
+    reportDiagnosticError(error, action ?? "bridge.operation");
     const message = userFacingError(error, action);
     if (action?.startsWith("themes.")) emit({ type: "themes.error", data: { message, action, ...(error instanceof ApiError ? { code: error.code } : {}) } });
     // A refused friend code is explained beside the code field, not in a toast.
@@ -799,7 +802,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
       const data = await read();
       if (latest()) deliver(data);
     } catch (error) {
-      if (latest()) { failure = errorMessage(error); throw error; }
+      if (latest()) { reportDiagnosticError(error, `${resource}.load`); failure = errorMessage(error); throw error; }
     } finally {
       if (latest()) emit({ type: "data.loading", data: { resource, loading: false, ...context, ...(failure ? { error: failure } : {}) } });
     }
@@ -1303,6 +1306,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
     ]);
     if (!applicable()) return;
     const failed = results.find(result => result.status === "rejected");
+    if (failed?.status === "rejected") reportDiagnosticError(failed.reason, "data.reload");
     emit(failed?.status === "rejected"
       ? { type: "data.error", data: { message: errorMessage(failed.reason) } }
       : { type: "data.loaded", data: {} });
@@ -2768,6 +2772,8 @@ export function createBridge(post: (msg: AppMessage) => void) {
     documentLoading: () => { ringing.reset(); support.reset(); official.reset(); callRecovery?.reset(); setChatActivity(); preparedCoinCheckout = undefined; webReady = false; documentRevision++; homeQuery = { mode: "popular" }; resetHomeReads(); notificationQueryOwner = undefined; },
     handle: (msg: WebMessage) => {
       if (closed || !parseWebMessage(JSON.stringify(msg))) return;
+      if (msg.type === "diagnostics.event") { reportDiagnostic({ category: "runtime", severity: "error", code: msg.data.code, action: "web.runtime", screen: msg.data.screen }); return; }
+      if (msg.type === "call.end" && msg.data.reason === "media_failed") reportDiagnostic({ category: "media", severity: "error", code: "CALL_MEDIA_FAILED", action: "call.connection" });
       ringing.handle(msg as unknown as { type: string; data: Record<string, unknown> });
       const version = epoch;
       const notificationWrite = (msg.type === "notifications.read" || msg.type === "notifications.unread" || msg.type === "notifications.readAll") && msg.data.requestId !== undefined;

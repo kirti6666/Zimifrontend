@@ -10,7 +10,7 @@ import type { Account, AdCreative, AdFeed, AdPlacement, AppTheme, BlockedUsers, 
 
 export type RecordValue = Record<string, unknown>;
 export function record(value: unknown): RecordValue {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new ApiError("The server returned an unexpected response. Try again.", 502);
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new ApiError("The server returned an unexpected response. Try again.", 502, "INVALID_RESPONSE");
   return value as RecordValue;
 }
 export const string = (value: unknown): string => typeof value === "string" ? value : "";

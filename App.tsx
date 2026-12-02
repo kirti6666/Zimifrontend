@@ -18,6 +18,8 @@ import { IncomingCallScreen, useIncomingCall } from "./src/incoming-call-screen"
 import { createNativeMedia, type NativeMediaState } from "./src/native-media/controller";
 import { NATIVE_MEDIA_ENABLED, NativeMediaLayer } from "./src/native-media/view";
 import type { NativeMediaLayout } from "./src/native-media/protocol";
+import { reportDiagnostic } from "./src/diagnostics";
+import { startDiagnostics } from "./src/diagnostics-runtime";
 
 /* Matches --canvas in web/aurora.css for each theme. */
 const CANVAS = { light: "#ffffff", dark: "#000000" } as const;
@@ -69,6 +71,7 @@ const withThemeCache = (page: string, cache: ThemeCache) =>
   page.replace("<head>", `<head><script>window.ZIMI_NATIVE_MEDIA=${NATIVE_MEDIA_ENABLED};window.__zimiThemeCache=${JSON.stringify(cache).replace(/</g, "\\u003c")};window.ZIMI_FACEBETTER_RUNTIME=${JSON.stringify(`${API_URL}/facebetter/runtime/2.2.1/`).replace(/</g, "\\u003c")}</script>`);
 
 export default function App() {
+  useEffect(() => startDiagnostics(), []);
   const updates = useAppUpdates();
   const incoming = useIncomingCall(updates.state);
   const priorityIncoming = !!incoming.action;
@@ -166,6 +169,7 @@ export function AppContent({priorityIncoming=false,startupCovered=false,onStartu
     if (failure) return;
     const timer = setTimeout(() => {
       if (webReady.current) return;
+      reportDiagnostic({ category: "runtime", severity: "error", code: "WEBVIEW_STARTUP_TIMEOUT", action: "app.startup" });
       documentLoading();
       setFailure("The app could not load. Update Android System WebView and Chrome, then tap Retry.");
     }, DOCUMENT_READY_LIMIT_MS);
@@ -271,6 +275,7 @@ export function AppContent({priorityIncoming=false,startupCovered=false,onStartu
 
   // Without this a failed load is just a white screen with nothing in the logs.
   const onError = useCallback((event: { nativeEvent: { description?: string } }) => {
+    reportDiagnostic({ category: "runtime", severity: "error", code: "WEBVIEW_LOAD_FAILED", action: "app.startup" });
     documentLoading();
     setFailure(event.nativeEvent.description || "The BinzoLive bundle failed to load.");
   }, [documentLoading]);
@@ -302,6 +307,7 @@ export function AppContent({priorityIncoming=false,startupCovered=false,onStartu
     return true;
   }, [restartDocument]);
   const rendererGone = useCallback(() => {
+    reportDiagnostic({ category: "runtime", severity: "error", code: "WEBVIEW_RENDERER_TERMINATED", action: "app.renderer" });
     const now = Date.now();
     const recent = rendererFailures.current.filter(time => now - time < 60000);
     rendererFailures.current = [...recent, now];

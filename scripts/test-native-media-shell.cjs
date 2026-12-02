@@ -58,6 +58,7 @@ function shell(options = {}) {
       if (name === './src/theme-cache') return { readThemeCache: () => ({ default: { colors: { primary: '#123456' } } }) };
       if (name === './src/config') return { API_URL: 'https://api.example.test/api/v1' };
       if (name === './src/app-update') return { useAppUpdates: () => ({ state: { status: 'allowed' } }) };
+      if (name === './src/diagnostics-runtime') return { startDiagnostics: () => () => {} };
       if (name === './src/app-update-screen') return { AppUpdateScreen: 'AppUpdateScreen' };
       if (name === './src/incoming-call-screen') return { IncomingCallScreen: 'IncomingCallScreen', useIncomingCall: () => incomingState };
       if (name === './api/support') return { SUPPORT_CATEGORIES: [], SUPPORT_STATUSES: [] };

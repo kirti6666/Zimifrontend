@@ -1,6 +1,7 @@
 import { API_CONFIGURATION_ERROR, API_URL } from "../config";
 import { getAppUpdateHeaders, notifyAppUpdate } from "../app-update-events";
 import { getInstallationId } from "../installation";
+import { diagnosticApiAction, reportDiagnosticError, retireDiagnosticError } from "../diagnostics";
 import {
   expireSession, getSessionVersion, getSessionSnapshot, getToken,
   isSessionTokens, rotateSessionTokens, SessionStorageError,
@@ -134,7 +135,7 @@ function responseError(response: Response, body: unknown): ApiError {
   return new ApiError(message, response.status, code, retryDelay(response, body), requiredCoins, rejection);
 }
 
-async function exchange<T>(method: Method, path: string, body?: unknown, token?: string | null): Promise<T> {
+async function exchange<T>(method: Method, path: string, body?: unknown, token?: string | null, ownerGeneration?: number): Promise<T> {
   if (API_CONFIGURATION_ERROR) throw new ApiError(API_CONFIGURATION_ERROR, 0, "API_CONFIGURATION");
   if (!path.startsWith("/") || path.startsWith("//") || /[\r\n]/.test(path)) {
     throw new ApiError("The request address is invalid.", 0, "INVALID_REQUEST");
@@ -185,11 +186,16 @@ async function exchange<T>(method: Method, path: string, body?: unknown, token?:
     ]);
   } catch (error) {
     if (error instanceof ApiError) {
+      if (ownerGeneration !== undefined && ownerGeneration !== getSessionVersion()) retireDiagnosticError(error);
+      else if (token && !path.startsWith("/diagnostics/") && !path.startsWith("/auth/")) reportDiagnosticError(error, diagnosticApiAction(method, path));
       if (error.code === "NETWORK_ERROR" || error.code === "REQUEST_TIMEOUT") publishConnection(false, attempt);
       throw error;
     }
     publishConnection(false, attempt);
-    throw new ApiError(NETWORK_MESSAGE, 0, "NETWORK_ERROR");
+    const failure = new ApiError(NETWORK_MESSAGE, 0, "NETWORK_ERROR");
+    if (ownerGeneration !== undefined && ownerGeneration !== getSessionVersion()) retireDiagnosticError(failure);
+    else if (token && !path.startsWith("/diagnostics/") && !path.startsWith("/auth/")) reportDiagnosticError(failure, diagnosticApiAction(method, path));
+    throw failure;
   } finally { clearTimeout(timer); }
 }
 
@@ -241,7 +247,7 @@ export async function request<T>(method: Method, path: string, body?: unknown, o
     if (!session) throw new ApiError(SESSION_MESSAGE, 401, "SESSION_EXPIRED");
     let token = session.accessToken;
     try {
-      const data = await exchange<T>(method, path, body, token);
+      const data = await exchange<T>(method, path, body, token, expected);
       if (getSessionVersion() !== expected) throw changedSession();
       return data;
     } catch (error) {
@@ -253,7 +259,7 @@ export async function request<T>(method: Method, path: string, body?: unknown, o
     }
     try {
       if (getSessionVersion() !== expected) throw changedSession();
-      const data = await exchange<T>(method, path, body, token);
+      const data = await exchange<T>(method, path, body, token, expected);
       if (getSessionVersion() !== expected) throw changedSession();
       return data;
     } catch (error) {

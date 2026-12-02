@@ -147,6 +147,7 @@ function harness(initialAppState = 'active', initialLink = null, liveStreaming =
       if (id === './src/incoming-call-screen') return incomingScreenModule;
       if (id === './src/config') return { API_URL: 'https://api.example.test/api/v1' };
       if (id === './src/app-update') return { useAppUpdates: () => ({ state: overrides.appUpdatesState ?? { status: 'allowed' }, check: () => {}, update: () => {} }) };
+      if (id === './src/diagnostics-runtime') return { startDiagnostics: () => () => {} };
       if (id === './src/app-update-screen') return { AppUpdateScreen: 'AppUpdateScreen' };
       if (id === './src/native-media/camera-test') return { NATIVE_CAMERA_TEST: false, NativeCameraTest: 'NativeCameraTest' };
       if (id === './src/native-media/view') return { NATIVE_MEDIA_ENABLED: false, NativeMediaLayer: 'NativeMediaLayer' };
@@ -901,6 +902,26 @@ test('disabled streaming ignores room events and cleans up delayed queue calls w
   h.live[0].onEvent({ type: 'gift.received', data: { gift: 'rose', coins: 10, from: 'member' } });
   assert.equal(h.find('gift.received').length, 1);
   h.bridge.close();
+});
+
+test('diagnostic bridge accepts fixed runtime codes and reports malformed background data once', async () => {
+  const h = harness(), events = [], diagnostics = h.load('src/diagnostics.ts');
+  const stop = diagnostics.installDiagnosticSink(event => events.push(plain(event)));
+  try {
+    const valid = { type: 'diagnostics.event', data: { code: 'WEB_JS_ERROR', screen: 'settings' } };
+    assert.ok(h.webMessages.parseWebMessage(JSON.stringify(valid))); h.bridge.handle(valid);
+    for (const data of [{ code: 'FORGED' }, { code: 'WEB_JS_ERROR', message: 'private' }, { code: 'WEB_JS_ERROR', userId: 'other' }, { code: 'WEB_JS_ERROR', screen: 'https://private' }]) {
+      assert.equal(h.webMessages.parseWebMessage(JSON.stringify({ type: 'diagnostics.event', data })), null);
+      h.bridge.handle({ type: 'diagnostics.event', data });
+    }
+    assert.deepEqual(events, [{ category: 'runtime', severity: 'error', code: 'WEB_JS_ERROR', action: 'web.runtime', screen: 'settings' }]);
+    await h.session.setSessionTokens(tokenPair());
+    h.overrides.callHistory = () => { throw new h.ApiError('Malformed private response', 502, 'INVALID_RESPONSE'); };
+    h.bridge.handle({ type: 'data.reload', data: {} }); await settle();
+    assert.equal(events.length, 2, 'The resource and aggregate report the same error only once');
+    assert.equal(events[1].action, 'calls.load'); assert.equal(events[1].code, 'INVALID_RESPONSE');
+    assert.doesNotMatch(JSON.stringify(events), /private/);
+  } finally { stop(); h.bridge.close(); }
 });
 
 test('connection status follows the current WebView and retry never reloads account data', async () => {
