@@ -15,7 +15,7 @@ function fixture(){
  const events=[],calls=[],overrides={},timers=new Map(),modules=new Map(),state={key:'owner:session1:document1',available:true,foreground:true};let timerId=0,changes=0;
  const defaults={officialChat:()=>data,readOfficialChat:()=>({official:{...summary,unread:0},read:true})};
  const api=new Proxy({},{get:(_,name)=>(...args)=>{calls.push({name,args});return Promise.resolve().then(()=>(overrides[name]||defaults[name])(...args));}});
- function load(relative){const file=path.resolve(root,relative);if(modules.has(file))return modules.get(file).exports;const module={exports:{}};modules.set(file,module);const source=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;const requireMock=name=>name==='./api/client'||name==='./client'?{ApiError,errorMessage:error=>error.message||'Please try again.'}:load(path.relative(root,path.resolve(path.dirname(file),name+'.ts')));vm.runInNewContext(source,{module,exports:module.exports,require:requireMock,console,URL,Date,setTimeout:(fn,ms)=>{timers.set(++timerId,{fn,ms});return timerId;},clearTimeout:id=>timers.delete(id)});return module.exports;}
+ function load(relative){const file=path.resolve(root,relative);if(modules.has(file))return modules.get(file).exports;const module={exports:{}};modules.set(file,module);const source=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;const requireMock=name=>name==='react-native'?{NativeModules:{},Platform:{OS:'android'}}:name==='./api/client'||name==='./client'?{ApiError,errorMessage:error=>error.message||'Please try again.'}:load(path.relative(root,path.resolve(path.dirname(file),name+'.ts')));vm.runInNewContext(source,{module,exports:module.exports,require:requireMock,console,URL,Date,setTimeout:(fn,ms)=>{timers.set(++timerId,{fn,ms});return timerId;},clearTimeout:id=>timers.delete(id)});return module.exports;}
  const bridge=load('src/official-bridge.ts').createOfficialBridge({api,emit:event=>events.push(plain(event)),snapshot:()=>({...state}),changed:()=>changes++});
  return{bridge,state,events,calls,overrides,timers,load,count:name=>calls.filter(call=>call.name===name).length,find:type=>events.filter(event=>event.type===type),changes:()=>changes};
 }
@@ -40,6 +40,15 @@ test('verified legacy identities normalize to read-only while messages stay anno
  for(const change of [{name:'Bingo Live Official'},{id},{verified:false},{official:false},{canSend:false,supportEnabled:false,readOnly:undefined},{unreadCount:-1},{before:id},{messages:[note,note]},{messages:[{...note,senderType:'user'}]},{messages:[{...note,kind:'support',id:'support:'+id}]},{messages:[{...note,senderType:'official',kind:'support',id:'support:'+id}]}])assert.throws(()=>a.officialChatFrom({...wireData,...change}),/could not be verified/);
  assert.throws(()=>a.officialChatSummaryFrom({...summary,lastMessage:{...note,kind:'support',id:'support:'+id}}),/could not be verified/);
  assert.throws(()=>a.officialReadFrom({official:summary}),/could not be verified/);
+});
+
+test('approved-host audience metadata stays compatible with Team Chat messages, summaries and notification taps',()=>{
+ const h=fixture(),a=h.load('src/api/official.ts'),target=h.load('src/notification-target.ts');
+ const approvedNotice={...note,audience:'approved_hosts',announcementType:'announcement',officialChat:true,targetType:'official'};
+ assert.deepEqual(plain(a.officialChatFrom({...wireData,messages:[approvedNotice]})),data,'server audience scoping does not change the installed message contract');
+ assert.deepEqual(plain(a.officialChatSummaryFrom({...summary,canSend:true,lastMessage:approvedNotice})),plain(a.officialChatSummaryFrom({...summary,canSend:true})),'the pinned unread preview accepts approved-host announcements');
+ assert.deepEqual(plain(target.notificationTargetFrom({...approvedNotice,notificationId:id,category:'announcements'})),{targetType:'official',notificationId:id},'a push retains the official destination without needing a person ID');
+ assert.equal(target.notificationPerson({targetType:'official'}),undefined);
 });
 
 test('cursor history and visible read acknowledgments retain exact request correlation',async()=>{
