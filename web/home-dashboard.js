@@ -178,7 +178,7 @@ function profileSearchRecentView(){
   profileSearchScope();if(!profileSearchRecent.length||(S.sq||'').trim()||Home.searchFilter!=='all')return '';
   return `<section class="zh-search-section" aria-labelledby="search-recent-title"><h2 id="search-recent-title">Recent</h2>${profileSearchList(profileSearchRecent)}</section>`;
 }
-function profileSearchFilters(){return `<div class="zh-profile-filters" role="group" aria-label="Availability">${PROFILE_SEARCH_FILTERS.map(([key,label])=>`<button type="button" data-profile-filter="${key}" aria-pressed="${Home.searchFilter===key}" onclick="profileSearchSetFilter('${key}')">${key==='online'?'<i class="zh-profile-filter-dot" aria-hidden="true"></i>':''}${label}</button>`).join('')}</div>`}
+function profileSearchFilters(){return `<div class="zh-profile-filters" role="group" aria-label="Availability">${PROFILE_SEARCH_FILTERS.map(([key,label])=>`<button type="button" data-profile-filter="${key}" aria-pressed="${Home.searchFilter===key}" onclick="profileSearchSetFilter('${key}')"><span>${key==='online'?'<i class="zh-profile-filter-dot" aria-hidden="true"></i>':''}${label}</span></button>`).join('')}</div>`}
 function profileSearchSetFilter(value){
   if(!PROFILE_SEARCH_FILTERS.some(([key])=>key===value)||Home.searchFilter===value)return;
   Home.searchFilter=value;Home.searchRows=[];Home.searchTotal=0;Home.searchPage=1;Home.searchQuery='';
@@ -193,8 +193,8 @@ function profileSearchOpen(id){
   go(profile.serverRole==='host'?'host':'user',domId(id));
 }
 function profileSearchAvatar(profile){
-  const src=imageSrc(profile.avatarUrl),initial=(first(profile.n||'')||'?').charAt(0).toUpperCase(),tone=Math.abs(profile.seed||0)%6;
-  return `<span class="zh-user-avatar is-tone-${tone}" aria-hidden="true">${src?`<img src="${src}" alt="" loading="lazy" decoding="async">`:`<span>${esc(initial)}</span>`}${profile.on?'<i class="is-online"></i>':''}</span>`;
+  const src=imageSrc(profile.avatarUrl);
+  return `<span class="zh-user-avatar" aria-hidden="true">${hi('person-fill',48)}${src?`<img src="${src}" alt="" loading="lazy" decoding="async" onerror="this.remove()">`:''}${profile.on?'<i class="is-online"></i>':''}</span>`;
 }
 function profileSearchRow(profile){
   const id=domId(profile.id),name=esc(profile.n);

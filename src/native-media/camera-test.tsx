@@ -1,20 +1,31 @@
 ﻿import { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { mediaDevices, type MediaStream, RTCView } from "react-native-webrtc";
+import { mediaDevices, type MediaStream } from "react-native-webrtc";
 
-import { api } from "../api/endpoints";
 import { createNativeLoopback, type NativeLoopbackStats } from "./loopback";
+import { NativeMediaLayer } from "./view";
+import type { NativeMediaState } from "./controller";
+import type { NativeMediaLayout, VideoSlot } from "./protocol";
 import {
-  applyBeauty, BEAUTY_PROCESSOR, beautyStats, type BeautyStats, configureBeauty, onBeautyStatus,
+  BEAUTY_PROCESSOR, beautyStats, type BeautyStats, onBeautyStatus,
   releaseBeauty, setBeautyEnabled, SELFIE_PROCESSOR, nativeCameraMirroringAvailable,
 } from "../../modules/binzo-media";
 
-/* Development-only native camera/beauty/encoder+decoder loopback. It never
-   creates a backend call or sends media to another account. */
+/* Development-only offline native camera/encoder+decoder loopback. No backend,
+   account, license, signaling service, STUN or TURN is used. Microphone audio
+   is decoded only by the local peer at volume zero, without playback or storage. */
 export const NATIVE_CAMERA_TEST = typeof __DEV__ !== "undefined" && __DEV__ && process.env.EXPO_PUBLIC_NATIVE_CAMERA_TEST === "1";
 
 const CAMERA = { facingMode: "user", width: 1920, height: 1440, frameRate: 30 } as const;
-const SKIN = [["setSmoothing", [0.6]], ["setWhitening", [0.3]], ["setRosiness", [0.15]], ["setClarity", [0.2]]] as const;
+
+export function nativeCameraTestLayout(width: number, height: number, local: boolean, remote: boolean, expanded: boolean): NativeMediaLayout {
+  const stage = { x: 0, y: 0, width, height, radius: 0, fit: "cover", layer: "base" } as const;
+  const pip = { x: Math.max(12, width - 124), y: Math.max(240, height - 340), width: 112, height: 160, radius: 12, fit: "cover", layer: "overlay" } as const;
+  const slots: VideoSlot[] = [];
+  if (local) slots.push({ kind: "local", ...(expanded ? stage : pip) });
+  if (remote) slots.push({ kind: "remote", ...(expanded ? pip : stage) });
+  return { width, height, slots, fullScreen: true };
+}
 
 export function NativeCameraTest({ onClose }: { onClose: () => void }) {
   const [stream, setStream] = useState<MediaStream | null>(null);
@@ -23,8 +34,11 @@ export function NativeCameraTest({ onClose }: { onClose: () => void }) {
   const [loopStats, setLoopStats] = useState<NativeLoopbackStats | null>(null);
   const [capture, setCapture] = useState("");
   const [message, setMessage] = useState("Starting camera...");
-  const [beautyOn, setBeautyOn] = useState(true);
-  const [license, setLicense] = useState("");
+  const [cameraOn, setCameraOn] = useState(true);
+  const [remoteShown, setRemoteShown] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [size, setSize] = useState({ width: 390, height: 844 });
+  const [rendered, setRendered] = useState({ local: "waiting", remote: "waiting" });
   const streamRef = useRef<MediaStream | null>(null);
 
   useEffect(() => {
@@ -37,24 +51,20 @@ export function NativeCameraTest({ onClose }: { onClose: () => void }) {
     const status = onBeautyStatus(next => { if (!cancelled) setMessage(`Beauty: ${next}`); });
     (async () => {
       try {
-        const opened = await mediaDevices.getUserMedia({ audio: false, video: CAMERA });
+        const opened = await mediaDevices.getUserMedia({ audio: true, video: CAMERA });
         if (cancelled) { opened.getTracks().forEach(track => track.stop()); opened.release(false); return; }
         streamRef.current = opened;
         setStream(opened);
         const track = opened.getVideoTracks()[0];
         const settings = track?.getSettings();
         setCapture(settings ? `${settings.width}x${settings.height} @ ${settings.frameRate}` : "");
-        applyBeauty(SKIN.map(([name, args]) => [name, [...args]]));
-        setBeautyEnabled(true);
+        // Exercise the same raw-frame orientation processor as production when
+        // Beauty is disabled. Offline diagnostics never request an SDK license.
+        setBeautyEnabled(false);
         track?._setVideoEffects([nativeCameraMirroringAvailable ? SELFIE_PROCESSOR : BEAUTY_PROCESSOR]);
-        setMessage("Requesting Android license...");
-        const { licenseToken } = await api.beautyAuthAndroid();
-        if (cancelled) return;
-        configureBeauty(licenseToken);
-        setLicense("Android authorization");
         loopback = createNativeLoopback(opened, next => { if (!cancelled) setRemote(next); });
         await loopback.ready;
-        if (!cancelled) setMessage("Native 1080p loopback running");
+        if (!cancelled) setMessage("Loopback ready; tap Show remote");
       } catch (error) {
         loopback?.stop();
         if (!cancelled) setMessage(`Native benchmark could not start (${failure(error)})`);
@@ -81,6 +91,7 @@ export function NativeCameraTest({ onClose }: { onClose: () => void }) {
               sdkMs: beauty.sdkMs || 0, dropped: beauty.dropped || 0,
             } : null,
             sender: measured?.sender || null, receiver: measured?.receiver || null,
+            audio: measured?.audio || null,
             localRttMs: measured?.localRttMs || 0,
             senderState: measured?.senderState || "new", receiverState: measured?.receiverState || "new",
           })}`);
@@ -103,11 +114,23 @@ export function NativeCameraTest({ onClose }: { onClose: () => void }) {
     };
   }, []);
 
-  const toggle = () => { setBeautyEnabled(!beautyOn); setBeautyOn(!beautyOn); };
+  const toggleCamera = () => {
+    const enabled = !cameraOn;
+    streamRef.current?.getVideoTracks().forEach(track => { track.enabled = enabled; });
+    setCameraOn(enabled);
+  };
+  const layout = nativeCameraTestLayout(size.width, size.height, !!stream && cameraOn, !!remote && remoteShown, expanded);
+  const mediaState: NativeMediaState = {
+    local: stream, remote, hasVideo: !!stream, remoteVideo: !!remote && remoteShown,
+    camera: cameraOn, microphone: true, facing: "user", playbackMuted: true,
+    status: message, quality: "good", beautyStatus: stats?.status || "idle",
+  };
+  const pip = layout.slots.find(slot => slot.layer === "overlay");
   const lines = [
-    "1080p native encode/decode loopback",
+    "Offline member video test",
     message,
-    license,
+    expanded ? "Expanded self / Beauty layout" : "Member self-preview / remote stage",
+    "Local peers only · audio playback muted · Beauty off",
     `capture ${capture || "..."}`,
     stats?.width ? `camera ${stats.cameraWidth}x${stats.cameraHeight} rot ${stats.rotation} -> processed ${stats.width}x${stats.height}` : "processed ...",
     stats?.fps ? `${stats.fps.toFixed(1)} fps / frame ${stats.frameMs?.toFixed(1)} ms / sdk ${stats.sdkMs?.toFixed(1)} ms / dropped ${stats.dropped}` : "",
@@ -116,16 +139,20 @@ export function NativeCameraTest({ onClose }: { onClose: () => void }) {
     loopStats ? `send ${loopStats.sender.width}x${loopStats.sender.height} ${loopStats.sender.fps.toFixed(1)} fps (${loopStats.sender.frames} encoded)` : "sender starting...",
     loopStats ? `receive ${loopStats.receiver.width}x${loopStats.receiver.height} ${loopStats.receiver.fps.toFixed(1)} fps (${loopStats.receiver.frames} decoded)` : "decoder starting...",
     loopStats ? `${loopStats.sender.codec} / local RTT ${loopStats.localRttMs.toFixed(1)} ms` : "",
+    loopStats?.audio ? `audio ${loopStats.audio.packetsSent} sent / ${loopStats.audio.packetsReceived} received / ${loopStats.audio.totalSamplesReceived} samples` : "audio starting...",
+    `render local ${rendered.local} / remote ${rendered.remote}`,
   ].filter(Boolean);
 
   return (
-    <View style={styles.root}>
-      {stream ? <RTCView streamURL={stream.toURL()} objectFit="contain" mirror={!nativeCameraMirroringAvailable} style={StyleSheet.absoluteFill} /> : null}
-      {remote ? <View style={styles.decoder}><RTCView streamURL={remote.toURL()} objectFit="contain" zOrder={1} style={StyleSheet.absoluteFill} /></View> : null}
+    <View style={styles.root} onLayout={event => setSize(event.nativeEvent.layout)}>
+      <NativeMediaLayer state={mediaState} layout={layout} onDimensions={(kind, width, height) => setRendered(previous => ({ ...previous, [kind]: `${width}x${height}` }))} />
       <View style={styles.panel}>{lines.map(line => <Text key={line} style={styles.line}>{line}</Text>)}</View>
+      {pip && <View pointerEvents="none" style={[styles.previewLabel, { left: pip.x, top: pip.y - 24, width: pip.width }]}><Text style={styles.line}>{pip.kind === "local" ? "Self preview" : "Decoded remote"}</Text></View>}
       <View style={styles.actions}>
-        <Pressable onPress={toggle} style={styles.button}><Text style={styles.label}>{beautyOn ? "Beauty off" : "Beauty on"}</Text></Pressable>
-        <Pressable onPress={onClose} style={styles.button}><Text style={styles.label}>Close</Text></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={remoteShown ? "Hide remote" : "Show remote"} accessibilityState={{ disabled: !remote }} disabled={!remote} onPress={() => setRemoteShown(!remoteShown)} style={styles.button}><Text style={styles.label}>{remoteShown ? "Hide remote" : "Show remote"}</Text></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={expanded ? "Member PiP" : "Expand self"} onPress={() => setExpanded(!expanded)} style={styles.button}><Text style={styles.label}>{expanded ? "Member PiP" : "Expand self"}</Text></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={cameraOn ? "Camera off" : "Camera on"} onPress={toggleCamera} style={styles.button}><Text style={styles.label}>{cameraOn ? "Camera off" : "Camera on"}</Text></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={styles.button}><Text style={styles.label}>Close</Text></Pressable>
       </View>
     </View>
   );
@@ -133,10 +160,10 @@ export function NativeCameraTest({ onClose }: { onClose: () => void }) {
 
 const styles = StyleSheet.create({
   root: { ...StyleSheet.absoluteFill, backgroundColor: "#000000" },
-  panel: { position: "absolute", top: 48, left: 12, right: 12, padding: 10, borderRadius: 10, backgroundColor: "#00000099" },
-  line: { color: "#ffffff", fontSize: 12, lineHeight: 18 },
-  decoder: { position: "absolute", width: 112, height: 200, right: 12, bottom: 100, backgroundColor: "#000000" },
-  actions: { position: "absolute", bottom: 40, left: 12, right: 12, flexDirection: "row", justifyContent: "space-between" },
-  button: { paddingHorizontal: 18, paddingVertical: 10, borderRadius: 10, backgroundColor: "#ffffffdd" },
+  panel: { position: "absolute", top: 32, left: 12, right: 12, padding: 8, borderRadius: 10, backgroundColor: "#00000099" },
+  line: { color: "#ffffff", fontSize: 11, lineHeight: 16 },
+  previewLabel: { position: "absolute", padding: 3, backgroundColor: "#00000099" },
+  actions: { position: "absolute", bottom: 40, left: 12, right: 12, flexDirection: "row", flexWrap: "wrap", gap: 8, justifyContent: "space-between" },
+  button: { minWidth: "45%", paddingHorizontal: 12, paddingVertical: 12, borderRadius: 10, backgroundColor: "#ffffffdd", alignItems: "center" },
   label: { color: "#101012", fontWeight: "700", fontSize: 14 },
 });

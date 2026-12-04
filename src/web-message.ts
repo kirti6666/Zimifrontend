@@ -204,6 +204,7 @@ export function parseWebMessage(raw: string): WebMessage | null {
     case "agency.verify": case "agency.join": valid = typeof d.agencyCode === "string" && (message.type === "agency.join" ? /^BINZO[A-Z0-9]{10}$/ : /^[A-Z0-9]{6,32}$/).test(d.agencyCode) && Number.isSafeInteger(d.requestId) && Number(d.requestId) > 0 && Object.keys(d).every(key => ["agencyCode", "requestId"].includes(key)); break;
     case "verification.submit": valid = (d.bio === undefined || text(d.bio, 2000)) && (d.langs === undefined || strings(d.langs, 20)); break;
     case "presence.set": valid = boolean(d.online) && boolean(d.visible); break;
+    case "presence.watch": valid = Array.isArray(d.ids) && d.ids.length <= 50 && d.ids.every(supportId) && supportKeys(d, ["ids"]); break;
     case "presence.duringCalls": valid = boolean(d.on); break;
     case "host.callStatus.load": valid = Object.keys(d).length === 0; break;
     case "host.callRate.save": valid = Number.isSafeInteger(d.rateCoinsPerMinute) && Number(d.rateCoinsPerMinute) >= 1 && Number(d.rateCoinsPerMinute) <= 1000000 && Number.isSafeInteger(d.requestId) && Number(d.requestId) > 0 && Object.keys(d).every(key => ["rateCoinsPerMinute", "requestId"].includes(key)); break;
@@ -230,6 +231,7 @@ export function parseWebMessage(raw: string): WebMessage | null {
     case "call.invitation.connect": valid = identifier(d.id) && Number.isSafeInteger(d.requestId) && Number(d.requestId) > 0 && giftAmount(d.expectedCoinsPerMinute) && Number(d.expectedCoinsPerMinute) <= 1_000_000 && giftAmount(d.expectedEntryFeeCoins) && Number(d.expectedEntryFeeCoins) <= 1_000_000 && Object.keys(d).every(key => ["id", "requestId", "expectedCoinsPerMinute", "expectedEntryFeeCoins"].includes(key)); break;
     case "call.invitation.dismiss": valid = identifier(d.id) && Number.isSafeInteger(d.requestId) && Number(d.requestId) > 0 && Object.keys(d).every(key => ["id", "requestId"].includes(key)); break;
     case "call.topup.hold": case "call.topup.review": valid = identifier(d.callId) && Number.isSafeInteger(d.requestId) && Number(d.requestId) > 0 && Object.keys(d).every(key => ["callId", "requestId"].includes(key)); break;
+    case "call.ringing": valid = typeof d.callId === "string" && /^[a-f\d]{24}$/i.test(d.callId) && Object.keys(d).every(key => key === "callId"); break;
     case "call.accept": case "call.decline": case "verify.accept": case "verify.end": valid = identifier(d.callId); break;
     case "call.targets.load": valid = identifier(d.callId) && Object.keys(d).every(key => key === "callId"); break;
     case "call.targets.set": valid = identifier(d.callId) && (d.giftId === null || identifier(d.giftId)) &&

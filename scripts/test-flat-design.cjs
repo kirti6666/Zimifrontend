@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright');
-const { ROUND, STRAIGHT, CHAT_CORNERS } = require('./flat-corners.cjs');
+const { ROUND, STRAIGHT, CHAT_CORNERS, REFERENCE_CORNERS } = require('./flat-corners.cjs');
 const root = path.resolve(__dirname, '..');
 const account = { user: { id:'507f1f77bcf86cd799439001', name:'Asha Sharma', role:'sender', serverRole:'user', hostStatus:'none', isVerifiedHost:false, isPhoneVerified:true, city:'Pune' }, verification:'none', requiresOnboarding:false };
 const settings = { profile:{...account.user,bio:'Here for good conversations.',languages:['Hindi','English'],maskedPhone:'+91 *******3210'},stats:{fans:17,following:5,giftsSent:4,giftsReceived:9},standing:{},preferences:{pushNotifications:false,matchCategory:null},privacy:{discoverable:true,showActivity:true,allowRequests:false},categories:['Music','Talk'],capabilities:{pushNotifications:false} };
@@ -29,7 +29,7 @@ async function audit(page,label){
     });
     const reference=document.querySelector('.zw-coins.zw-reference');
     return {wrong,canvas:getComputedStyle(document.querySelector('.app')).backgroundColor,overflow:document.documentElement.scrollWidth>innerWidth+1,coinMode:document.documentElement.classList.contains('zw-app'),reference:reference?{card:getComputedStyle(reference.querySelector('.zw-packs>button')).borderRadius,price:getComputedStyle(reference.querySelector('.zw-packs>button>b')).borderRadius,cta:getComputedStyle(reference.querySelector('.zw-buy')).borderRadius}:null};
-  },{round:ROUND,straight:STRAIGHT,chatCorners:CHAT_CORNERS});
+  },{round:ROUND,straight:STRAIGHT,chatCorners:[...CHAT_CORNERS,...REFERENCE_CORNERS]});
   assert.deepEqual(state.wrong,[],`${label}: flat corners, scoped reference geometry, and no shadows`);
   assert.equal(state.coinMode,!!state.reference,`${label}: coin layout class belongs only to the coin page`);
   assert.equal(state.canvas,'rgb(255, 255, 255)',`${label}: active light theme is retained on every page`);
@@ -88,12 +88,13 @@ async function audit(page,label){
     }
     await page.setViewportSize({width:390,height:844});
     await navigate(page,'settings');
-    assert.deepEqual(await page.locator('.zb-back').evaluate(el=>{const c=getComputedStyle(el);return [c.borderRadius,c.borderTopWidth,c.borderTopStyle]}),['999px','1px','solid'],'Back is a circle that keeps its 1px border');
+    assert.equal(await page.locator('.zp-simple-settings .zb-back,.zp-simple-header').count(),0,'The root Settings reference has no Back button or empty header');
     assert.equal(await page.locator('.zp-summary-avatar').evaluate(el=>getComputedStyle(el).borderRadius),'999px','Avatars are round');
-    assert.equal(await page.locator('.zp-wallet').evaluate(el=>getComputedStyle(el).borderRadius),'10px','Cards keep the shared 10px corners');
+    assert.equal(await page.locator('.zp-wallet').evaluate(el=>getComputedStyle(el).borderRadius),'12px','Settings uses its scoped reference card corners');
     await page.getByRole('button',{name:'Privacy & Terms',exact:true}).click();
     const privacyMenu=page.locator('.zp-settings-detail-page');
     await privacyMenu.getByRole('heading',{name:'Privacy & Terms',exact:true}).waitFor();
+    assert.deepEqual(await privacyMenu.locator('.zb-back').evaluate(el=>{const c=getComputedStyle(el);return [c.borderRadius,c.borderTopWidth,c.borderTopStyle]}),['999px','1px','solid'],'Detail-page Back keeps the standard bordered circle');
     assert.equal(await page.locator('#zp-dialog').count(),0,'Settings drilldowns are pages, not dialogs');
     await privacyMenu.getByRole('button',{name:/Privacy & Blocked Users/}).click();
     await privacyMenu.getByRole('heading',{name:'Privacy & Blocked Users',exact:true}).waitFor();

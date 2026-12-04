@@ -318,7 +318,7 @@ function zrReceiveGift(d){
   Room.lastGift=eventGift;
   Room.received+=coins;let p=Room.supporters.find(x=>x.id===userId);if(p)p.coins+=coins;else Room.supporters.push({id:userId,name,coins,avatarUrl:d.senderAvatarUrl||d.sender?.avatarUrl,gender:d.senderGender||d.sender?.gender});Room.supporters.sort((a,b)=>b.coins-a.coins);
   if(zrIsCall()){S.rmsgs.push(['gift',name,`sent ${eventGift.emoji} ${eventGift.giftName}`]);if(S.v==='hcall'){S.earned=(S.earned||0)+coins;S.recvN=(S.recvN||0)+1;S.gifted=(S.gifted||0)+coins}}
-  if(S.v==='hcall'&&userId!=='you'&&typeof hsReceiveGift==='function')hsReceiveGift(d);
+  if(DEMO&&S.v==='hcall'&&userId!=='you'&&typeof hsReceiveGift==='function')hsReceiveGift(d);
   // Both participants replace the old presentation on each new committed call
   // receipt. Ordinary/legacy room receipts keep their existing ordered queue.
   if(!d.idempotencyKey||!CallGiftPlayback.confirm(d.idempotencyKey,String(id||d.idempotencyKey),{gift:eventGift,media:giftMotionUrl(eventGift.giftName,eventGift.mediaUrl),durationMs:eventGift.durationMs}))zrStartGiftMotion(eventGift,id,zrIsCall()&&d.scope==='call');

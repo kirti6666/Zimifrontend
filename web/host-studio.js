@@ -3,7 +3,7 @@
 const HostStudio = {
   sheet: '', goal: 1000000, goalDraft: null, giftId: '', giftName: '', giftCount: 10, giftScroll: 0,
   receivedCoins: 0, received: Object.create(null), giftNames: Object.create(null),
-  receipts: new Set(), lastView: '', accountId: '', focus: '', opener: null, mounted: null, openedAt: 0
+  receipts: new Set(), progressCallId: '', authoritative: false, lastView: '', accountId: '', focus: '', opener: null, mounted: null, openedAt: 0
 };
 /* Mission presets and limits follow the Mission sheet reference (the server accepts up to 1,000,000,000). */
 const HS_GOALS = [5000, 10000, 20000, 50000, 100000, 200000, 500000, 1000000];
@@ -98,7 +98,7 @@ function hsPaintSheet() {
 function hsSetGoal(value, focus = `goal-${value}`) {
   value = Number(value);
   if (!hsAllowed() || !hsGoalValid(value)) return;
-  HostStudio.goal = value; HostStudio.goalDraft = null; HostStudio.focus = focus; hsPaintSheet();
+  HostStudio.goal = value; HostStudio.goalDraft = null; HostStudio.focus = focus; window.ctTargetChanged?.(); hsPaintSheet();
 }
 /* − and + move the goal by 10,000 within its limits, starting from what the host typed. */
 function hsStepGoal(direction) {
@@ -112,7 +112,7 @@ function hsGoalInput(input) {
   if (!hsAllowed() || HostStudio.sheet !== 'mission') return;
   const typed = hsDigits(input.value), valid = hsGoalValid(typed);
   HostStudio.goalDraft = input.value;
-  if (valid) HostStudio.goal = typed;
+  if (valid && HostStudio.goal !== typed) { HostStudio.goal = typed; window.ctTargetChanged?.(); }
   const sheet = input.closest('.hs-sheet'), next = document.createElement('div');
   next.innerHTML = hsMissionBody();
   for (const selector of ['.hs-goals', '.hs-mission-card']) {
@@ -136,13 +136,14 @@ function hsChooseGift(id, open = false) {
   const chosen = hsCatalog().find(gift => gift.id === id);
   if (!hsAllowed() || !chosen) return;
   HostStudio.giftId = id; HostStudio.giftName = chosen.name;
+  window.ctTargetChanged?.();
   if (open) { hsOpenSheet('gift-target'); HostStudio.focus = `gift-${id}`; hsAfter(); }
   else { HostStudio.focus = `gift-${id}`; hsPaintSheet(); }
 }
 function hsSetGiftCount(value, focus = `count-${value}`) {
   value = Number(value);
   if (!hsAllowed() || !Number.isInteger(value) || value < 1 || value > HS_COUNT_MAX) return;
-  HostStudio.giftCount = value; HostStudio.focus = focus; hsPaintSheet();
+  HostStudio.giftCount = value; HostStudio.focus = focus; window.ctTargetChanged?.(); hsPaintSheet();
 }
 /* At a limit the pressed button disables, so focus moves to the other one. */
 function hsStepGiftCount(direction) {
@@ -270,12 +271,28 @@ function hsGiftRail() {
 }
 function hsPaintTargets() {
   document.querySelectorAll('.hs-targets').forEach(node => { node.outerHTML = hsTargets(); });
+  // Refresh only the read-only progress in an open sheet; keep its input,
+  // caret, chosen gift and scroll position intact while receipts arrive.
+  const mission = document.querySelector('.hs-sheet .hs-mission-card');
+  if (mission) {
+    const next = document.createElement('div'); next.innerHTML = hsMissionBody();
+    mission.replaceWith(next.querySelector('.hs-mission-card'));
+  }
+  const summary = document.querySelector('.hs-sheet .hs-summary-copy small');
+  if (summary) summary.textContent = `${n(hsGiftProgress())} of ${n(HostStudio.giftCount)} received`;
 }
-/* Called only after the room has accepted and deduplicated the receipt. The small
-   second guard keeps session progress stable if a caller switches and room state resets. */
+/* Legacy servers relay host counters. Keep that fallback scoped to committed
+   receipts, independently of whether an animation/call screen is visible. New
+   servers supply absolute receipt-derived counters and never apply this delta. */
 function hsReceiveGift(data) {
-  if (S.v !== 'hcall' || !isApprovedHost()) return;
+  const call = typeof ctActiveCall === 'function' ? ctActiveCall() : null;
+  if (!call?.host || !isApprovedHost() || data.callId !== call.callId || data.scope && data.scope !== 'call') return;
+  const from = data.senderId || data.from?.id || data.from;
+  if (!call.peerId || String(from) !== String(call.peerId)) return;
+  hsEnsureCallProgress(call.callId);
+  if (HostStudio.authoritative) return;
   const receipt = data.id || data._id || data.transactionId;
+  if (!receipt && !DEMO) return;
   if (receipt && HostStudio.receipts.has(receipt)) return;
   if (receipt) HostStudio.receipts.add(receipt);
   const coins = Number(data.totalCoins ?? data.coins ?? data.amount);
@@ -286,10 +303,29 @@ function hsReceiveGift(data) {
   const quantity = Math.max(1, Math.min(100, Math.floor(Number(data.quantity) || 1)));
   if (id) HostStudio.received[id] = (HostStudio.received[id] || 0) + quantity;
   if (name) HostStudio.giftNames[name] = (HostStudio.giftNames[name] || 0) + quantity;
-  hsPaintTargets();
+  hsPaintTargets(); window.ctShareTargets?.();
 }
 function hsResetProgress() {
   HostStudio.receivedCoins = 0; HostStudio.received = Object.create(null); HostStudio.giftNames = Object.create(null); HostStudio.receipts = new Set();
+  HostStudio.progressCallId = ''; HostStudio.authoritative = false;
+}
+function hsEnsureCallProgress(callId) {
+  if (!callId || HostStudio.progressCallId === callId) return;
+  hsResetProgress(); HostStudio.progressCallId = callId;
+}
+function hsApplyTargetSnapshot(data, preserveSelection) {
+  hsEnsureCallProgress(data.callId);
+  const authoritative = data.progressSource === 'receipts';
+  if (authoritative || !HostStudio.receipts.size && !HostStudio.receivedCoins) {
+    HostStudio.authoritative = authoritative;
+    HostStudio.receivedCoins = data.earnedCoins;
+    if (data.gift?.id) HostStudio.received[data.gift.id] = data.giftProgress;
+    if (data.gift?.name) HostStudio.giftNames[data.gift.name] = data.giftProgress;
+  }
+  if (!preserveSelection) {
+    HostStudio.goal = data.goalCoins; HostStudio.giftCount = data.giftCount;
+    HostStudio.giftId = data.gift?.id || ''; HostStudio.giftName = data.gift?.name || '';
+  }
 }
 function hsReset() {
   window.ZimiBeauty?.compare?.(false);
@@ -332,8 +368,8 @@ document.addEventListener('keydown', event => {
 });
 document.addEventListener('aurora:navigate', () => {
   window.ZimiBeauty?.compare?.(false);
-  const entered = S.v === 'hcall' && HostStudio.lastView !== 'hcall';
-  if (entered) { hsResetProgress(); hsPaintTargets(); }
+  const entered = S.v === 'hcall' && HostStudio.progressCallId !== (S.callId || S.caller?.callId);
+  if (entered) { hsEnsureCallProgress(S.callId || S.caller?.callId); hsPaintTargets(); }
   HostStudio.lastView = S.v; HostStudio.sheet = ''; HostStudio.focus = ''; HostStudio.mounted = null;
   // Each call starts from the live catalog: a target gift archived or replaced
   // while the host stayed online would never match the member's gifts, and the
@@ -347,6 +383,7 @@ Native.on('data.catalog', () => {
   if (HostStudio.sheet === 'gift-target' && S.v === 'setup') r();
 });
 Native.on('operation.error', data => { if (data.action === 'catalog.load' && HostStudio.sheet === 'gift-target' && S.v === 'setup') r(); });
+Native.on('gift.received', hsReceiveGift);
 Native.on('session', data => { if (HostStudio.accountId !== data.user?.id) { hsReset(); HostStudio.accountId = data.user?.id || ''; } });
 ['session.none', 'session.expired'].forEach(type => Native.on(type, () => { hsReset(); HostStudio.accountId = ''; }));
 const hsScreen = document.getElementById('screen');

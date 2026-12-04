@@ -127,7 +127,7 @@ const feed=(hosts=creators.slice(0,5),page=1,total=hosts.length,limit=20)=>({hos
   for(const width of [320,390,600]){
    await page.setViewportSize({width,height:844});
    const layout=await page.locator('.zh-user-row').evaluateAll(rows=>rows.map(row=>{const box=row.getBoundingClientRect(),avatar=row.querySelector('.zh-user-avatar').getBoundingClientRect();return {fits:box.left>=0&&box.right<=innerWidth&&row.scrollWidth<=row.clientWidth+1,height:Math.round(box.height),avatar:Math.round(avatar.width),round:getComputedStyle(row.querySelector('.zh-user-avatar')).borderRadius,buttons:row.querySelectorAll('button').length}}));
-   assert.equal(layout.every(row=>row.fits&&row.height===68&&row.avatar===52&&row.round==='999px'&&row.buttons===1),true,'Reference Search rows fit '+width+'px');
+   assert.equal(layout.every(row=>row.fits&&row.height===62&&row.avatar===48&&row.round==='999px'&&row.buttons===1),true,'Reference Search rows fit '+width+'px');
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,'Search never overflows at '+width+'px');
   }
   await page.setViewportSize({width:390,height:844});

@@ -108,6 +108,8 @@ export function createNativeMedia(
   });
   let retiring: Promise<void> = Promise.resolve(), mutations: Promise<unknown> = Promise.resolve();
   let session: Session | null = null, expectedCall: string | null = null, handoffCall: string | null = null;
+  let expectedCallKind: "incoming" | "outgoing" | "verification" | null = null;
+  const incomingCalls = new Map<string, number>();
   let earlySignals: Signal[] = [], beautyWanted = false, settings: BeautyCommand[] = [];
   let callService: { id: string; video: boolean; lease: string; ready: Promise<void> } | null = null;
   let beautyRequest: Promise<void> | null = null, beautyRevision = 0, beautyConfigured = false, beautyNeedsReset = false, processorTrack: MediaStreamTrack | null = null;
@@ -184,7 +186,7 @@ export function createNativeMedia(
     releaseCallService();
     disposePeer();
     const pendingCapture = capture;
-    expectedCall = handoffCall = null; earlySignals = []; capture = null; beautyRequest = null; processorTrack = null; beautyConfigured = false; beautyNeedsReset = false;
+    expectedCall = handoffCall = null; expectedCallKind = null; earlySignals = []; capture = null; beautyRequest = null; processorTrack = null; beautyConfigured = false; beautyNeedsReset = false;
     const local = state.local;
     local?.getTracks().forEach(track => { track.enabled = false; track.onended = null; });
     setBeautyEnabled(false);
@@ -695,7 +697,7 @@ export function createNativeMedia(
     if (!callId || !peerId) throw new Error("The call participant could not be identified. Please try again.");
     if (session?.id === callId) { resumeConnection(session); return session.started; }
     disposePeer();
-    handoffCall = null; expectedCall = callId;
+    handoffCall = null; expectedCall = callId; expectedCallKind = data.initiator ? "outgoing" : "incoming"; incomingCalls.delete(callId);
     const current: Session = {
       id: callId, peerId, initiator: !!data.initiator, voice: !!data.voice, version: generation,
       pc: null, pending: earlySignals.filter(signal => signal.callId === callId), candidates: [], queue: Promise.resolve(), started: null,
@@ -816,7 +818,7 @@ export function createNativeMedia(
         prefetchIceServers();
         if (session) break;
         const callId = String(data.callId || ""), version = generation;
-        expectedCall = callId;
+        expectedCall = callId; expectedCallKind = "outgoing";
         // Outgoing calls already have a permissioned preview. Protect it while
         // ringing, rather than trying to start a service after a hidden app's
         // remote peer answers. Incoming pushes never enter this path.
@@ -830,21 +832,46 @@ export function createNativeMedia(
         }
         break;
       }
-      case "call.incoming": case "verify.incoming":
+      case "call.incoming": {
         prefetchIceServers();
-        if (!session) expectedCall = String(data.callId || "");
+        // Incoming lists include callers that the web has only queued. Neither
+        // their arrival nor their terminal event may own another call's capture.
+        const callId = typeof data.callId === "string" ? data.callId : "";
+        const deadline = typeof data.expiresAt === "string" ? Date.parse(data.expiresAt) : Date.now() + 180000;
+        for (const [id, until] of incomingCalls) if (until <= Date.now()) incomingCalls.delete(id);
+        if (/^[a-zA-Z0-9_-]{1,128}$/.test(callId) && Number.isFinite(deadline) && deadline > Date.now()) {
+          incomingCalls.set(callId, Math.min(deadline, Date.now() + 180000));
+          if (incomingCalls.size > 128) incomingCalls.delete(incomingCalls.keys().next().value!);
+        }
+        break;
+      }
+      case "call.ringing": {
+        const callId = typeof data.callId === "string" ? data.callId : "";
+        // This is presentation only, never acceptance. A parsed web selection
+        // must name a still-live authenticated incoming event. Outgoing and
+        // connected calls retain ownership even while a waiting banner shows.
+        if (!session && (!expectedCall || expectedCallKind === "incoming") && (incomingCalls.get(callId) ?? 0) > Date.now()) {
+          expectedCall = callId; expectedCallKind = "incoming";
+          earlySignals = earlySignals.filter(signal => signal.callId === callId);
+        }
+        break;
+      }
+      case "verify.incoming":
+        prefetchIceServers();
+        if (!session && !expectedCall) { expectedCall = String(data.callId || ""); expectedCallKind = "verification"; }
         break;
       case "call.ended": case "verify.ended": {
+        incomingCalls.delete(String(data.callId || ""));
         if (handoffCall && handoffCall === data.callId) {
           handoffCall = null;
           if (session?.id === data.callId) { disposePeer(); publish({ remote: null, quality: "good" }); }
         } else if (session?.id === data.callId || !session && expectedCall === data.callId) stop();
         break;
       }
-      case "call.failed": if (!session || !data.callId || session.id === data.callId) stop(); break;
+      case "call.failed": if (!data.callId || session?.id === data.callId || !session && expectedCall === data.callId) stop(); break;
       // TURN credentials name the signed-in account.
-      case "session.none": case "session.expired": forgetIceServers(); stop(); break;
-      case "session": case "auth.ok": forgetIceServers(); break;
+      case "session.none": case "session.expired": incomingCalls.clear(); forgetIceServers(); stop(); break;
+      case "session": case "auth.ok": incomingCalls.clear(); forgetIceServers(); break;
       case "operation.error":
         if (data.action === "rtc.signal" && session?.pc && !connected(session.pc)) recover(session);
         break;

@@ -1,25 +1,30 @@
 /* Reference composition with semantic palette tokens, never fixed brand colors. */
 .zh-home.zh-dashboard{display:block;width:100%;max-width:840px;margin:0 auto;padding:12px 18px 36px;color:var(--ink)}
-.zh-home.zh-search{display:block;padding:0 16px 28px}
+.zh-home.zh-search{--search-online:#22c55e;display:block;padding:0 16px 28px}
 .zh-home-title{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 /* One open, unboxed directory for both public User and Host profiles. */
-.zh-profile-filters{display:flex;align-items:center;gap:8px;padding:0;margin:0 0 20px;background:transparent}
-.zh-profile-filters>button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-width:60px;min-height:44px;padding:0 16px;border:0;background:var(--raised);color:var(--ink);font-size:calc(12px * var(--theme-font-scale,1));font-weight:600}
-.zh-profile-filters>button[aria-pressed="true"]{background:var(--ink);color:var(--canvas)}
-.zh-profile-filter-dot{width:7px;height:7px;flex:none;background:var(--online)}
+.zh-profile-filters{display:flex;align-items:center;gap:8px;padding:0;margin:0 0 13px;background:transparent}
+/* The reference chips are 30px high inside unobtrusive 44px touch targets. */
+.zh-profile-filters>button{display:inline-flex;align-items:center;justify-content:center;min-width:46px;min-height:44px;padding:0;border:0;background:transparent;color:var(--ink);font-size:calc(14px * var(--theme-font-scale,1));font-weight:600}
+.zh-profile-filters>button>span{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:46px;min-height:30px;padding:0 10px;border-radius:7px;background:var(--raised);color:var(--ink)}
+.zh-profile-filters>button[data-profile-filter="online"]>span{min-width:77px}
+.zh-profile-filters>button[aria-pressed="true"]>span{background:var(--ink);color:var(--canvas)}
+.zh-profile-filter-dot{width:6px;height:6px;flex:none;background:var(--search-online)}
 .zh-profile-filters>button:focus-visible{outline:2px solid var(--accent-ink);outline-offset:2px}
 .zh-search-section>h2{margin:0 0 8px;color:var(--ink);font-size:calc(14px * var(--theme-font-scale,1));line-height:20px;font-weight:700;letter-spacing:0}
 #home-search-recent:empty{display:none}
-#home-search-recent:not(:empty){margin-bottom:30px}
+#home-search-recent:not(:empty){margin-bottom:10px}
 .zh-user-list{display:flex;flex-direction:column}
-.zh-user-row{display:flex;align-items:center;min-height:68px;padding:8px 0}
-.zh-user-person{display:flex;align-items:center;flex:1;min-width:0;min-height:52px;gap:12px;padding:0;border:0;text-align:left;background:transparent;color:var(--ink)}
-.zh-user-avatar{position:relative;flex:none;display:grid;place-items:center;width:52px;height:52px;overflow:visible;background:var(--raised);color:var(--ink);font-size:18px;font-weight:700}
-.zh-user-avatar>img{width:100%;height:100%;object-fit:cover;overflow:hidden}
+.zh-user-row{display:flex;align-items:center;min-height:62px;padding:7px 0}
+.zh-user-person{display:flex;align-items:center;flex:1;min-width:0;min-height:48px;gap:12px;padding:0;border:0;text-align:left;background:transparent;color:var(--ink)}
+.zh-user-avatar{position:relative;flex:none;display:grid;place-items:center;width:48px;height:48px;overflow:visible;background:var(--raised);color:color-mix(in srgb,var(--ink) 48%,var(--canvas));font-size:18px;font-weight:600}
+:root[data-theme=dark] .zh-user-avatar{background:color-mix(in srgb,var(--ink) 22%,var(--canvas))}
+.zh-user-avatar>.zi-icon{width:48px;height:48px;fill:currentColor;stroke:none}
+.zh-user-avatar>img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;overflow:hidden}
 .zh-user-avatar>i{position:absolute;bottom:1px;right:1px;width:10px;height:10px;background:var(--muted);border:2px solid var(--canvas)}
-.zh-user-avatar>i.is-online{background:var(--online)}
+.zh-user-avatar>i.is-online{background:var(--search-online)}
 .zh-user-identity{display:flex;flex:1;flex-direction:column;gap:4px;min-width:0}
-.zh-user-identity strong{font-size:calc(14px * var(--theme-font-scale,1));line-height:18px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.zh-user-identity strong{font-size:calc(14px * var(--theme-font-scale,1));line-height:18px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .zh-user-identity small{display:flex;min-width:0;font-size:calc(12px * var(--theme-font-scale,1));line-height:16px;color:var(--muted);white-space:nowrap}
 .zh-user-id{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .zh-user-status{flex:none;white-space:pre}

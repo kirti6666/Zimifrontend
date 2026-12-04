@@ -1,0 +1,72 @@
+/* Real bundled screens, local native responses only; no production accounts. */
+const assert=require('node:assert/strict'),path=require('node:path');
+const {pathToFileURL}=require('node:url'),{chromium}=require('playwright');
+const id=n=>n.toString(16).padStart(24,'0'),root=path.resolve(__dirname,'..');
+const account={user:{id:id(1),name:'Presence tester',role:'sender',serverRole:'user',hostStatus:'none',isPhoneVerified:true},verification:'none',requiresOnboarding:false};
+const host={id:id(2),name:'Connected host',role:'host',serverRole:'host',verified:true,online:false,onlineForCalls:true,availableForCall:true,ratePerMin:10};
+const other={...host,id:id(3),name:'Another host',online:true};
+const receive=(page,type,data={})=>page.evaluate(message=>Native.receive(message),{type,data});
+const last=(page,type)=>page.evaluate(type=>__sent.filter(message=>message.type===type).at(-1)?.data,type);
+const presence=(page,peers,items)=>receive(page,'presence.peers',{ids:peers,items});
+(async()=>{
+  const browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH}:{})}),errors=[];
+  try{
+    const page=await browser.newPage({viewport:{width:390,height:844},reducedMotion:'reduce'});
+    page.on('pageerror',error=>errors.push(error.message));await page.route(/^https?:\/\//,route=>route.abort());
+    await page.addInitScript(()=>{window.__sent=[];window.ReactNativeWebView={postMessage:raw=>__sent.push(JSON.parse(raw))}});
+    await page.goto(pathToFileURL(path.join(root,'assets/aurora.html')).href);
+    await receive(page,'session',account);await receive(page,'wallet.balance',{coins:5000});
+    await receive(page,'data.home',{hosts:[host,other],stage:[],featured:null,total:2,page:1});
+    await page.evaluate(id=>go('host',id),host.id);const request=await last(page,'profile.load');
+    await receive(page,'data.publicProfile',{id:host.id,requestId:request.requestId,profile:{...host,about:'Saved profile',followers:17,followingCount:5}});
+    assert.deepEqual((await last(page,'presence.watch')).ids,[host.id]);
+    assert.equal(await page.locator('.zu-presence').innerText(),'Currently offline','Saved call reachability cannot invent Online');
+    await page.evaluate(()=>{window.__profileHeading=document.querySelector('.zu-page h1')});
+    await presence(page,[host.id],[{id:host.id,online:true}]);assert.equal(await page.locator('.zu-presence').innerText(),'Online');
+    assert.equal(await page.evaluate(()=>document.querySelector('.zu-page h1')===window.__profileHeading),true,'Only the badge changes');
+    await presence(page,[host.id],[{id:host.id,online:false}]);assert.equal(await page.locator('.zu-presence').innerText(),'Currently offline');
+    await receive(page,'data.home',{hosts:[{...host,online:true}],page:1,total:1});assert.equal(await page.locator('.zu-presence').innerText(),'Currently offline','An old discovery snapshot cannot replace a newer presence read');
+    assert.equal(await page.getByRole('button',{name:'Start video call',exact:true}).isEnabled(),true,'Offline presence does not revoke explicit call access');
+    console.log('PASS live profile presence, saved availability isolation and in-place badge update');
+
+    await receive(page,'data.chats',{chats:[host,other].map((user,n)=>({id:id(20+n),user,last:'A conversation',lastAt:new Date().toISOString(),unread:0,canSend:true})),page:1,total:2,unreadCount:0,unreadConversations:0});
+    await page.evaluate(()=>go('chats'));assert.deepEqual((await last(page,'presence.watch')).ids,[host.id,other.id]);
+    await page.evaluate(()=>{window.__inboxRow=document.querySelector('.zc-row')});
+    await presence(page,[host.id,other.id],[{id:host.id,online:true},{id:other.id,online:false}]);
+    assert.equal(await page.locator(`[data-presence-peer="${host.id}"].online`).count(),1);assert.equal(await page.locator(`[data-presence-peer="${other.id}"].online`).count(),0);
+    assert.equal(await page.evaluate(()=>window.__inboxRow===document.querySelector('.zc-row')),true,'Ordinary status changes preserve inbox rows');
+    await page.evaluate(()=>{Chats.onlineOnly=true;zcPaintList()});assert.equal(await page.locator('.zc-presence').count(),1);
+    await presence(page,[host.id,other.id],[{id:host.id,online:false},{id:other.id,online:true}]);
+    assert.equal(await page.locator(`[data-presence-peer="${other.id}"].online`).count(),1,'Online filter follows the current server status');
+    const crowded=Array.from({length:60},(_,n)=>({...host,id:id(300+n),name:'Peer '+n,online:true}));
+    await receive(page,'data.chats',{chats:crowded.map((user,n)=>({id:id(500+n),user,last:'A conversation',lastAt:new Date().toISOString(),unread:0,canSend:true})),page:1,total:60});
+    await page.evaluate(()=>{Chats.onlineOnly=false;zcPaintList()});
+    assert.equal((await last(page,'presence.watch')).ids.length,50);assert.equal((await last(page,'presence.watch')).ids.includes(crowded[59].id),false);
+    await page.locator('#cq').fill('Peer 59');assert.ok((await last(page,'presence.watch')).ids.includes(crowded[59].id),'Searching beyond the original fifty watched rows immediately tracks the visible result');
+    await page.locator('#cq').fill('');
+    await receive(page,'data.chats',{chats:[host,other].map((user,n)=>({id:id(20+n),user,last:'A conversation',lastAt:new Date().toISOString(),unread:0,canSend:true})),page:1,total:2});
+    console.log('PASS live inbox badges and online-only filter');
+
+    await page.evaluate(id=>zcOpen(id),host.id);
+    await receive(page,'data.thread',{with:host.id,canSend:true,messages:Array.from({length:40},(_,n)=>({id:id(100+n),sequence:n+1,mine:true,text:'Message '+n+' keeps history scrollable.',createdAt:new Date(Date.now()-60000+n*1000).toISOString(),status:'sent'}))});
+    await page.locator('#ti').fill('Keep my draft');
+    const before=await page.evaluate(()=>{const input=document.getElementById('ti'),history=document.getElementById('tf');input.focus();input.setSelectionRange(2,8);history.scrollTop=20;window.__composer=input;window.__history=history;window.__message=history.querySelector('.zc-message-row,.zc-text-content');return history.scrollTop});
+    const reads=await page.evaluate(()=>__sent.filter(message=>message.type==='chat.read').length);
+    await presence(page,[host.id],[{id:host.id,online:true}]);assert.match(await page.locator('#zc-thread-status').innerText(),/^Online/);
+    assert.deepEqual(await page.evaluate(()=>{const input=document.getElementById('ti');return {same:input===window.__composer,focus:document.activeElement===input,value:input.value,start:input.selectionStart,end:input.selectionEnd,history:document.getElementById('tf')===window.__history,scroll:document.getElementById('tf').scrollTop}}),{same:true,focus:true,value:'Keep my draft',start:2,end:8,history:true,scroll:before});
+    assert.equal(await page.evaluate(()=>__sent.filter(message=>message.type==='chat.read').length),reads,'Status polling never reads messages');
+    await receive(page,'chat.typing',{from:host.id,typing:true,expiresAt:new Date(Date.now()+6000).toISOString()});
+    await presence(page,[host.id],[{id:host.id,online:false}]);assert.match(await page.locator('#zc-thread-status').innerText(),/^Typing/);
+    await receive(page,'chat.typing',{from:host.id,typing:false});assert.match(await page.locator('#zc-thread-status').innerText(),/^Offline/);
+    await receive(page,'block.saved',{id:host.id,blocked:true});
+    assert.equal((await last(page,'presence.watch')).ids.includes(host.id),false);
+    await presence(page,[host.id],[{id:host.id,online:true}]);assert.equal(await page.locator('.zc-thread-presence').isVisible(),false,'Late pre-block snapshots cannot reveal a blocked peer');
+    await receive(page,'block.saved',{id:host.id,blocked:false});assert.ok((await last(page,'presence.watch')).ids.includes(host.id),'Unblocking requests a fresh authorized status');
+    await presence(page,[host.id],[{id:host.id,online:false}]);assert.match(await page.locator('#zc-thread-status').innerText(),/^Offline/);
+    await presence(page,[host.id],[]);assert.equal(await page.locator('.zc-thread-presence').isVisible(),false);assert.doesNotMatch(await page.locator('#zc-thread-status').innerText(),/Online|Offline/,'Inaccessible peers are unknown, never invented Offline');
+    await page.evaluate(()=>go('home'));assert.deepEqual((await last(page,'presence.watch')).ids,[]);
+    await presence(page,[host.id],[{id:host.id,online:true}]);assert.equal(await page.evaluate(id=>ZimiPeerPresence.status(id),host.id),null,'A late event for an abandoned screen is ignored');
+    await receive(page,'session.none');await presence(page,[host.id],[{id:host.id,online:true}]);assert.equal(await page.evaluate(id=>ZimiPeerPresence.status(id),host.id),null);
+    assert.deepEqual(errors,[]);console.log('PASS thread status preserves composer, history, typing, unread state and privacy');
+  }finally{await browser.close()}
+})().catch(error=>{console.error(error);process.exitCode=1});

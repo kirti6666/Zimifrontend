@@ -309,6 +309,32 @@ call, account or document cannot close the current call. An exhausted local
 media connection ends its own call UI and stops capture even if its server
 event is lost.
 
+## Call gift targets and mission progress
+
+`GET /calls/:id/targets`, `PUT /calls/:id/targets` and socket `call:targets`
+return the same call-scoped snapshot. The host chooses `giftId`, `giftCount`
+and `goalCoins`; `giftProgress` and `earnedCoins` come from committed gift
+receipts for that call. Older clients may still submit these two counters,
+but the backend ignores their values. A free gift adds its quantity to the
+matching gift target and adds zero Coins to the mission. Mission Coins are
+member gift spending, not the host's Diamond earnings or a wallet reward.
+
+Authoritative snapshots include `progressSource: "receipts"`, a positive
+integer `revision`, and `updatedAt`. Both participants receive updates.
+The app rejects older revisions and never adds a local gift event on top
+of an authoritative count. Local receipt counting remains only for older
+servers that do not supply the marker. Changing screens preserves the
+same call's progress; a different call starts a separate count.
+
+Both participants reload on call entry, foreground/reconnect and confirmed
+gift receipt hints. Native `call.targets.result` completes a read/save,
+including an empty target, and `call.targets.error` permits bounded retries
+for transient failures. Replies from another session, call or WebView
+document are retired. Missed target events can therefore recover through
+the authenticated read without replaying gift animations or charges.
+
+Deploy the backend target contract before distributing the updated app.
+
 ## Setup
 
 Copy `.env.example` to `.env` and set `EXPO_PUBLIC_API_URL`. The login token
@@ -334,7 +360,8 @@ for it (login, call failed).
 | Finish sign-up | `PATCH /auth/profile` with `{name, onboarding: {email, gender, adultConfirmed: true}}` | The second and final registration step. Photos, interests, languages and category are not required. |
 | Edit profile | `PATCH /profile` | Updated account profile |
 | Submit verification | `POST /me/verification` | `{status}` |
-| Go online or offline | `PATCH /safety` `{onlineForCalls, allowRequests, showActivity, discoverable}` | Saved safety flags; `onlineForCalls` persists through backgrounding and socket loss |
+| Go online or offline | `PATCH /safety` `{onlineForCalls, allowRequests, showActivity, discoverable}` | Saved safety flags; `onlineForCalls` persists through backgrounding and socket loss and keeps the host callable, but the public Online badge also needs a live app connection |
+| Live Online/Offline for an open profile or chat | `GET /users/presence?ids=a,b` (1-50 ids) | `{items: [{_id, isOnline}]}`; `presence.watch {ids}` selects displayed peers, `presence.peers {ids, items: [{id, online}]}` delivers authenticated snapshots |
 | Show MVPs switch | `PUT /me/settings` | – |
 | Home header feeds | `GET /home?mode=following\|popular\|foryou\|new&page=1`, optional `country` (the India chip sends `country=India`) | Adapter returns `HomeData`. Following lists saved follows, Explore (`popular`) every host, For You the hosts not followed yet, New the latest hosts first; `country` matches the host's country (ignoring case) before pagination |
 | Other discovery filters | `GET /home?mode=online` or `mode=instant`, optional `category` and `page` | Adapter returns `HomeData` for the selected discovery filters |
@@ -374,6 +401,16 @@ for it (login, call failed).
 | Sponsored cards (free plan) | `GET /ads` | `{adFree, items: AdCreative[]}`; premium members get `{adFree: true, items: []}` |
 | An ad has been at least half visible for 1 s (2 s for video) | `POST /ads/:id/impression` `{placement}` | `{counted, servable}`; `servable: false` takes it out of rotation |
 | Tap an ad | `POST /ads/:id/click` `{placement}` | `{counted, url}`; native opens the HTTPS `url` outside the app |
+
+Peer presence refreshes every five seconds only while the app is foregrounded,
+with immediate reads after resume and reconnection. It follows authenticated
+live socket connections, activity privacy and explicit Go Offline; saved call
+reachability alone is insufficient. Staff-created public dummy hosts retain
+their server-owned Online exception. The endpoint omits blocked, inaccessible
+and inactive peers; clients hide their status rather than invent Offline.
+Failed reads retain the last known status and retry with bounded backoff.
+Account, document and navigation changes discard stale responses. These reads
+never mark chat messages as read or alter call availability.
 
 Withdrawal availability and the minimum come from `GET /wallet` as
 `withdrawalsEnabled` and `minimumWithdrawalPaise`. Only admin-approved hosts can
@@ -482,6 +519,7 @@ The server persists configured host welcomes as normal chat messages with
 | `call.incoming` | `{callId, from: Person}` | Full-screen ring, or a banner during a call |
 | `call.connected` | `{callId, rate?}` | Caller moves from "Calling…" into the call; `rate` is the coins per minute of a paid call |
 | `call.ended` | `{callId, coins?, reason?}` | Call ends and the summary opens with the coins charged; a ringing call becomes a missed call |
+| `call.targets` | `{callId, gift, giftCount, giftProgress, goalCoins, earnedCoins, progressSource?, revision?, updatedAt?}` | Reconciles host/member gift and mission counters from the committed snapshot |
 | `gift.received` | `{gift, coins, from}` | Gift animation and earnings on the host's call screen |
 | `chat.message` | `{from, name, text, inCall?, automated?}` | Adds to the call chat or the open chat; automated welcomes are labeled |
 | `wallet.balance` | `{coins?, earned?}` | Updates balances everywhere |
@@ -744,6 +782,16 @@ events; earning inspiration does not count as a payment. Optional actor identity
 and gift snapshot metadata provide actual avatars, names and artwork; unavailable
 metadata falls back to the real notification text and category icon. New groups
 unread activity from the last 24 hours; remaining sections use local calendar dates.
+Optional `actions: {followBack?: true, callBack?: true, callKind?: "audio" | "video"}`
+contains current server eligibility for a real follow or terminal incoming call.
+Both `call.missed` and older `call.incoming` history can offer Call back when the
+server verifies the referenced call has ended; expired notification timing alone
+does not establish this, and still-ringing/accepted calls never acquire this hint.
+Missing flags render no action. Follow back uses `follow.set` and waits for its
+matching acknowledgment. Call back loads the actor's current public profile,
+then enters the existing member/host call flow with the original call kind;
+late responses after navigation or account change cannot start a call. These
+flags are presentation hints; the existing endpoints recheck authorization.
 
 Payload navigation is limited to inbox, thread, call, post, creator, host and
 app-update targets. Native validates IDs, account ownership and expiry, then

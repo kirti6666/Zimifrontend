@@ -1,4 +1,5 @@
 import { ApiError, request } from "./client";
+import { incomingCallFrom } from "./incoming-call";
 import { getAppUpdateAuth } from "../app-update-events";
 import { getSessionVersion, isSessionTokens, type SessionTokens } from "../session";
 import { accountFrom, adFeedFrom, adLinkFrom, blockedUsersFrom, callPrice, callsFrom, hostCallStatusFrom, catalogFrom, chatGiftFrom, chatsFrom, genderOf, homeFrom, hostFrom, idOf, items, messageFrom, messagesFrom, missedFrom, notificationReadFrom, notificationsFrom, paymentRoutesFrom, payoutFrom, payoutsFrom, postFrom, privacyFrom, profileSettingsFrom, publicProfileFrom, publicPostsFrom, profileMvpsFrom, purchaseFrom, record, streamChatFrom, streamFrom, themeFrom, themesFrom, transactionsFrom, validPaymentRoute, verificationOf, walletFrom, commentFrom, commentsFrom } from "./adapters";
@@ -15,7 +16,7 @@ import { getAcquisitionContext } from "../acquisition";
 import { validPayoutKycInput, validPayoutQuoteProof } from "../payout-verification";
 import type { PayoutKycInput, PayoutQuoteProof } from "./types";
 import { memberUsersFrom, profileDirectoryFrom } from "./adapters";
-import { activeHostsFrom } from "./adapters";
+import { activeHostsFrom, presenceFrom } from "./adapters";
 import type { RelationshipKind, Relationships } from "./types";
 import type { LeaderboardPeriod, OfficialReadPatch, ProfileDirectoryFilter, ProfileMvpPeriod } from "./types";
 import type { HostAgencyStatus } from "./types";
@@ -292,6 +293,14 @@ export const api = {
   },
   async presence() { const raw = record(await request("GET", "/safety")); const data = privacyFrom(raw); return { online: raw.onlineForCalls === false ? false : data.allowRequests && data.showActivity, visible: data.discoverable }; },
   async profileSettings() { return profileSettingsFrom(await request("GET", "/account/settings")); },
+  /** Live Online/Offline for up to 50 people on screen (an open profile or chat). */
+  async peerPresence(ids: string[]) {
+    const version = getSessionVersion();
+    if (!ids.length || ids.length > 50 || ids.some(id => !/^[a-f\d]{24}$/i.test(id))) throw new ApiError("Invalid online status request.", 400);
+    const result = await request("GET", `/users/presence?ids=${ids.map(encodeURIComponent).join(",")}`);
+    ensureSession(version);
+    return presenceFrom(result);
+  },
   async publicProfile(id: string) {
     const profile = publicProfileFrom(await request("GET", `/users/${encodeURIComponent(id)}`));
     if (profile.id !== id) throw new ApiError("This profile could not be loaded. Try again.", 502);
@@ -501,16 +510,18 @@ export const api = {
   async notificationCall(id: string) {
     const version = getSessionVersion();
     const raw = await request<unknown>("GET", `/calls/${encodeURIComponent(id)}/incoming`);ensureSession(version);
-    if (!raw || typeof raw !== "object") return null;
-    const call = record(raw), from=record(call.from), expiry=typeof call.expiresAt==='string'?Date.parse(call.expiresAt):NaN;
-    if (call.callId!==id || typeof call.recipientId!=='string' || !/^[a-f\d]{24}$/i.test(call.recipientId) || !/^[a-f\d]{24}$/i.test(idOf(from)) ||
-      typeof from.name!=='string' || !from.name.trim() || from.name.length>100 ||
-      typeof call.voice!=='boolean' || typeof call.fromHost!=='boolean' ||
-      !Number.isFinite(expiry) || expiry<=Date.now() || expiry>Date.now()+3*60000 ||
-      ![call.rate,call.entryFee,call.feeHoldSeconds].every(x=>Number.isSafeInteger(x)&&Number(x)>=0&&Number(x)<=1_000_000)) return null;
-    return { callId:id,recipientId:call.recipientId,expiresAt:call.expiresAt as string,
-      from:{id:idOf(from),name:from.name,avatarUrl:typeof from.avatarUrl==='string'&&from.avatarUrl.length<=2048&&/^https:\/\/[^\s<>"'\\]+$/.test(from.avatarUrl)?from.avatarUrl:'',city:typeof from.city==='string'?from.city:'',gender:genderOf(from.gender).gender},
-      voice:call.voice,fromHost:call.fromHost,rate:call.rate as number,entryFee:call.entryFee as number,feeHoldSeconds:call.feeHoldSeconds as number };
+    return incomingCallFrom(raw, id);
+  },
+  async incomingCalls() {
+    const version = getSessionVersion(), self = await selfId(); ensureSession(version);
+    const data = record(await request("GET", "/calls/incoming")); ensureSession(version);
+    if (!Array.isArray(data.calls)) throw new ApiError("Incoming calls could not be checked.", 502);
+    const seen = new Set<string>();
+    return data.calls.slice(0, 50).flatMap(raw => {
+      const call = incomingCallFrom(raw);
+      if (!call || call.recipientId !== self || seen.has(call.callId)) return [];
+      seen.add(call.callId); return [call];
+    });
   },
   async transactions() { return transactionsFrom(await request("GET", "/wallet/transactions")); },
   async referral() { return referralFrom(await request("GET", "/referrals/me")); },

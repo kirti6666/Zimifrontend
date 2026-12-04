@@ -243,6 +243,11 @@ export function AppContent({priorityIncoming=false,startupCovered=false,onStartu
     if (!msg) return;
     if (msg.type === "native.media") {
       if (nativeMedia) void nativeMedia.handle(msg.data);
+    } else if (msg.type === "call.ringing") {
+      // Selection only: the controller correlates this ID with authenticated
+      // incoming events. Waiting callers cannot own another call's capture.
+      nativeMedia?.event(msg);
+      bridge.handle(msg);
     } else if (msg.type === "native.media.layout") {
       if (nativeMedia) {
         setNativeLayout(msg.data);

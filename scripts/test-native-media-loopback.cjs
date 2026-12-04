@@ -5,15 +5,18 @@ const test = require('node:test');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-function fixture({ heldOffer } = {}) {
+function fixture({ heldOffer, audio = false } = {}) {
   const peers = [], calls = [], remoteEvents = [];
   const sourceTrack = { kind: 'video', stopped: false, stop() { this.stopped = true; } };
   class Stream {
     constructor(tracks = []) { this.tracks = tracks; this.released = false; }
     getVideoTracks() { return this.tracks.filter(track => track.kind === 'video'); }
+    getAudioTracks() { return this.tracks.filter(track => track.kind === 'audio'); }
     release(stop) { this.released = true; calls.push(['release', stop]); }
   }
-  const source = new Stream([sourceTrack]), decoded = new Stream([{ kind: 'video' }]);
+  const microphone = { kind: 'audio', stopped: false, stop() { this.stopped = true; } };
+  const receivedAudio = { kind: 'audio', _setVolume: value => calls.push(['audioVolume', value]) };
+  const source = new Stream(audio ? [sourceTrack, microphone] : [sourceTrack]), decoded = new Stream([{ kind: 'video' }]);
   class Peer {
     constructor(config) { this.id = peers.length; this.config = config; this.handlers = {}; this.remoteDescription = this.localDescription = null; this.connectionState = 'new'; this.stats = new Map(); this.senders = []; peers.push(this); }
     addEventListener(type, listener) { (this.handlers[type] ||= []).push(listener); }
@@ -31,7 +34,10 @@ function fixture({ heldOffer } = {}) {
     }
     async setRemoteDescription(value) {
       this.remoteDescription = value; calls.push(['remote', this.id]);
-      if (this.id === 1) this.emit('track', { track: decoded.tracks[0], streams: [decoded] });
+      if (this.id === 1) {
+        if (audio) this.emit('track', { track: receivedAudio, streams: [decoded] });
+        this.emit('track', { track: decoded.tracks[0], streams: [decoded] });
+      }
     }
     async addIceCandidate() { assert.ok(this.remoteDescription, 'ICE must wait until remote SDP is installed'); calls.push(['ice', this.id]); }
     async getStats() { return this.stats; }
@@ -43,7 +49,7 @@ function fixture({ heldOffer } = {}) {
     require: name => { assert.equal(name, 'react-native-webrtc'); return { MediaStream: Stream, RTCPeerConnection: Peer }; },
   }, { filename });
   const loopback = module.exports.createNativeLoopback(source, remote => remoteEvents.push(remote));
-  return { loopback, source, sourceTrack, decoded, peers, calls, remoteEvents };
+  return { loopback, source, sourceTrack, microphone, decoded, peers, calls, remoteEvents };
 }
 
 test('isolated native loopback sets full1080 sender limits before exchanging SDP and queues ICE', async () => {
@@ -100,4 +106,23 @@ test('stop invalidates an unfinished negotiation without opening SDP or stopping
   await assert.rejects(state.loopback.ready, /closed/);
   assert.equal(state.calls.some(call => call[0] === 'local' || call[0] === 'remote'), false);
   assert.equal(state.sourceTrack.stopped, false);
+});
+
+test('optional microphone loopback mutes decoded audio before answering and reports only transport counters', async () => {
+  const state = fixture({ audio: true });
+  await state.loopback.ready;
+  assert.deepEqual(state.peers[0].getSenders().map(sender => sender.track.kind), ['video', 'audio']);
+  const mute = state.calls.findIndex(call => call[0] === 'audioVolume' && call[1] === 0);
+  assert.ok(mute >= 0 && mute < state.calls.findIndex(call => call[0] === 'local' && call[1] === 1), 'Remote audio is silenced before the answer starts decoded playback');
+  state.peers[0].stats = new Map([['audioOut', { type: 'outbound-rtp', kind: 'audio', packetsSent: 101, privateAddress: 'private-address' }]]);
+  state.peers[1].stats = new Map([
+    ['audioIn', { type: 'inbound-rtp', kind: 'audio', packetsReceived: 100, totalSamplesReceived: 96000, codecId: 'opus', audioLevel: 0.7 }],
+    ['opus', { mimeType: 'audio/opus' }],
+  ]);
+  const measured = await state.loopback.sample();
+  assert.deepEqual(JSON.parse(JSON.stringify(measured.audio)), { packetsSent: 101, packetsReceived: 100, totalSamplesReceived: 96000, codec: 'audio/opus' });
+  assert.doesNotMatch(JSON.stringify(measured), /private-address|audioLevel/);
+  state.loopback.stop();
+  assert.equal(state.microphone.stopped, false, 'The screen retains ownership and stops the microphone on close');
+  assert.equal(state.peers.every(peer => peer.connectionState === 'closed'), true);
 });

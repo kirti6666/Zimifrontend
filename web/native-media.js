@@ -44,7 +44,7 @@
     scheduled = false;
     const fullScreen = fullScreenCall();
     document.documentElement.toggleAttribute('data-native-call-fullscreen', fullScreen);
-    const nextAncestors = new Set(), slots = [];
+    const nextAncestors = new Set(), slots = [], placeholders = [];
     ['local', 'remote'].forEach(kind => {
       const available = kind === 'local' ? state.hasVideo && cameraEnabled() : state.hasRemoteVideo;
       const candidates = [...document.querySelectorAll(`video[data-zimi-${kind}]`)];
@@ -53,7 +53,7 @@
         if (shapes[kind]) video.dataset.zimiShape = shapes[kind];
         video.toggleAttribute('data-zimi-native-video', !!available);
       });
-      if (!available || document.hidden) return;
+      if (document.hidden) return;
       const visible = candidates.map(video => {
         const rect = video.getBoundingClientRect(), css = getComputedStyle(video);
         let parent = video, hidden = false;
@@ -68,6 +68,11 @@
       const chosen = visible[0];
       if (!chosen) return;
       const { video, rect, css } = chosen;
+      // Include the remote placeholder before its first decoded frame. A member
+      // PiP must start above that full-screen surface, not change its Android
+      // SurfaceView layer after the remote renderer has already attached.
+      placeholders.push({ kind, video, available, area: rect.width * rect.height });
+      if (!available) return;
       let parent = video.parentElement;
       while (parent) { nextAncestors.add(parent); parent = parent.parentElement; }
       const radius = parseFloat(getComputedStyle(video.parentElement).borderTopLeftRadius) || parseFloat(css.borderTopLeftRadius) || 0;
@@ -83,6 +88,17 @@
       }
       slots.push({ kind, x, y, width, height, radius, fit: css.objectFit === 'contain' ? 'contain' : 'cover' });
     });
+    const largest = Math.max(0, ...placeholders.map(slot => slot.area));
+    slots.forEach(slot => { slot.layer = placeholders.find(placeholder => placeholder.kind === slot.kind).area < largest ? 'overlay' : 'base'; });
+    // A missing full-screen peer is an opaque DOM sibling behind the PiP.
+    // Clear that sibling too; otherwise it still covers the native self-camera
+    // beneath the WebView. The native layer supplies the call's dark canvas.
+    if (fullScreen && slots.some(slot => slot.layer === 'overlay')) {
+      placeholders.filter(placeholder => !placeholder.available && placeholder.area === largest).forEach(placeholder => {
+        let parent = placeholder.video.parentElement;
+        while (parent) { nextAncestors.add(parent); parent = parent.parentElement; }
+      });
+    }
     ancestors.forEach(el => { if (!nextAncestors.has(el)) { el.removeAttribute('data-zimi-native-underlay'); ancestors.delete(el); } });
     nextAncestors.forEach(el => { el.setAttribute('data-zimi-native-underlay', ''); ancestors.add(el); });
     const data = { width: innerWidth, height: innerHeight, slots, fullScreen }, serialized = JSON.stringify(data);

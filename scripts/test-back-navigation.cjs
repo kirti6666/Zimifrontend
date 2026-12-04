@@ -64,6 +64,7 @@ async function navigationChecks(page) {
   await seed(page);
   for (const view of ['profile', 'settings', 'all-creators', 'chats']) {
     await navigate(page, view);
+    if(view==='settings')assert.equal(await page.locator('.zp-settings-page header,.zp-settings-page .zb-back').count(),0,'Settings has no visual Back/header; Android Back still returns Home');
     await back(page);
     assert.equal(await current(page), 'home', `${view} returns Home instead of exiting`);
   }
@@ -82,6 +83,7 @@ async function navigationChecks(page) {
   await back(page);
   assert.equal(await current(page), 'settings-detail');
   assert.equal(await page.getByRole('heading', { name: 'Account', exact: true }).count(), 1, 'Identity returns to Account first');
+  assert.equal(await page.getByRole('button',{name:'Back to settings',exact:true}).count(),1,'Settings detail pages retain their visible Back action');
   await back(page);
   assert.equal(await current(page), 'settings', 'Account returns to Settings next');
   await back(page);

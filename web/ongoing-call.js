@@ -53,12 +53,12 @@ function ongoingMatches(id) {
 /** A caller hanging up behind a profile must not bring back an obsolete ring. */
 function finishParkedIncoming(id){
   const call=S.bgCall;if(!call)return false;
-  if(call.view==='hcall'&&S.inc?.callId===id){addMissed(S.inc);S.inc=null;if(S.confirm==='switch')S.confirm=0;r();return true}
+  if(call.view==='hcall'&&S.inc?.callId===id){addMissed(S.inc);hostIncomingRetire(id);S.inc=hostQueueTake();if(S.inc)hostIncomingShown(S.inc);if(S.confirm==='switch')S.confirm=0;r();return true}
   if(!call.ringing||call.callId!==id)return false;
   S.bgCall=null;S.acceptingCall=false;
   if(call.view==='ring'&&call.caller)addMissed(call.caller);
   if(S.memberRing?.callId===id)S.memberRing=null;
-  if(call.view==='ring'&&S.queuedInc){const next=S.queuedInc;S.queuedInc=null;S.caller=next;S.bgCall={...call,caller:next,callId:next.callId,voice:!!next.voice}}
+  if(call.view==='ring'){const next=hostQueueTake();if(next){S.caller=next;S.bgCall={...call,caller:next,callId:next.callId,voice:!!next.voice};hostIncomingShown(next)}}
   clearTimeout(Ongoing.pickup);ongoingPaint();r();return true;
 }
 
@@ -70,7 +70,7 @@ function ongoingHangup(event) {
   if (call.view === 'dial' || call.view === 'dialback') {
     S.bgCall = null; clearTimeout(Ongoing.pickup); window.ZimiMedia?.stop();
     Native.send('call.end', { reason: 'cancelled' }); S.callId = null; S.dialFrom = null;
-    ongoingPaint(); window.ZimiRingback?.sync(); appNotice('Call cancelled'); r(); return;
+    ongoingPaint(); window.ZimiRingback?.sync(); appNotice('Call cancelled'); r(); ringQueued(); return;
   }
   if (call.view === 'hcall') { callRestore(); return hostEnd('end'); }
   callRestore(false); endCall();
@@ -116,6 +116,7 @@ Native.on('gift.received', d => {
   S.rmsgs.push(['gift', d.senderName || d.from?.name || first(call.caller?.n || 'Your caller'), `sent ${d.emoji || '🎁'} ${d.giftName || 'a gift'}`]);
 });
 function resetOngoingCall(){
+  hostIncomingReset();
   if (!S.bgCall) return;
   S.bgCall=null;S.memberRing=null;S.queuedInc=null;S.inc=null;S.caller=null;S.callId=null;S.ringBack=null;S.acceptingCall=false;
   clearInterval(S.t);S.t=null;clearTimeout(S.it);clearTimeout(S.ct);clearTimeout(Ongoing.pickup);window.ZimiMedia?.stop();ongoingPaint();window.ZimiRingback?.sync();

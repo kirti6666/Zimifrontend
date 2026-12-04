@@ -6,13 +6,16 @@ export type LoopbackVideoStats = {
 };
 export type NativeLoopbackStats = {
   sender: LoopbackVideoStats; receiver: LoopbackVideoStats;
+  audio: { packetsSent: number; packetsReceived: number; totalSamplesReceived: number; codec: string } | null;
   localRttMs: number; senderState: string; receiverState: string;
 };
 
 const number = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : 0;
 
 /** Development diagnostic only: two local native peers, no account signaling,
- * STUN, TURN, remote user, audio, or WebView frame transport. The caller owns
+ * STUN, TURN, remote user, or WebView frame transport. Optional captured audio
+ * is encoded/decoded locally with receiver volume zero to prevent feedback.
+ * The caller owns
  * camera/beauty lifetime. stop() closes only these peers and the decoded stream. */
 export function createNativeLoopback(
   stream: MediaStream,
@@ -36,7 +39,9 @@ export function createNativeLoopback(
   sender.addEventListener("icecandidate", event => { void candidate(receiver, event.candidate?.toJSON()); });
   receiver.addEventListener("icecandidate", event => { void candidate(sender, event.candidate?.toJSON()); });
   receiver.addEventListener("track", event => {
-    if (closed || !event.track || event.track.kind !== "video") return;
+    if (closed || !event.track) return;
+    if (event.track.kind === "audio") { event.track._setVolume(0); return; }
+    if (event.track.kind !== "video") return;
     remote = event.streams[0] || new MediaStream([event.track]);
     onRemote(remote);
   });
@@ -57,6 +62,7 @@ export function createNativeLoopback(
     const track = stream.getVideoTracks()[0];
     if (!track) throw new Error("Native loopback camera unavailable.");
     sender.addTrack(track, stream);
+    stream.getAudioTracks().forEach(audio => sender.addTrack(audio, stream));
     const offer = await sender.createOffer(); open();
     await sender.setLocalDescription(offer); open();
     // Set real native encoder limits before the other peer sees the final SDP.
@@ -91,8 +97,15 @@ export function createNativeLoopback(
     let pairId = "";
     outbound.forEach(value => { if (value.type === "transport" && value.selectedCandidatePairId) pairId = value.selectedCandidatePairId; });
     const pair = pairId ? outbound.get(pairId) : [...outbound.values()].find(value => value.type === "candidate-pair" && value.nominated && value.state === "succeeded");
+    const audioOut = [...outbound.values()].find(value => value.type === "outbound-rtp" && (value.kind === "audio" || value.mediaType === "audio"));
+    const audioIn = [...inbound.values()].find(value => value.type === "inbound-rtp" && (value.kind === "audio" || value.mediaType === "audio"));
+    const audioCodec = inbound.get(audioIn?.codecId)?.mimeType || outbound.get(audioOut?.codecId)?.mimeType;
     return {
       sender: videoStats(outbound, "outbound-rtp"), receiver: videoStats(inbound, "inbound-rtp"),
+      audio: audioOut || audioIn ? {
+        packetsSent: number(audioOut?.packetsSent), packetsReceived: number(audioIn?.packetsReceived),
+        totalSamplesReceived: number(audioIn?.totalSamplesReceived), codec: typeof audioCodec === "string" ? audioCodec.slice(0, 80) : "",
+      } : null,
       localRttMs: number(pair?.currentRoundTripTime) * 1000,
       senderState: sender.connectionState, receiverState: receiver.connectionState,
     };

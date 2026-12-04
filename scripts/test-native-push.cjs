@@ -78,6 +78,7 @@ function jar(group, artifact, version) {
   assert.match(kotlinCalls, /createNotificationResponseIntent\(context, notification,\s*NotificationAction\(NotificationResponse\.DEFAULT_ACTION_IDENTIFIER, null, true\)\)/, 'The call card body uses Expo person navigation');
   assert.match(kotlinCalls, /setContentIntent\(profile\)/);
   assert.match(kotlinCalls, /setFullScreenIntent\(open, true\)/, 'The existing full-screen ringing surface remains separate');
+  assert.doesNotMatch(kotlinCalls, /canUseFullScreenIntent/, 'Android must receive the full-screen intent even when access is denied, so it can provide its lock-screen heads-up fallback');
   const profileTap = kotlinCalls.slice(kotlinCalls.indexOf('fun openProfile('), kotlinCalls.indexOf('@JvmOverloads'));
   assert.match(profileTap, /pending\.optString\("action"\) != "open"/);
   assert.doesNotMatch(profileTap, /dismiss\(|decision",|queue\(/, 'A body tap neither ends the call nor chooses Answer/Decline');

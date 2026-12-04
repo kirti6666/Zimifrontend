@@ -91,8 +91,12 @@ async function startVideoCall(page) {
     await page.waitForFunction(at=>S.sec>=at+1,notificationAt);
     await receive(page,'push.opened',{targetType:'creator',targetId:hostId,recipientId:memberId});
     assert.equal(await view(page),'host','Targets remain usable while the call is already minimized');
-    await receive(page,'push.opened',{targetType:'call',targetId:'member-call',recipientId:memberId});
-    assert.equal(await view(page),'call','A tap on the current call restores it without starting another call');
+    await receive(page,'push.opened',{targetType:'call',targetId:'member-call',recipientId:memberId,actorId:hostId});
+    assert.equal(await view(page),'host','A call notification body opens the caller profile');
+    assert.equal(await page.evaluate(()=>S.bgCall?.callId),'member-call','Profile navigation preserves the connected call');
+    assert.equal((await sent(page,'call.end')).length,0);
+    await page.getByRole('button', { name: 'Return to your call with Ananya Iyer' }).click();
+    assert.equal(await view(page),'call','Return restores the same call without starting another call');
     await button(page, 'Minimize call').click();
     await receive(page, 'app.back');
     assert.equal(await view(page), 'call', 'Back on Home returns to the call instead of leaving the app');

@@ -90,30 +90,32 @@ html,body,.app,#top,#scroll-root,#screen {
 /* Settings follows the simple reference: one identity, one balance card and
    compact unboxed rows with no section headings or subtitles. Detailed
    preferences live inside each main row. */
-.zp-simple-settings {padding:16px 20px 30px;max-width:620px}
-.zp-simple-header {display:flex;align-items:center;gap:13px;margin:0 0 10px -8px;min-height:44px}
-.zp-simple-header .zb-back {background:transparent;border:0;width:44px;height:44px;flex:none;color:var(--ink)}
-.zp-simple-header .zb-back>svg {width:25px;height:25px}
-:root[data-theme-id] .zp-simple-header h1 {font-size:18px;font-weight:500;line-height:1.4;letter-spacing:0;margin:0}
-.zp-simple-settings .zp-account-summary {padding:0 0 16px;gap:14px}
-.zp-simple-settings .zp-summary-avatar {width:56px;height:56px;border:0}
-.zp-simple-settings .zp-summary-copy {gap:8px}
-.zp-simple-settings .zp-summary-copy>b {font-size:21px;font-weight:600;letter-spacing:-.5px}
-.zp-simple-settings .zp-summary-stats {gap:14px;font-size:12px;color:color-mix(in srgb,var(--muted) 85%,var(--canvas))}
+.zp-page.zp-simple-settings {padding:24px 16px 28px;max-width:620px}
+.zp-simple-settings .zp-account-summary {padding:0 0 16px;gap:12px}
+.zp-simple-settings .zp-summary-avatar {display:grid;place-items:center;width:56px;height:56px;border:0;color:var(--muted)}
+.zp-simple-settings .zp-summary-avatar>.zi-icon {width:22px;height:22px}
+.zp-simple-settings .zp-summary-avatar>img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.zp-simple-settings .zp-summary-copy {gap:5px}
+.zp-simple-settings .zp-summary-copy>b {font-size:calc(20px * var(--theme-font-scale,1));font-weight:600;letter-spacing:-.3px}
+.zp-simple-settings .zp-summary-stats {gap:12px;font-size:calc(11px * var(--theme-font-scale,1));line-height:16px;color:var(--muted)}
+.zp-simple-settings .zp-summary-stats svg {width:12px;height:12px}
 .zp-summary-stats>span {display:inline-flex;align-items:center;gap:5px}
 .zp-summary-stats svg {color:color-mix(in srgb,var(--muted) 57%,var(--canvas));flex:none}
-.zp-simple-settings .zp-account-summary>svg {width:22px;height:22px;color:color-mix(in srgb,var(--muted) 55%,var(--canvas))}
-:root[data-theme-id] .zp-simple-settings .zp-wallet {padding:17px 18px;min-height:98px;background:#171717;background-image:none;border:0}
-.zp-simple-settings .zp-wallet-top {gap:12px;min-height:64px}
-.zp-simple-settings .zp-wallet h2 {font-size:12px;font-weight:400;letter-spacing:0;color:#a6a6ac}
-.zp-simple-settings .zp-balance {margin-top:5px;gap:7px}
-.zp-simple-settings .zp-balance strong {font-size:29px;line-height:1.15;letter-spacing:-.7px;font-weight:650;color:var(--accent)}
-.zp-simple-settings .zp-topup {min-height:42px;padding:11px 15px;font-size:12px;font-weight:600}
-.zp-simple-section {margin-top:10px}
-.zp-simple-row {display:flex;align-items:center;width:100%;min-height:52px;gap:20px;padding:8px 5px;background:transparent;border:0;color:var(--ink);text-align:left;font-size:18px;font-weight:400;line-height:1.4}
-.zp-simple-icon {display:grid;place-items:center;width:28px;height:30px;flex:none;color:var(--ink)}
-.zp-simple-icon svg {width:25px;height:25px;stroke-width:1.7}
-.zp-simple-logout {display:block;min-height:44px;padding:10px 5px;margin-top:4px;color:var(--muted);font-size:15px;font-weight:400;text-align:left}
+.zp-simple-settings .zp-account-summary>svg {width:18px;height:18px;color:color-mix(in srgb,var(--muted) 55%,var(--canvas))}
+:root[data-theme-id] .zp-simple-settings .zp-wallet {padding:13px 14px;min-height:70px;background:var(--raised);background-image:none;border:0}
+:root[data-theme-id][data-theme=dark] .zp-simple-settings .zp-wallet {background:var(--surface)}
+.zp-simple-settings .zp-wallet-top {gap:12px;min-height:44px}
+.zp-simple-settings .zp-wallet h2 {font-size:calc(11px * var(--theme-font-scale,1));line-height:15px;font-weight:400;letter-spacing:0;color:var(--muted)}
+.zp-simple-settings .zp-balance {margin-top:2px;gap:0}
+.zp-simple-settings .zp-balance>svg {display:none}
+.zp-simple-settings .zp-balance strong {font-size:calc(22px * var(--theme-font-scale,1));line-height:26px;letter-spacing:-.3px;font-weight:600;color:var(--accent-ink)}
+:root[data-theme-id] .zp-page.zp-simple-settings .zp-topup {min-height:44px;padding:0;background:transparent!important;font-size:calc(12px * var(--theme-font-scale,1));font-weight:600}
+.zp-simple-settings .zp-topup>span {display:flex;align-items:center;justify-content:center;min-width:84px;min-height:36px;padding:6px 12px;background:var(--accent);color:var(--cta-ink)}
+.zp-simple-settings .zp-simple-section {margin-top:12px}
+.zp-simple-settings .zp-simple-row {display:flex;align-items:center;width:100%;min-height:48px;gap:12px;padding:8px 0;background:transparent;border:0;color:var(--ink);text-align:left;font-size:calc(14px * var(--theme-font-scale,1));font-weight:500;line-height:1.5}
+.zp-simple-settings .zp-simple-icon {display:grid;place-items:center;width:20px;height:24px;flex:none;color:var(--ink)}
+.zp-simple-settings .zp-simple-icon svg {width:18px;height:18px;stroke-width:1.7}
+.zp-simple-settings .zp-simple-logout {display:block;min-height:44px;padding:10px 0;margin-top:6px;color:var(--theme-danger);font-size:calc(14px * var(--theme-font-scale,1));font-weight:500;text-align:left}
 .zp-settings-detail-page {max-width:620px;padding:0 0 32px}
 .zp-detail-header {border-bottom:1px solid color-mix(in srgb,var(--line) 72%,transparent)}
 .zp-detail-body {padding-top:12px}
@@ -126,13 +128,6 @@ html,body,.app,#top,#scroll-root,#screen {
 .zp-about p {font-size:13px;color:var(--muted);margin-bottom:18px}
 .zp-about>span {font-size:12px;color:var(--muted)}
 .zh-app .zh-nav>button[data-tab=settings]::before {display:none}
-@media(max-width:350px) {
-  .zp-simple-settings {padding-left:18px;padding-right:18px}
-  .zp-simple-settings .zp-summary-copy>b {font-size:19px}
-  .zp-simple-settings .zp-wallet {padding:16px 14px}
-  .zp-simple-settings .zp-balance strong {font-size:26px}
-  .zp-simple-row {gap:17px;font-size:17px}
-}
 
 /* Coin-store reference geometry lives in coin-packages.css after this layer. */
 .zu-cover-art {background:var(--accent-wash)}
@@ -287,16 +282,6 @@ html,body,.app,#top,#scroll-root,#screen {
 .zu-about section>p {font-size:calc(14px * var(--theme-font-scale,1));line-height:1.65}
 .zu-about h2 {font-size:calc(18px * var(--theme-font-scale,1));font-weight:600;letter-spacing:-.2px}
 
-/* The simple Settings hierarchy stays intact, with the same spacing and type. */
-.zp-simple-settings .zp-summary-copy>b {font-size:calc(20px * var(--theme-font-scale,1));font-weight:600;letter-spacing:-.3px}
-.zp-simple-settings .zp-summary-copy {gap:7px}
-.zp-simple-settings .zp-wallet {padding:18px 20px}
-.zp-simple-settings .zp-balance strong {font-size:calc(28px * var(--theme-font-scale,1));font-weight:600;letter-spacing:-.5px}
-.zp-simple-settings .zp-topup {font-size:calc(13px * var(--theme-font-scale,1));min-height:44px;font-weight:500}
-.zp-simple-row {min-height:52px;font-size:calc(16px * var(--theme-font-scale,1));line-height:1.5;gap:18px;padding:8px 4px}
-.zp-simple-icon {width:26px}
-.zp-simple-icon svg {width:24px;height:24px;stroke-width:1.7}
-.zp-simple-logout {font-size:calc(14px * var(--theme-font-scale,1))}
 .zw-section-heading p {font-size:calc(14px * var(--theme-font-scale,1))}
 .zw-packs strong {font-weight:600}
 .zw-packs b {font-size:calc(13px * var(--theme-font-scale,1));font-weight:600}
@@ -338,7 +323,7 @@ html:root :is(
   .zb-back,button[aria-label^="Back"],button[aria-label^="Close"],.zu-toolbar-more,.zu-icon-button,.zu-add-photo,.zr-round,.zb-lens-swatch,
   .zh-creator-call,.voiceend,.ringact .accept,.ring-spinner,.zr-hangup,.zr-decline,.zr-call-topup,.hc-accept,.hc-decline,
   .zh-user-actions>button,.zh-user-avatar,.zh-user-avatar>i,
-  .zh-search-header>.zh-search-field,.zh-search .zh-profile-filters>button,.zh-profile-filter-dot,
+  .zh-profile-filter-dot,
   .hc-preview-tools>button,.zv-actions button,.zv-controls button,.zh-call-controls button,.incban button,.zc-thread-actions>button,.zc-voice-play,.zc-thread-reference .zc-composer-send,.zc-thread-reference .zc-call-icon,.zc-thread-reference .zc-gift-value,
   .av,.ringorb,.zc-avatar,.zu-avatar,.zu-avatar-preview-media,.zu-avatar-preview-media>img,.zp-avatar,.zp-summary-avatar,.zh-creator-face,.zpc-avatar,.zpc-orbit,.zpc-avatar-badge,
   .hc-identity-avatar,.hc-host-avatar,.zc-photo-avatar,.zh-precall-avatar,.zh-skeleton-avatar,.zt-mini-avatars>i,
@@ -433,6 +418,15 @@ html:root :is(.zu-tabs>button,.zh-feed-tabs>button,.zh-nav>button,.zc-row)::afte
   .zu-reference-page.zu-user-page .zu-message {background:var(--accent);border-color:var(--accent);color:var(--cta-ink)}
 }
 /* Reference inbox: compact category pills and circular person/system avatars. */
-html:root .zn-categories button>span,html:root .zn-avatar,html:root .zn-avatar>img,html:root .zn-unread-dot,html:root .zn-header .zn-filter-toggle{border-radius:999px!important}
-html:root[data-theme-id] .zn-header h1{font-size:calc(18px * var(--theme-font-scale,1));line-height:1.3;letter-spacing:-.3px}
+html:root .zn-avatar,html:root .zn-avatar>img,html:root .zn-unread-dot,html:root .zn-header .zn-filter-toggle{border-radius:999px!important}
+html:root[data-theme-id] .zn-header h1{font-size:calc(16px * var(--theme-font-scale,1));line-height:1.3;letter-spacing:0}
 html:root[data-theme-id] .zn-header>button.zb-back{border:0;background:transparent}
+/* Search and inbox use the compact corners in the supplied reference. */
+html:root .zh-search-header>.zh-search-field{border-radius:11px!important}
+html:root .zh-search .zh-profile-filters>button>span,
+html:root .zn-reference .zn-row-action>span{border-radius:7px!important}
+html:root .zn-reference .zn-categories button>span,
+html:root .zn-reference .zn-gift-art{border-radius:8px!important}
+/* The root Settings reference has a compact card and a pill-shaped action. */
+html:root .zp-simple-settings .zp-wallet{border-radius:12px!important}
+html:root .zp-simple-settings .zp-topup>span{border-radius:999px!important}

@@ -53,6 +53,21 @@ public class Smoke extends Instrumentation {
  Object unlocking()throws Exception{final Object[] result={null};runOnMainSync(()->{try{Field field=activity.getClass().getDeclaredField("unlockAction");field.setAccessible(true);result[0]=field.get(activity);}catch(Exception failure){throw new RuntimeException(failure);}});return result[0];}
  void lock()throws Exception{shell("input keyevent 223");SystemClock.sleep(400);shell("input keyevent 224");await(()->locked(),"emulator locks before secure answer test");}
  void answer()throws Exception{await(()->activity.hasWindowFocus(),"private ring regains focus before user action");runOnMainSync(()->{View button=find(activity.getWindow().getDecorView(),"Answer call");check(button!=null,"native answer present");button.performClick();});SystemClock.sleep(500);}
+ void fullScreenFallback()throws Exception{
+  if(Build.VERSION.SDK_INT<34)return;
+  String operation=shell("cmd appops get "+context.getPackageName()+" USE_FULL_SCREEN_INTENT");
+  java.util.regex.Matcher mode=java.util.regex.Pattern.compile("USE_FULL_SCREEN_INTENT: (allow|ignore|deny|default|foreground)").matcher(operation);
+  String previous=mode.find()?mode.group(1):"default";
+  NotificationManager manager=(NotificationManager)context.getSystemService(Context.NOTIFICATION_SERVICE);
+  try{
+   shell("cmd appops set "+context.getPackageName()+" USE_FULL_SCREEN_INTENT ignore");
+   check(!manager.canUseFullScreenIntent(),"fixture has denied full-screen access");
+   Object envelope=incoming();Notification fallback=(Notification)call("notification",context,envelope,null);
+   check(fallback!=null&&fallback.fullScreenIntent!=null,"denied full-screen access retains intent for Android lock-screen heads-up fallback");
+   check(fallback.actions!=null&&fallback.actions.length==2,"fallback keeps Answer and Decline");
+   check(fallback.getTimeoutAfter()>0&&fallback.getTimeoutAfter()<=90_000,"fallback remains bounded by live call expiry");
+  }finally{shell("cmd appops set "+context.getPackageName()+" USE_FULL_SCREEN_INTENT "+previous);}
+ }
  void awaitTestPin()throws Exception{await(()->{if(!locked())return true;android.view.accessibility.AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();return root!=null&&!root.findAccessibilityNodeInfosByViewId("com.android.systemui:id/pinEntry").isEmpty();},"system PIN entry is ready");}
  void enterTestPin()throws Exception{awaitTestPin();if(!locked())return;shell("input text "+TEST_PIN);shell("input keyevent 66");await(()->!locked(),"correct test credential unlocks through Android");}
  void secureChecks(ActivityMonitor monitor)throws Exception{
@@ -76,6 +91,7 @@ public class Smoke extends Instrumentation {
   for(String name:new String[]{"binzo-notifications-v1","binzo-incoming-calls-v1","binzo-ended-calls-v1"}){SharedPreferences prefs=context.getSharedPreferences(name,0);backups.put(prefs,new HashMap<>(prefs.getAll()));prefs.edit().clear().commit();}
   context.getSharedPreferences("binzo-notifications-v1",0).edit().putString("owner",OWNER).putBoolean("enabled",true).putBoolean("calls",true).commit();
   ActivityMonitor mainMonitor=addMonitor(context.getPackageName()+".MainActivity",new ActivityResult(Activity.RESULT_CANCELED,null),true);
+  fullScreenFallback();
   Notification notice=(Notification)call("notification",context,incoming(),null);check(notice!=null,"valid incoming call builds");check(notice.category.equals(Notification.CATEGORY_CALL),"call category");check(notice.actions.length==2,"native Answer/Decline actions");check(notice.extras.getString(Notification.EXTRA_TEMPLATE).contains("CallStyle"),"Android31+ CallStyle");check(notice.contentIntent!=null&&!notice.contentIntent.equals(notice.fullScreenIntent),"body profile intent stays distinct from full-screen ring");
   activity=launch();check(!activity.isFinishing(),"ring appears without MainActivity");capture();Map<?,?> opened=pending();check(opened!=null&&opened.get("action").equals("open"),"open action queued");String old=(String)opened.get("actionId");
   check((Boolean)call("queue",context,CALL,OWNER,"answer"),"answer queued");String next=(String)pending().get("actionId");check(!old.equals(next),"explicit action has new id");call("clear",context,old);check(pending().get("actionId").equals(next),"old ack preserves newer answer");call("clear",context,next);check(pending()==null,"matching ack clears");
@@ -97,7 +113,7 @@ public class Smoke extends Instrumentation {
   call("openProfile",context,CALL,OWNER);waitForIdleSync();check(pending()==null,"profile tap clears only the Open overlay");check(activity.isFinishing(),"profile tap closes the native ringing overlay");check(call("current",context,CALL,OWNER)!=null,"profile tap preserves the live unanswered call");
   check((Boolean)call("queue",context,CALL,OWNER,"answer"),"Answer still works after viewing caller profile");String profileAnswer=(String)pending().get("actionId");call("openProfile",context,CALL,OWNER);waitForIdleSync();check(pending()!=null&&pending().get("actionId").equals(profileAnswer),"body tap never clears an explicit Answer");call("clear",context,profileAnswer);
   secureChecks(mainMonitor);
-  result.putString("stream","PASS native incoming UI: CallStyle actions, immediate private ring screen, exact acknowledgments, gesture routing, terminal replay protection, and real Android secure unlock success/cancellation/terminal cancellation.\\n");
+  result.putString("stream","PASS native incoming UI: denied full-screen access retains fallback intent/actions/timeout, CallStyle actions, immediate private ring screen, exact acknowledgments, gesture routing, terminal replay protection, and real Android secure unlock success/cancellation/terminal cancellation.\\n");
  }catch(Throwable failure){StringWriter out=new StringWriter();failure.printStackTrace(new PrintWriter(out));result.putString("stream",out.toString());outcome=Activity.RESULT_CANCELED;}finally{if(activity!=null)runOnMainSync(()->activity.finish());if(testPinCreated)try{shell("locksettings clear --old "+TEST_PIN);await(()->!((KeyguardManager)context.getSystemService(Context.KEYGUARD_SERVICE)).isKeyguardSecure(),"temporary emulator PIN removed");shell("input keyevent 224");shell("wm dismiss-keyguard");}catch(Throwable cleanup){result.putString("stream",result.getString("stream","")+"Temporary emulator PIN cleanup failed: "+cleanup.getClass().getSimpleName());outcome=Activity.RESULT_CANCELED;}for(Map.Entry<SharedPreferences,Map<String,?>> row:backups.entrySet())restore(row.getKey(),row.getValue());}finish(outcome,result);}
 }`;
 try {
