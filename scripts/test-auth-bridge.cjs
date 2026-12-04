@@ -200,13 +200,13 @@ test('profile directory emits mixed User and approved Host rows with the selecte
     : profileDirectoryPage([directoryMember, directoryHost], page, filter);
   h.bridge.handle({ type: 'profiles.search', data: { q: '  Directory  ', page: 2, filter: 'all' } }); await settle();
   assert.deepEqual(plain(h.calls.find(call => call.name === 'profileDirectory').args), ['Directory', 2, 'all']);
-  assert.deepEqual(plain(h.find('data.search').at(-1).data), { q: 'Directory', filter: 'all', hosts: [directoryMember, directoryHost], total: 2, page: 2 });
+  assert.deepEqual(plain(h.find('data.search').at(-1).data), { q: 'Directory', filter: 'all', hosts: [directoryMember, directoryHost], total: 2, page: 2, limit: 20 });
   assert.equal(h.find('data.search').at(-1).data.hosts[0].serverRole, 'user');
   assert.equal(h.find('data.search').at(-1).data.hosts[1].serverRole, 'host');
   assert.equal(h.count('me'), 0, 'Profile search is not restricted to an approved Host');
   h.bridge.handle({ type: 'profiles.search', data: { q: '', filter: 'online' } }); await settle();
   assert.deepEqual(plain(h.calls.filter(call => call.name === 'profileDirectory').at(-1).args), ['', 1, 'online']);
-  assert.deepEqual(plain(h.find('data.search').at(-1).data), { q: '', filter: 'online', hosts: [directoryHost], total: 1, page: 1 });
+  assert.deepEqual(plain(h.find('data.search').at(-1).data), { q: '', filter: 'online', hosts: [directoryHost], total: 1, page: 1, limit: 20 });
   assert.ok(h.find('data.search').at(-1).data.hosts.every(profile => profile.online === true), 'The Online filter emits only online rows');
   h.bridge.close();
 });
@@ -225,7 +225,45 @@ test('profile directory discards stale rows and failures without completing the 
   assert.equal(h.find('operation.error').filter(event => event.data.action === 'profiles.search').length, 0, 'Retired failures never replace current search results');
   const completed = h.find('data.loading').filter(event => event.data.resource === 'search' && event.data.loading === false);
   assert.deepEqual(completed.map(event => event.data.page), [3], 'Retired reads cannot complete the latest loading state');
+  assert.equal(completed[0].data.filter, 'online', 'Loading completion belongs to the requested filter');
   h.bridge.close();
+});
+
+test('profile directory pagination failures identify the query, filter and page being retried', async () => {
+  const h = harness();
+  h.overrides.profileDirectory = () => { throw new h.ApiError('Next profiles unavailable', 503); };
+  try {
+    h.bridge.handle({ type: 'profiles.search', data: { q: '  Directory  ', page: 2, filter: 'online' } }); await settle();
+    const loading = h.find('data.loading').filter(event => event.data.resource === 'search').map(event => event.data);
+    assert.deepEqual(loading.map(({ q, filter, page, loading }) => ({ q, filter, page, loading })), [
+      { q: 'Directory', filter: 'online', page: 2, loading: true },
+      { q: 'Directory', filter: 'online', page: 2, loading: false },
+    ]);
+    assert.equal(loading[1].error, 'Next profiles unavailable');
+    const failure = h.find('operation.error').at(-1).data;
+    assert.deepEqual({ action: failure.action, q: failure.q, filter: failure.filter, page: failure.page },
+      { action: 'profiles.search', q: 'Directory', filter: 'online', page: 2 });
+  } finally { h.bridge.close(); }
+});
+
+test('profile directory pagination retires results and failures after account or document changes', async () => {
+  for (const change of ['account', 'document']) for (const outcome of ['success', 'failure']) {
+    const h = harness(), append = deferred();
+    await h.session.setSessionTokens(tokenPair());
+    h.overrides.profileDirectory = () => append.promise;
+    try {
+      h.bridge.handle({ type: 'profiles.search', data: { q: '', page: 2, filter: 'all' } }); await settle();
+      if (change === 'account') { await h.session.clearToken(); await h.session.setSessionTokens(tokenPair('next')); }
+      else h.bridge.documentLoading();
+      const loadingCount = h.find('data.loading').filter(event => event.data.resource === 'search').length;
+      if (outcome === 'success') append.resolve(profileDirectoryPage([directoryMember], 2));
+      else append.reject(new h.ApiError('Retired profiles unavailable', 503));
+      await settle();
+      assert.equal(h.find('data.search').length, 0, `${change}: old profiles stay retired`);
+      assert.equal(h.find('operation.error').filter(event => event.data.action === 'profiles.search').length, 0);
+      assert.equal(h.find('data.loading').filter(event => event.data.resource === 'search').length, loadingCount);
+    } finally { h.bridge.close(); }
+  }
 });
 
 test('active host directory messages bound search and page and reject client authority fields', async () => {
@@ -3836,6 +3874,41 @@ test('resource loading starts before list reads and settles failures with an exp
   assert.equal(ended.loading, false); assert.equal(ended.error, 'Chat history is temporarily unavailable');
   assert.equal(h.find('data.chats').length, 0, 'A failed read must not masquerade as an empty list');
   h.bridge.close();
+});
+
+test('chat pagination retires appended pages superseded by a fresh inbox snapshot', async () => {
+  for (const outcome of ['success', 'error']) {
+    const h = harness(), append = deferred(), refresh = deferred();
+    await h.session.setSessionTokens(tokenPair());
+    h.overrides.chats = page => page === 2 ? append.promise : refresh.promise;
+    try {
+      h.bridge.handle({ type: 'chats.reload', data: { page: 2 } }); await settle();
+      h.bridge.handle({ type: 'chats.reload', data: { page: 1 } }); await settle();
+      const snapshot = { chats: [], total: 0, page: 1, limit: 20, unreadCount: 0, unreadConversations: 0 };
+      refresh.resolve(snapshot); await settle();
+      const loadingCount = h.find('data.loading').filter(event => event.data.resource === 'chats').length;
+      if (outcome === 'success') append.resolve({ ...snapshot, chats: [{ user: { id: 'retired-peer' }, unread: 1 }], page: 2, total: 21 });
+      else append.reject(new h.ApiError('Retired page failed', 503));
+      await settle();
+      assert.deepEqual(h.find('data.chats').map(event => event.data.page), [1], 'An old append cannot restore rows after an authoritative refresh');
+      assert.equal(h.find('data.loading').filter(event => event.data.resource === 'chats').length, loadingCount, 'A stale append cannot settle newer loading state');
+      assert.equal(h.find('operation.error').length, 0, 'Stale page failures remain silent');
+    } finally { h.bridge.close(); }
+  }
+});
+
+test('chat pagination results cannot cross an authenticated account change', async () => {
+  const h = harness(), append = deferred();
+  await h.session.setSessionTokens(tokenPair());
+  h.overrides.chats = () => append.promise;
+  try {
+    h.bridge.handle({ type: 'chats.reload', data: { page: 2 } }); await settle();
+    await h.session.clearToken(); await h.session.setSessionTokens(tokenPair('next'));
+    const loadingCount = h.find('data.loading').filter(event => event.data.resource === 'chats').length;
+    append.resolve({ chats: [{ user: { id: 'previous-account-peer' }, unread: 1 }], total: 21, page: 2, limit: 20 }); await settle();
+    assert.equal(h.find('data.chats').length, 0, 'Previous account conversations must never enter the new inbox');
+    assert.equal(h.find('data.loading').filter(event => event.data.resource === 'chats').length, loadingCount);
+  } finally { h.bridge.close(); }
 });
 
 test('stale home and search reads cannot finish or error a newer skeleton', async () => {

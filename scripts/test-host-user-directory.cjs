@@ -133,7 +133,8 @@ const feed=(hosts=creators.slice(0,5),page=1,total=hosts.length,limit=20)=>({hos
   await page.setViewportSize({width:390,height:844});
 
   // Pagination is shared across roles and deduplicates stable IDs.
-  await page.getByRole('button',{name:'Load more users',exact:true}).click();
+  assert.equal(await page.getByRole('button',{name:'Load more users',exact:true}).count(),0);
+  await page.waitForFunction(()=>__sent.some(message=>message.type==='profiles.search'&&message.data.page===2&&message.data.q===''&&message.data.filter==='all'));
   assert.deepEqual((await sent('profiles.search')).at(-1),{q:'',page:2,filter:'all'});
   const third=person('507f1f77bcf86cd799439013','Third user',true);
   await profiles([mixed[1],third],3,2);

@@ -459,13 +459,14 @@ const homeData = { hosts: [mira], stage: [mira], featured: mira, total: 1, page:
     console.log('PASS chats: real thread navigation, new contact picker and no Online now strip');
 
     await navigate('chats');
-    await loadChats({ ...chatData(conversations.slice(0, 2)), total: 3 });
-    await page.getByRole('button', { name: 'Load more conversations', exact: true }).click();
-    await page.getByRole('status', { name: 'Loading conversations', exact: true }).waitFor();
+    await loadChats({ ...chatData(conversations.slice(0, 2)), total: 3, limit: 2 });
+    assert.equal(await page.getByRole('button', { name: 'Load more conversations', exact: true }).count(), 0);
+    await page.waitForFunction(() => __sent.filter(message => message.type === 'chats.reload').at(-1)?.data.page === 2);
+    await page.locator('#zc-list .zc-skeleton-row').first().waitFor();
     assert.equal(await rows().count(), 2, 'Pagination retains previously loaded conversations');
     assert.ok(await page.locator('.zc-list .zc-skeleton-row').count() > 0, 'Pagination appends shaped placeholders');
     assert.equal((await lastSent('chats.reload')).page, 2);
-    await receive('data.chats', { ...chatData(conversations.slice(2)), page: 2, total: 3, unreadCount: 3, unreadConversations: 2 });
+    await receive('data.chats', { ...chatData(conversations.slice(2)), page: 2, total: 3, limit: 2, unreadCount: 3, unreadConversations: 2 });
     await loading('chats', false, { page: 2 });
     assert.equal(await rows().count(), 3, 'The next page appends real conversations');
     assert.equal(await page.locator('.zc-list .zc-skeleton-row').count(), 0);

@@ -1769,6 +1769,7 @@ function r(){
  if(!window.ZIMI_LIVE_STREAMING_ENABLED&&['live','broadcast'].includes(S.v))S.v='home';
  if(window.ZimiHostAccess&&["broadcast","setup","waiting","ring","hcall","dialback","awards","payout","host-statistics"].includes(S.v)&&!isApprovedHost()&&!hostCallChecking(S.v))S.v="home";
  const inboxFocus=window.zcCaptureFocus?.();
+ const searchScroll=window.homeSearchCaptureScroll?.();
  const supportFocus=window.ZimiSupport?.capture();
  const officialFocus=window.ZimiOfficialChat?.capture();
  const postFocus=window.ZimiPostCreate?.capture();
@@ -1794,10 +1795,10 @@ function r(){
  if(S.v==="call"&&!S.cmp)paintGoal();
  if(S.v==="hcall"){paintHostTick();paintFeed();
   if(S.cmp){const i=document.getElementById("rmsg");if(i)i.focus()}}
- if(S.v==="search"){paintSearch();const i=document.getElementById("sq");if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length)}}
+ if(S.v==="search"){paintSearch();const i=document.getElementById("sq");if(i){i.focus({preventScroll:true});i.setSelectionRange(i.value.length,i.value.length)}}
  if(S.v==="post")scrollPost();
  if(S.v==="thread")paint();
- obAfterRender();if(window.ZimiHome)window.ZimiHome.afterRender();window.ZimiBeauty?.afterRender?.();if(window.ZimiMedia)window.ZimiMedia.attach();window.ZimiCardVideo?.attach();window.zcRestoreFocus?.(inboxFocus);window.ZimiSupport?.after(supportFocus);window.ZimiOfficialChat?.after(officialFocus);window.ZimiPostCreate?.after(postFocus);window.zrAfter?.(roomFocus);window.zpcAfter?.();window.hcAfterRender?.();zimiSecureScreen();window.ZimiOffline?.render();window.ZimiCallAlerts?.afterRender();window.ZimiLaunch?.check()}
+ obAfterRender();if(window.ZimiHome)window.ZimiHome.afterRender();window.ZimiBeauty?.afterRender?.();if(window.ZimiMedia)window.ZimiMedia.attach();window.ZimiCardVideo?.attach();window.zcRestoreFocus?.(inboxFocus);window.homeSearchRestoreScroll?.(searchScroll);window.ZimiSupport?.after(supportFocus);window.ZimiOfficialChat?.after(officialFocus);window.ZimiPostCreate?.after(postFocus);window.zrAfter?.(roomFocus);window.zpcAfter?.();window.hcAfterRender?.();zimiSecureScreen();window.ZimiOffline?.render();window.ZimiCallAlerts?.afterRender();window.ZimiLaunch?.check()}
 
 /* ---- Server events, delivered by the app (src/bridge.ts) ----
    The preview never receives these; the app build starts empty and fills in

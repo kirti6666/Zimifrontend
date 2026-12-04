@@ -170,7 +170,7 @@ export type WebMessage =
 /* App -> screens. The live events (call.*, gift.received, chat.message,
    wallet.balance, verification.status) come straight from the server socket. */
 export type DataResource = "home" | "search" | "users" | "activeHosts" | "catalog" | "notifications" | "chats" | "wallet" | "transactions" | "calls" | "posts" | "thread" | "missed" | "profileSettings" | "publicProfile" | "publicPosts" | "profileMvps" | "relationships" | "blocked" | "themes" | "ads" | "leaderboard" | "referral";
-type ReadResourceContext = { page?: number; q?: string; id?: string; period?: ProfileMvpPeriod | LeaderboardPeriod; requestId?: number; background?: boolean };
+type ReadResourceContext = { page?: number; q?: string; filter?: import("./api/types").ProfileDirectoryFilter; id?: string; period?: ProfileMvpPeriod | LeaderboardPeriod; requestId?: number; background?: boolean };
 export type AppMessage =
   | NativeMediaEvent
   | OfficialAppMessage
@@ -205,7 +205,7 @@ export type AppMessage =
   | { type: "account.deactivated"; data: { requestId: number } }
   | { type: "account.deactivate.error"; data: { message: string; requestId: number } }
   | { type: "data.posts"; data: { posts: UserPost[] } }
-  | { type: "data.error" | "operation.error"; data: { message: string; action?: string; code?: string; status?: number; to?: string; id?: string; requestId?: number; clientId?: string; gift?: string; idempotencyKey?: string; packId?: string; merchantOrderId?: string; q?: string; page?: number; messageIds?: string[] } }
+  | { type: "data.error" | "operation.error"; data: { message: string; action?: string; code?: string; status?: number; to?: string; id?: string; requestId?: number; clientId?: string; gift?: string; idempotencyKey?: string; packId?: string; merchantOrderId?: string; q?: string; page?: number; filter?: import("./api/types").ProfileDirectoryFilter; messageIds?: string[] } }
   | { type: "data.loaded"; data: Record<string, never> }
   | { type: "data.loading"; data: ReadResourceContext & { resource: DataResource; loading: boolean; error?: string } }
   | { type: "realtime.status"; data: { connected: boolean; message?: string } }
@@ -213,7 +213,7 @@ export type AppMessage =
   | { type: "keyboard"; data: { open: boolean } }
   | { type: "data.hosts"; data: { hosts: Host[] } }
   | { type: "data.home"; data: HomeData & { background?: boolean } }
-  | { type: "data.search"; data: { q: string; filter: import("./api/types").ProfileDirectoryFilter; hosts: Host[]; total: number; page: number } }
+  | { type: "data.search"; data: { q: string; filter: import("./api/types").ProfileDirectoryFilter; hosts: Host[]; total: number; page: number; limit?: number } }
   | { type: "data.users"; data: import("./api/types").MemberUsers & { q: string } }
   | { type: "data.activeHosts"; data: import("./api/types").ActiveHosts & { q: string } }
   | { type: "home.updated"; data: Record<string, never> }
@@ -625,7 +625,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
     message: errorMessage(error),
     ...(error instanceof ApiError ? { code: error.code, retryAfterSeconds: error.retryAfterSeconds } : {}),
   });
-  const operationError = (error: unknown, action?: string, context: { to?: string; id?: string; requestId?: number; clientId?: string; gift?: string; idempotencyKey?: string; packId?: string; merchantOrderId?: string; q?: string; page?: number } = {}) => {
+  const operationError = (error: unknown, action?: string, context: { to?: string; id?: string; requestId?: number; clientId?: string; gift?: string; idempotencyKey?: string; packId?: string; merchantOrderId?: string; q?: string; page?: number; filter?: import("./api/types").ProfileDirectoryFilter } = {}) => {
     reportDiagnosticError(error, action ?? "bridge.operation");
     const message = userFacingError(error, action);
     if (action?.startsWith("themes.")) emit({ type: "themes.error", data: { message, action, ...(error instanceof ApiError ? { code: error.code } : {}) } });
@@ -1684,14 +1684,14 @@ export function createBridge(post: (msg: AppMessage) => void) {
       case "home.reload": return loadHome(msg.data);
       case "hosts.search": {
         const q = msg.data.q, page = msg.data.page ?? 1;
-        return readResource("search", () => api.home({ q, mode: "popular", page }), data => { rememberHomePeers(data); emit({ type: "data.search", data: { q, filter: "all", hosts: data.hosts, total: data.total, page: data.page } }); }, { q, page });
+        return readResource("search", () => api.home({ q, mode: "popular", page }), data => { rememberHomePeers(data); emit({ type: "data.search", data: { q, filter: "all", hosts: data.hosts, total: data.total, page: data.page } }); }, { q, page, filter: "all" });
       }
       case "profiles.search": {
         const q = msg.data.q.trim(), page = msg.data.page ?? 1, filter = msg.data.filter;
         return readResource("search", () => api.profileDirectory(q, page, filter), data => {
           for (const peer of data.profiles) chatPeers.set(peer.id, peer);
-          emit({ type: "data.search", data: { q, filter: data.filter, hosts: data.profiles, total: data.total, page: data.page } });
-        }, { q, page });
+          emit({ type: "data.search", data: { q, filter: data.filter, hosts: data.profiles, total: data.total, page: data.page, limit: data.limit } });
+        }, { q, page, filter });
       }
       case "users.load": {
         const q = msg.data.q.trim(), page = msg.data.page ?? 1;
@@ -2917,6 +2917,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
           : msg.type === "wallet.checkout" ? { packId: msg.data.packId, idempotencyKey: msg.data.idempotencyKey }
           : msg.type === "wallet.verify" || msg.type === "wallet.payment.open" ? { merchantOrderId: msg.data.merchantOrderId }
           : msg.type === "ads.click" ? { id: msg.data.id }
+          : msg.type === "profiles.search" || msg.type === "hosts.search" ? { q: msg.data.q.trim(), page: msg.data.page ?? 1, filter: msg.type === "profiles.search" ? msg.data.filter : "all" as const }
           : msg.type === "users.load" || msg.type === "hosts.active.load" ? { q: msg.data.q.trim(), page: msg.data.page ?? 1 }
           : msg.type === "referral.apply" ? { requestId: msg.data.requestId } : {};
         operationError(error, msg.type, context);

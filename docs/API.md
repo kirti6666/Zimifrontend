@@ -64,6 +64,19 @@ with backoff. Backgrounding/cleanup aborts pending requests. It never touches th
 existing financial installation ID or first-launch permission state. Run
 `npm run test:acquisition` for transport, lifecycle, OTP and permission regressions.
 
+## Public profile search
+
+Search uses `profiles.search {q,page,filter}` for both members and hosts, backed
+by `GET /users/search?audience=all&q=...&page=N&limit=20&filter=all|online`.
+The next page loads automatically near the bottom of the user list, retaining
+existing rows and scroll position. Pagination shows row-shaped placeholders,
+allows one request at a time, and requires an explicit retry after failure.
+Empty, non-growing and final pages stop loading. Changing the query or All/Online
+filter starts a fresh first page; retired results never append to the new list.
+Native loading/error events include the query, filter and page, and responses
+are isolated to the current account and WebView document. `npm run test:search`
+checks pagination and the Search reference layout in the packaged web UI.
+
 ## Host user directory
 
 An approved host's Home header has Members and Active Hosts tabs. Members shows
@@ -98,6 +111,16 @@ and pages; Active Hosts refreshes on returning after 30 seconds, foregrounding
 or pull to refresh, without polling or repainting the other tab's input.
 
 ## Conversation ordering and engagement
+
+The Chat inbox loads the next `GET /chats?teamChat=1&page=N` page automatically
+as the conversation list approaches the bottom. All and Unread (including local
+search/filters) share the existing pagination; Calls and Missed remain separate.
+Only one next-page request runs at a time. Existing rows and scroll position stay
+visible during pagination, with row-shaped loading placeholders and an explicit
+retry after failure. Empty, non-growing and final pages stop automatic loading.
+A fresh page-one response replaces the inbox snapshot, and native request/session
+guards discard retired responses. `npm run test:chats` includes packaged-WebView
+scroll pagination checks.
 
 Message history and realtime delivery use the conversation's positive server
 `sequence`. Legacy messages sort first by `createdAt` then ID; sequenced messages

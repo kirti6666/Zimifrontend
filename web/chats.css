@@ -6,6 +6,7 @@
 .zc-app{--canvas:#1d0e1a}
 .zc-app .app{background:linear-gradient(160deg,#1e0f1b,#210f1c 65%,#1b0c17)}
 .zc-chats{max-width:760px;margin:auto;padding:calc(6 * var(--zc-u)) calc(16 * var(--zc-u)) calc(15 * var(--zc-u))}
+.zc-inbox-next{height:1px;width:100%;pointer-events:none}
 .zc-heading{display:flex;align-items:center;gap:calc(8 * var(--zc-u));margin-bottom:calc(10 * var(--zc-u));min-height:calc(38 * var(--zc-u))}
 .zc-heading h1{font-size:calc(26 * var(--zc-u));letter-spacing:calc(-0.8 * var(--zc-u));line-height:1.1;font-weight:750}
 .zc-new{color:var(--accent-ink);font-size:calc(12.5 * var(--zc-u));font-weight:650;white-space:nowrap}

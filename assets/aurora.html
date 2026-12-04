@@ -2802,6 +2802,7 @@ button.gpill[onclick]{cursor:pointer}
 .zc-app{--canvas:#1d0e1a}
 .zc-app .app{background:linear-gradient(160deg,#1e0f1b,#210f1c 65%,#1b0c17)}
 .zc-chats{max-width:760px;margin:auto;padding:calc(6 * var(--zc-u)) calc(16 * var(--zc-u)) calc(15 * var(--zc-u))}
+.zc-inbox-next{height:1px;width:100%;pointer-events:none}
 .zc-heading{display:flex;align-items:center;gap:calc(8 * var(--zc-u));margin-bottom:calc(10 * var(--zc-u));min-height:calc(38 * var(--zc-u))}
 .zc-heading h1{font-size:calc(26 * var(--zc-u));letter-spacing:calc(-0.8 * var(--zc-u));line-height:1.1;font-weight:750}
 .zc-new{color:var(--accent-ink);font-size:calc(12.5 * var(--zc-u));font-weight:650;white-space:nowrap}
@@ -11328,6 +11329,7 @@ function r(){
  if(!window.ZIMI_LIVE_STREAMING_ENABLED&&['live','broadcast'].includes(S.v))S.v='home';
  if(window.ZimiHostAccess&&["broadcast","setup","waiting","ring","hcall","dialback","awards","payout","host-statistics"].includes(S.v)&&!isApprovedHost()&&!hostCallChecking(S.v))S.v="home";
  const inboxFocus=window.zcCaptureFocus?.();
+ const searchScroll=window.homeSearchCaptureScroll?.();
  const supportFocus=window.ZimiSupport?.capture();
  const officialFocus=window.ZimiOfficialChat?.capture();
  const postFocus=window.ZimiPostCreate?.capture();
@@ -11353,10 +11355,10 @@ function r(){
  if(S.v==="call"&&!S.cmp)paintGoal();
  if(S.v==="hcall"){paintHostTick();paintFeed();
   if(S.cmp){const i=document.getElementById("rmsg");if(i)i.focus()}}
- if(S.v==="search"){paintSearch();const i=document.getElementById("sq");if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length)}}
+ if(S.v==="search"){paintSearch();const i=document.getElementById("sq");if(i){i.focus({preventScroll:true});i.setSelectionRange(i.value.length,i.value.length)}}
  if(S.v==="post")scrollPost();
  if(S.v==="thread")paint();
- obAfterRender();if(window.ZimiHome)window.ZimiHome.afterRender();window.ZimiBeauty?.afterRender?.();if(window.ZimiMedia)window.ZimiMedia.attach();window.ZimiCardVideo?.attach();window.zcRestoreFocus?.(inboxFocus);window.ZimiSupport?.after(supportFocus);window.ZimiOfficialChat?.after(officialFocus);window.ZimiPostCreate?.after(postFocus);window.zrAfter?.(roomFocus);window.zpcAfter?.();window.hcAfterRender?.();zimiSecureScreen();window.ZimiOffline?.render();window.ZimiCallAlerts?.afterRender();window.ZimiLaunch?.check()}
+ obAfterRender();if(window.ZimiHome)window.ZimiHome.afterRender();window.ZimiBeauty?.afterRender?.();if(window.ZimiMedia)window.ZimiMedia.attach();window.ZimiCardVideo?.attach();window.zcRestoreFocus?.(inboxFocus);window.homeSearchRestoreScroll?.(searchScroll);window.ZimiSupport?.after(supportFocus);window.ZimiOfficialChat?.after(officialFocus);window.ZimiPostCreate?.after(postFocus);window.zrAfter?.(roomFocus);window.zpcAfter?.();window.hcAfterRender?.();zimiSecureScreen();window.ZimiOffline?.render();window.ZimiCallAlerts?.afterRender();window.ZimiLaunch?.check()}
 
 /* ---- Server events, delivered by the app (src/bridge.ts) ----
    The preview never receives these; the app build starts empty and fills in
@@ -12367,26 +12369,27 @@ function contentRender(key){
 }
 Native.on('data.loading',d=>{
   if(!ContentLoading[d.resource])return;
+  // Search owns its page/query lifecycle so stale completions cannot clear an
+  // append request, and append failures keep the directory rows visible.
+  if(d.resource==='search'){homeSearchLoading(d);return}
   // A background refresh keeps an already shown list in place; only its new data replaces it.
   if(d.background&&d.resource!=='home'&&ContentLoading[d.resource].loaded)return;
   if(d.resource==='notifications'&&window.ZimiNotifications&&!window.ZimiNotifications.accepts(d))return;
-  if(d.resource==='search'&&d.q!==(S.sq||'').trim())return;
   if(d.resource==='leaderboard'&&!window.ZimiLeaderboard?.accepts(d))return;
   Object.assign(ContentLoading[d.resource],{loading:d.loading,error:d.error||'',page:d.page||1});
   if(d.resource==='home'){ContentLoading.home.background=!!d.background&&Home.loaded&&Home.queryKey===homeFeedKey();Home.loading=d.loading;Home.loadingMore=d.loading&&d.page>1;if(!d.loading){Home.error=d.error||''}}
-  if(d.resource==='search'){Home.searchLoading=d.loading;Home.searchMore=d.loading&&d.page>1;Home.searchError=d.error||''}
   contentRender(d.resource);
 });
 /* Results also settle placeholders when received from an older native shell. */
 for(const [event,key] of Object.entries({'data.home':'home','data.search':'search','data.catalog':'catalog','data.notifications':'notifications','data.chats':'chats','data.missed':'missed','data.calls':'calls','data.transactions':'transactions','data.leaderboard':'leaderboard','data.referral':'referral','data.posts':'posts','data.thread':'thread','wallet.balance':'wallet','data.profileSettings':'profileSettings','data.blocked':'blocked'}))Native.on(event,d=>{
   if(key==='notifications'&&window.ZimiNotifications&&!window.ZimiNotifications.accepts(d))return;
-  if(key==='search'&&d.q!==(S.sq||'').trim())return;
+  if(key==='search')return;
   if(key==='thread'&&d.with!==S.h)return;
   if(key==='leaderboard'&&!window.ZimiLeaderboard?.accepts(d))return;
   Object.assign(ContentLoading[key],{loading:false,error:'',loaded:true});
   if(!['home','search','catalog','notifications'].includes(key))contentRender(key);
 });
-Native.on('operation.error',d=>{const key={'home.reload':'home','hosts.search':'search','profiles.search':'search','catalog.load':'catalog','notifications.load':'notifications','chat.open':'thread'}[d.action];if(key){Object.assign(ContentLoading[key],{loading:false,error:d.message||'Unable to load. Please try again.'});contentRender(key)}});
+Native.on('operation.error',d=>{const key={'home.reload':'home','catalog.load':'catalog','notifications.load':'notifications','chat.open':'thread'}[d.action];if(key){Object.assign(ContentLoading[key],{loading:false,error:d.message||'Unable to load. Please try again.'});contentRender(key)}});
 function contentReset(){for(const key of resourceNames)Object.assign(ContentLoading[key],{loading:!DEMO,error:'',page:1,loaded:DEMO,background:false})}
 Native.on('session.none',contentReset);Native.on('session.expired',contentReset);
 
@@ -12755,7 +12758,7 @@ window.ZimiHomeRender = (() => {
    Preview people, activity and balances exist only in the DEMO build. */
 const Home = {
   loaded: DEMO, loading: false, loadingMore: false, error: '', filter: 'popular', dashboardFilter: 'popular', region: '', page: 1, firstPageIds:[], queryKey:'popular||',
-  searchLoading:false, searchMore:false, searchError:'', searchRows:[], searchPage:1, searchTotal:0, searchQuery:'', searchResultFilter:'all', searchFilter:'all',
+  searchLoading:false, searchMore:false, searchError:'', searchMoreError:'', searchRequestPage:0, searchRequestKey:'', searchHasMore:false, searchPaginationStopped:false, searchRows:[], searchPage:1, searchTotal:0, searchQuery:'', searchResultFilter:'all', searchFilter:'all',
   hosts: [], stage: [], featured: null, total: 0, pageLimit: 20, hasMore: false, paginationStopped: false, categories: ['Music','Talk','Gaming','Dance','Comedy','Fitness','Astrology'],
   broadcasterCount: 0, availableCount: 0, speedMatchEnabled: true, bonus: null,
   notifications: [], unreadCount: 0, gifts: [], packs: [], paymentsAvailable: false,
@@ -13027,17 +13030,92 @@ function homeSetPresence(online){if(online&&!isApprovedHost()){window.ZimiHostAc
   if(online)setTimeout(()=>window.ZimiCallAlerts?.prompt('online'),700);r()}
 function homeWaiting(){return hcWaitingView()}
 function homeCallSummary(){const s=S.sum,host=s?.k==='host',recharge=!!s?.outOfCoins&&!host;if(host)return hcSummaryView(s);return `<section class="zh-broadcast zh-summary"><div class="zh-ready-illustration">${hi('ph',42)}</div><h1>${recharge?'Your coins ran out.':'A moment well shared.'}</h1><p>${recharge?'The call ended when your balance reached zero. Recharge to call again.':s?.outOfCoins?'The call ended when the user ran out of coins.':'Your call has ended.'}</p><div class="zh-precall-details"><span>Duration <b>${clock(s?.sec||0)}</b></span><span>${host?'Coins earned':'Call charge'} <b>${s?.rate?`${n(s.coins||0)} coins`:'Free'}</b></span>${s?.entryFee?`<span>Entry fee <b>${n(s.entryFee)} coins</b></span>`:''}${!host&&s?.giftV?`<span>Gifts sent (${n(s.gifts||0)}) <b>${n(s.giftV)} coins</b></span>`:''}</div>${recharge?`<button class="zh-primary zh-full" onclick="S.callId=null;go('coins')">Buy coins</button>`:''}<button class="${recharge?'zh-soft':'zh-primary'} zh-full" onclick="S.callId=null;go('home');homeLoad()">Back to Home</button><button class="zh-soft zh-full" onclick="go('calls')">Call history</button>${window.ZimiAds?.card('call_summary')||''}</section>`}
-let homeSearchTimer;
-function homeSearchInput(value){S.sq=String(value).slice(0,100);clearTimeout(homeSearchTimer);if(DEMO)return homeSearchRequest();Home.searchLoading=true;Home.searchMore=false;Home.searchError='';contentStart('search',{page:1});homePaintSearch();homeSearchTimer=setTimeout(()=>homeSearchRequest(),280)}
+let homeSearchTimer=0;
+function homeSearchKey(){return JSON.stringify([(S.sq||'').trim(),Home.searchFilter])}
+function homeSearchAccepts(d){return (d.q===undefined||d.q===(S.sq||'').trim())&&(d.filter===undefined||d.filter===Home.searchFilter)}
+function homeSearchReset(){
+  clearTimeout(homeSearchTimer);homeSearchTimer=0;window.ZimiSearchInfinite?.reset();
+  Object.assign(Home,{searchRows:[],searchTotal:0,searchPage:1,searchQuery:'',searchFilter:'all',searchResultFilter:'all',searchError:'',searchMoreError:'',searchLoading:false,searchMore:false,searchRequestPage:0,searchRequestKey:'',searchHasMore:false,searchPaginationStopped:false});
+}
+function homeSearchInput(value){
+  S.sq=String(value).slice(0,100);clearTimeout(homeSearchTimer);homeSearchTimer=0;
+  if(DEMO)return homeSearchRequest();
+  window.ZimiSearchInfinite?.reset();
+  Object.assign(Home,{searchLoading:true,searchMore:false,searchError:'',searchMoreError:'',searchRequestPage:0,searchRequestKey:'',searchHasMore:false,searchPaginationStopped:false});
+  contentStart('search',{page:1});homePaintSearch();
+  homeSearchTimer=setTimeout(()=>{homeSearchTimer=0;if(S.v==='search'&&S.loggedIn)homeSearchRequest()},280);
+}
 
-function homeSearchRequest(more=false){if(more&&Home.searchLoading)return;const q=(S.sq||'').trim(),filter=Home.searchFilter,page=more?(Home.searchPage||1)+1:1;Home.searchLoading=!DEMO;Home.searchMore=more;Home.searchError='';if(DEMO){const rows=Home.hosts.filter(h=>(h.n+' '+h.cat).toLowerCase().includes(q.toLowerCase())&&(filter!=='online'||h.on));Home.searchRows=rows;Home.searchTotal=rows.length;Home.searchPage=1;Home.searchQuery=q;Home.searchResultFilter=filter;Home.searchLoading=false;Home.searchMore=false;homePaintSearch();return}contentStart('search',{page});homePaintSearch();Native.send('profiles.search',{q,page,filter})}
+function homeSearchRequest(more=false){
+  const q=(S.sq||'').trim(),filter=Home.searchFilter,key=homeSearchKey();
+  if(more&&(S.v!=='search'||Home.searchLoading||contentPending('search')||Home.searchRequestPage||!Home.searchHasMore||Home.searchPaginationStopped||Home.searchPage>=10000||Home.searchQuery!==q||Home.searchResultFilter!==filter))return;
+  clearTimeout(homeSearchTimer);homeSearchTimer=0;
+  const page=more?(Home.searchPage||1)+1:1;
+  if(!more){window.ZimiSearchInfinite?.reset();Home.searchHasMore=false;Home.searchPaginationStopped=false}
+  Object.assign(Home,{searchLoading:!DEMO,searchMore:more,searchError:'',searchMoreError:'',searchRequestPage:DEMO?0:page,searchRequestKey:key});
+  if(DEMO){
+    const rows=Home.hosts.filter(h=>(h.n+' '+h.cat).toLowerCase().includes(q.toLowerCase())&&(filter!=='online'||h.on));
+    Object.assign(Home,{searchRows:rows,searchTotal:rows.length,searchPage:1,searchQuery:q,searchResultFilter:filter,searchLoading:false,searchMore:false});homePaintSearch();return;
+  }
+  contentStart('search',{page});homePaintSearch();Native.send('profiles.search',{q,page,filter});
+}
 
-function homeSearchResults(){const pending=!DEMO&&(Home.searchLoading||contentPending('search')),more=pending&&Home.searchMore,error=!pending&&(Home.searchError||(!DEMO&&ContentLoading.search.error)),q=(S.sq||'').trim(),list=Home.searchQuery===q&&Home.searchResultFilter===Home.searchFilter?Home.searchRows||[]:[];if(pending&&!more)return contentSkeleton('rows','Finding profiles',6);if(error)return `<div class="zh-error" role="alert">${esc(error)}<button onclick="homeSearchRequest()">Retry</button></div>`;const empty=Home.searchFilter==='online'?'<div class="zh-empty"><h3>No users online</h3><p>Try All or search another name or user ID.</p></div>':q?'<div class="zh-empty"><h3>No users found</h3><p>Try another name or user ID.</p></div>':'<div class="zh-empty"><h3>No users to show yet</h3><p>New profiles will appear here.</p></div>';return `${list.length?profileSearchList(list):!pending?empty:''}${more?contentSkeleton('rows','Loading more profiles',3):''}${!pending&&Home.searchTotal>list.length?'<button class="zh-load-more" onclick="homeSearchRequest(true)">Load more users</button>':''}`}
+function homeSearchResults(){
+  const pending=!DEMO&&(Home.searchLoading||contentPending('search')),more=pending&&Home.searchMore,
+    error=!pending&&Home.searchError,moreError=!pending&&Home.searchMoreError,q=(S.sq||'').trim(),
+    list=Home.searchQuery===q&&Home.searchResultFilter===Home.searchFilter?Home.searchRows||[]:[];
+  if(pending&&!more)return contentSkeleton('rows','Finding profiles',6);
+  if(error)return `<div class="zh-error" role="alert">${esc(error)}<button onclick="homeSearchRequest()">Retry</button></div>`;
+  const empty=Home.searchFilter==='online'?'<div class="zh-empty"><h3>No users online</h3><p>Try All or search another name or user ID.</p></div>':q?'<div class="zh-empty"><h3>No users found</h3><p>Try another name or user ID.</p></div>':'<div class="zh-empty"><h3>No users to show yet</h3><p>New profiles will appear here.</p></div>';
+  return `${list.length?profileSearchList(list):!pending&&!moreError&&!Home.searchHasMore?empty:''}${more?contentSkeleton('rows','Loading more profiles',3):moreError?`<div class="zh-error" role="alert">${esc(moreError)}<button onclick="homeSearchRequest(true)">Retry loading more users</button></div>`:!DEMO&&!pending&&Home.searchHasMore?'<div id="profile-search-next" class="zh-feed-next" aria-hidden="true"></div>':''}`;
+}
 
-function homePaintSearch(){const el=document.getElementById('home-search-results');if(el)el.innerHTML=homeSearchResults();const recent=document.getElementById('home-search-recent');if(recent)recent.innerHTML=profileSearchRecentView();const heading=document.getElementById('search-users-title');if(heading)heading.textContent=Home.searchFilter==='online'?'Online users':'All users'}
+function homeSearchCaptureScroll(){
+  const el=document.getElementById('home-search-results'),root=document.getElementById('scroll-root');
+  if(S.v!=='search'||!el||!root||el.dataset.searchKey!==homeSearchKey()||el.dataset.searchOwner!==String(S.user?.id||''))return null;
+  const edge=root.getBoundingClientRect().top,anchor=[...el.querySelectorAll('[data-user-id]')].find(row=>row.getBoundingClientRect().bottom>edge);
+  return {top:root.scrollTop,key:homeSearchKey(),owner:String(S.user?.id||''),anchorId:anchor?.dataset.userId,offset:anchor?anchor.getBoundingClientRect().top-edge:0};
+}
+function homeSearchRestoreScroll(saved){
+  if(!saved||S.v!=='search'||saved.key!==homeSearchKey()||saved.owner!==String(S.user?.id||''))return;
+  const root=document.getElementById('scroll-root'),el=document.getElementById('home-search-results');if(!root||!el)return;
+  root.scrollTop=saved.top;
+  const next=saved.anchorId&&[...el.querySelectorAll('[data-user-id]')].find(row=>row.dataset.userId===saved.anchorId);
+  if(next)root.scrollTop+=next.getBoundingClientRect().top-root.getBoundingClientRect().top-saved.offset;
+}
+function homePaintSearch(){
+  // Keep the first visible result fixed when a footer or a new page is painted.
+  const saved=homeSearchCaptureScroll(),el=document.getElementById('home-search-results');
+  if(el){el.innerHTML=homeSearchResults();el.dataset.searchKey=homeSearchKey();el.dataset.searchOwner=String(S.user?.id||'')}
+  const recent=document.getElementById('home-search-recent');if(recent)recent.innerHTML=profileSearchRecentView();
+  const heading=document.getElementById('search-users-title');if(heading)heading.textContent=Home.searchFilter==='online'?'Online users':'All users';
+  homeSearchRestoreScroll(saved);
+  window.ZimiSearchInfinite?.attach();
+}
+
+function homeSearchFailure(message,page){
+  const more=page>1;
+  Object.assign(Home,{searchLoading:false,searchMore:false,searchRequestPage:0,searchError:more?'':message,searchMoreError:more?message:''});
+  Object.assign(ContentLoading.search,{loading:false,error:message,page});homePaintSearch();
+}
+function homeSearchLoading(d){
+  if(!homeSearchAccepts(d)||homeSearchTimer)return;
+  const page=Number(d.page)||1,key=homeSearchKey();
+  // A trailing page-one completion must not release a newly started next page.
+  // Results already settle their own request; later completions cannot clear a
+  // newer append error or restart pagination after it failed.
+  if(!d.loading&&!Home.searchRequestPage)return;
+  if(Home.searchRequestPage&&page!==Home.searchRequestPage)return;
+  if(page>1&&Home.searchRequestPage!==page)return;
+  if(!d.loading&&Home.searchRequestKey!==key)return;
+  if(d.error){homeSearchFailure(d.error,page);return}
+  Object.assign(ContentLoading.search,{loading:!!d.loading,error:'',page});
+  Object.assign(Home,{searchLoading:!!d.loading,searchMore:!!d.loading&&page>1,searchError:'',searchMoreError:'',searchRequestPage:d.loading?page:0,searchRequestKey:key});
+  homePaintSearch();
+}
 ZimiPullRefresh.register(['home','all-creators'],{refresh:()=>homeLoad(),busy:()=>Home.loading||contentPending('home')});
 ZimiPullRefresh.register('search',{refresh:()=>homeSearchRequest(),busy:()=>Home.searchLoading||contentPending('search')});
-function homeSearchView(){profileSearchScope();return `<section class="zh-home zh-search"><h1 class="zh-home-title">Search</h1>${profileSearchFilters()}<div id="home-search-recent">${profileSearchRecentView()}</div><section class="zh-search-section" aria-labelledby="search-users-title"><h2 id="search-users-title">${Home.searchFilter==='online'?'Online users':'All users'}</h2><div id="home-search-results" aria-live="polite">${homeSearchResults()}</div></section></section>`}
+function homeSearchView(){profileSearchScope();return `<section class="zh-home zh-search"><h1 class="zh-home-title">Search</h1>${profileSearchFilters()}<div id="home-search-recent">${profileSearchRecentView()}</div><section class="zh-search-section" aria-labelledby="search-users-title"><h2 id="search-users-title">${Home.searchFilter==='online'?'Online users':'All users'}</h2><div id="home-search-results" data-search-key="${esc(homeSearchKey())}" data-search-owner="${esc(String(S.user?.id||''))}" aria-live="polite">${homeSearchResults()}</div></section></section>`}
 function homeTheme(){document.documentElement.classList.toggle('zc-app',S.v==='chats');document.documentElement.classList.toggle('zw-app',S.v==='coins');const active=!['welcome','login'].includes(S.v);document.documentElement.classList.toggle('zh-app',active);if(active&&!window.ZimiThemes){document.documentElement.dataset.theme='dark';document.documentElement.dataset.canvas='#210f1d'}document.getElementById('nav')?.classList.toggle('zh-nav',['home','chats','profile','settings'].includes(S.v));window.ZimiProfile?.theme()}
 window.ZimiHome={render:()=>homeScreen(),coins:homeCoins,nav:homeNav,theme:homeTheme,views:{search:homeSearchView,notifications:homeNotificationsView,broadcast:homeBroadcast,live:homeLive},header:()=>{
   if(S.v==='home')return homeHeader();
@@ -13073,7 +13151,20 @@ Native.on('data.home',d=>{
 });
 Native.on('data.notifications',d=>window.ZimiNotifications.receive(d));
 Native.on('data.hosts',()=>{homeValidatePreparingPeer();if(S.v==='precall')r()});
-Native.on('data.search',d=>{if(d.q!==(S.sq||'').trim()||d.filter!==Home.searchFilter)return;Home.searchLoading=false;Home.searchMore=false;Home.searchError='';Home.searchQuery=d.q;Home.searchResultFilter=d.filter;Home.searchPage=d.page;Home.searchTotal=d.total;const rows=(d.hosts||[]).map(homeCreator);Home.searchRows=d.page>1?[...(Home.searchRows||[]),...rows.filter(h=>!Home.searchRows?.some(x=>x.id===h.id))]:rows;profileSearchRefreshRecent(rows);homePaintSearch()});
+Native.on('data.search',d=>{
+  if(d.q!==(S.sq||'').trim()||d.filter!==Home.searchFilter||homeSearchTimer)return;
+  const page=Number(d.page)||1,key=homeSearchKey(),q=(S.sq||'').trim(),filter=Home.searchFilter;
+  // Page one is an authoritative snapshot; later pages belong only to the
+  // pending request for this directory query and availability filter.
+  if(page>1&&(page!==Home.searchRequestPage||page!==Home.searchPage+1||Home.searchRequestKey!==key||Home.searchQuery!==q||Home.searchResultFilter!==filter))return;
+  const previous=page>1?Home.searchRows:[],previousCount=previous.length,rows=(d.hosts||[]).map(homeCreator),byId=new Map(previous.map(row=>[row.id,row]));
+  for(const row of rows)byId.set(row.id,row);
+  const list=[...byId.values()],total=Math.max(0,Number(d.total)||0),limit=Number(d.limit),stopped=!rows.length||page>1&&list.length<=previousCount;
+  const pagesRemain=typeof d.hasMore==='boolean'?d.hasMore:Number.isSafeInteger(limit)&&limit>0?page*limit<total:list.length<total;
+  Object.assign(Home,{searchRows:list,searchQuery:q,searchResultFilter:filter,searchPage:page,searchTotal:total,searchLoading:false,searchMore:false,searchError:'',searchMoreError:'',searchRequestPage:0,searchRequestKey:key,searchPaginationStopped:stopped,searchHasMore:!stopped&&page<10000&&pagesRemain});
+  Object.assign(ContentLoading.search,{loading:false,error:'',page,loaded:true});
+  profileSearchRefreshRecent(rows);homePaintSearch();
+});
 Native.on('data.catalog',d=>{Home.gifts=d.gifts||[];Home.packs=d.packs||[];Home.paymentsAvailable=!!d.paymentsAvailable;const browsing=window.ZimiCoins?.paintGiftBrowser?.();if(S.v==='thread'&&(!Home.giftTo||browsing)&&typeof zcPaintThreadGifts==='function')zcPaintThreadGifts();else if(S.v==='coins'||S.v==='thread'||Home.giftTo)r()});
 Native.on('call.matched',d=>{Home.matching=false;const h=homeRemember(d.host);homeCall(h.id)});
 Native.on('awards.claimed',d=>{Home.claiming=false;if(Home.bonus?.id===d.task)Home.bonus.claimed=true;appNotice('Reward added to your wallet.');r()});
@@ -13109,8 +13200,16 @@ window.addEventListener('zimi:host-access',event=>{
   if(['home','all-creators','chats','profile','settings','notifications'].includes(S.v))r();
 });
 Native.on('session.expired',()=>homeReset());Native.on('session.none',()=>homeReset());
-function homeReset(){S.answering=null;S.acceptingCall=false;window.ZimiNotifications?.reset();homeCancelPrepare('',false);S.allowPreparedCall=false;S.nextCallVoice=false;S.pcerr='';if(window.ZimiProfile)zpReset();window.ZimiNavigation?.reset();window.ZimiHostAccess?.reset();if(window.zcReset)zcReset();contentReset();window.ZimiCoins?.reset();clearTimeout(homeSearchTimer);Object.assign(Home,{hosts:[],stage:[],featured:null,total:0,pageLimit:20,hasMore:false,paginationStopped:false,broadcasterCount:0,availableCount:0,bonus:null,notifications:[],unreadCount:0,checkout:null,checkoutAttempt:null,checkoutBusy:false,stream:null,streamBusy:false,dashboardCall:null,dashboardSetup:null,pendingClose:null,closeError:'',hosting:false,messages:[],giftTo:null,giftAttempt:null,giftBusy:false,gifts:[],packs:[],paymentsAvailable:false,packId:'',notifyLoading:false,claiming:false,loaded:false,loading:false,loadingMore:false,error:'',speedMatchEnabled:true,matching:false,searchRows:[],searchQuery:'',searchResultFilter:'all',searchFilter:'all',searchPage:1,searchMore:false,searchTotal:0,searchError:'',searchLoading:false,preparingCall:false,preparingVoice:false,presenceBusy:false,mediaStatus:'',draftTitle:'',filter:'popular',dashboardFilter:'popular',region:'',page:1,firstPageIds:[],queryKey:'popular||'});window.ZimiMedia?.stop()}
-Native.on('operation.error',d=>{if(['hosts.search','profiles.search'].includes(d.action)){Home.searchLoading=false;Home.searchMore=false;Home.searchError=d.message;homePaintSearch()}});
+function homeReset(){S.answering=null;S.acceptingCall=false;window.ZimiNotifications?.reset();homeCancelPrepare('',false);S.allowPreparedCall=false;S.nextCallVoice=false;S.pcerr='';if(window.ZimiProfile)zpReset();window.ZimiNavigation?.reset();window.ZimiHostAccess?.reset();if(window.zcReset)zcReset();contentReset();window.ZimiCoins?.reset();homeSearchReset();Object.assign(Home,{hosts:[],stage:[],featured:null,total:0,pageLimit:20,hasMore:false,paginationStopped:false,broadcasterCount:0,availableCount:0,bonus:null,notifications:[],unreadCount:0,checkout:null,checkoutAttempt:null,checkoutBusy:false,stream:null,streamBusy:false,dashboardCall:null,dashboardSetup:null,pendingClose:null,closeError:'',hosting:false,messages:[],giftTo:null,giftAttempt:null,giftBusy:false,gifts:[],packs:[],paymentsAvailable:false,packId:'',notifyLoading:false,claiming:false,loaded:false,loading:false,loadingMore:false,error:'',speedMatchEnabled:true,matching:false,searchRows:[],searchQuery:'',searchResultFilter:'all',searchFilter:'all',searchPage:1,searchMore:false,searchTotal:0,searchError:'',searchLoading:false,preparingCall:false,preparingVoice:false,presenceBusy:false,mediaStatus:'',draftTitle:'',filter:'popular',dashboardFilter:'popular',region:'',page:1,firstPageIds:[],queryKey:'popular||'});window.ZimiMedia?.stop()}
+Native.on('operation.error',d=>{
+  if(!['hosts.search','profiles.search'].includes(d.action)||!homeSearchAccepts(d)||Home.searchRequestKey!==homeSearchKey()||homeSearchTimer)return;
+  const failedPage=Home.searchMoreError?Home.searchPage+1:Home.searchError?1:0,page=Number(d.page)||Home.searchRequestPage||failedPage;
+  if(!page||Home.searchRequestPage&&page!==Home.searchRequestPage||!Home.searchRequestPage&&page!==failedPage)return;
+  // Older shells emit the same failure twice, without page metadata on the
+  // operation event. Keep an already classified append error beneath its rows.
+  if(page>1&&page!==Home.searchPage+1)return;
+  homeSearchFailure(d.message||'Unable to load. Please try again.',page);
+});
 document.addEventListener('aurora:navigate',()=>{homeCancelPrepare();if(!DEMO&&['home','all-creators'].includes(S.v)&&Home.queryKey!==homeFeedKey())homeLoad();if(S.v==='search'){Home.searchRows=[];Home.searchTotal=0;homeSearchRequest()}if(S.v==='coins'&&!DEMO)Native.send('catalog.load')});
 window.addEventListener('pagehide',()=>homeCancelPrepare('',false));
 
@@ -13299,10 +13398,10 @@ const PROFILE_SEARCH_RECENT_LIMIT=8;
 let profileSearchOwner='',profileSearchRecent=[];
 // Recents contain only profiles this account actually opened during this session.
 // Keep them in memory: logout/account changes retire names, photos and queries.
-function profileSearchReset(){profileSearchOwner='';profileSearchRecent=[]}
+function profileSearchReset(){profileSearchOwner='';profileSearchRecent=[];homeSearchReset()}
 function profileSearchScope(){
   const owner=DEMO?'demo':String(S.user?.id||'');
-  if(owner!==profileSearchOwner){profileSearchOwner=owner;profileSearchRecent=[];clearTimeout(homeSearchTimer);S.sq='';Object.assign(Home,{searchRows:[],searchTotal:0,searchPage:1,searchQuery:'',searchFilter:'all',searchResultFilter:'all',searchError:'',searchLoading:false,searchMore:false})}
+  if(owner!==profileSearchOwner){profileSearchOwner=owner;profileSearchRecent=[];S.sq='';homeSearchReset()}
   return owner;
 }
 function profileSearchRefreshRecent(rows){profileSearchRecent=profileSearchRecent.map(previous=>rows.find(row=>row.id===previous.id)||previous)}
@@ -13335,6 +13434,47 @@ function profileSearchRow(profile){
 function profileSearchList(rows){return `<div class="zh-user-list" aria-label="Users and hosts">${rows.map(profileSearchRow).join('')}</div>`}
 Native.on('session',()=>profileSearchScope());Native.on('auth.ok',()=>profileSearchScope());
 Native.on('session.none',profileSearchReset);Native.on('session.expired',profileSearchReset);
+
+/* Search has its own sentinel: Home's observer must never request directory
+   pages, and a changed query/filter retires callbacks from the old list. */
+window.ZimiSearchInfinite=(()=>{
+  const margin=240;
+  let root=null,target=null,observer=null,frame=0,generation=0,query='',foreground=true;
+  const scope=()=>!DEMO&&S.loggedIn&&S.v==='search';
+  function ready(){return scope()&&foreground&&!document.hidden&&!window.ZimiOffline?.isOffline()&&Home.searchHasMore&&!Home.searchPaginationStopped&&Home.searchPage<10000&&Home.searchQuery===(S.sq||'').trim()&&Home.searchResultFilter===Home.searchFilter&&!Home.searchLoading&&!contentPending('search')&&!Home.searchRequestPage&&!Home.searchError&&!Home.searchMoreError}
+  function check(){
+    frame=0;
+    if(!ready()||!root?.isConnected||!target?.isConnected||query!==homeSearchKey()||target!==document.getElementById('profile-search-next'))return;
+    const viewport=root.getBoundingClientRect(),footer=target.getBoundingClientRect();
+    if(root.clientHeight>0&&footer.top<=viewport.bottom+margin&&footer.bottom>=viewport.top)homeSearchRequest(true);
+  }
+  function schedule(){if(!frame)frame=requestAnimationFrame(check)}
+  function reset(){
+    generation++;observer?.disconnect();observer=null;root?.removeEventListener('scroll',schedule);
+    if(frame)cancelAnimationFrame(frame);
+    frame=0;root=null;target=null;query='';
+  }
+  function attach(){
+    const nextRoot=document.getElementById('scroll-root'),next=scope()&&foreground&&!document.hidden&&document.getElementById('profile-search-next');
+    if(!nextRoot||!next){reset();return}
+    if(root!==nextRoot||target!==next||query!==homeSearchKey()){
+      reset();root=nextRoot;target=next;query=homeSearchKey();const own=generation;
+      root.addEventListener('scroll',schedule,{passive:true});
+      if(typeof IntersectionObserver==='function'){
+        observer=new IntersectionObserver(entries=>{if(own===generation&&entries.some(entry=>entry.target===target&&entry.isIntersecting))schedule()},{root,rootMargin:`0px 0px ${margin}px 0px`});
+        observer.observe(target);
+      }
+    }
+    schedule();
+  }
+  const previous=ZimiHome.afterRender;ZimiHome.afterRender=()=>{previous();attach()};
+  document.addEventListener('aurora:navigate',()=>{if(S.v!=='search'){clearTimeout(homeSearchTimer);homeSearchTimer=0}attach()});
+  document.addEventListener('visibilitychange',attach);
+  window.addEventListener('resize',schedule,{passive:true});window.addEventListener('pagehide',reset);window.addEventListener('pageshow',attach);
+  Native.on('app.background',()=>{foreground=false;reset()});Native.on('app.foreground',()=>{foreground=true;attach()});
+  Native.on('connection.status',schedule);Native.on('session.none',reset);Native.on('session.expired',reset);
+  return {attach,reset};
+})();
 
 /* All Creators reuses the authenticated popular feed and its server pagination.
    Availability presentation comes from homeRemember/hostFrom; never filter a
@@ -21238,7 +21378,7 @@ Native.on('verify.ended',d=>{
 ['session.none','session.expired'].forEach(type=>Native.on(type,()=>{if(ZVerify.state)zvClose()}));
 
 /* Inbox presentation. Production conversations and counts come from the bridge. */
-const Chats={rows:[],query:'',filter:'all',sort:'recent',onlineOnly:false,filtersOpen:false,composeOpen:false,composeQuery:'',readBusy:false,readError:'',page:1,total:0,unreadCount:0,unreadConversations:0,loadingMore:false,drafts:{},gifts:{},playing:'',threadPermission:null,revealed:{},menu:'',reply:null,editing:null,typingPeer:'',typingUntil:0,hidden:new Set(),readIds:new Set(),messageIds:new Set()};
+const Chats={rows:[],query:'',filter:'all',sort:'recent',onlineOnly:false,filtersOpen:false,composeOpen:false,composeQuery:'',readBusy:false,readError:'',page:1,total:0,unreadCount:0,unreadConversations:0,loadingMore:false,requestPage:0,hasMore:false,paginationStopped:false,moreError:'',drafts:{},gifts:{},playing:'',threadPermission:null,revealed:{},menu:'',reply:null,editing:null,typingPeer:'',typingUntil:0,hidden:new Set(),readIds:new Set(),messageIds:new Set()};
 const ZC_TYPING_IDLE_MS=1200,ZC_TYPING_RENEW_MS=3000;
 const zcTypingOut={peer:'',active:false,version:0,idle:null,renew:null};
 let zcTypingInTimer=null,zcTypingInVersion=0;
@@ -21344,8 +21484,19 @@ function zcGuardChat(id){const reason=zcChatBlockReason(id);if(reason)appNotice(
 function zcThreadBlocked(){if(DEMO)return '';return zcChatBlockReason(S.h)||(contentPending('thread')?'Loading this conversation. Please wait.':ContentLoading.thread.error)||((Chats.threadPermission?.with===S.h&&Chats.threadPermission.canSend===false)?Chats.threadPermission.reason||'You can\'t send messages in this conversation right now.':'')}
 function zcUnread(){return (DEMO?Chats.rows.filter(c=>c.unread>0).length:Chats.unreadConversations)+(window.ZimiOfficialChat?.unread()>0?1:0)}
 window.ZimiChats={unread:zcUnread,reset:zcReset};
-function zcCaptureFocus(){const el=document.activeElement;if(!el||!['cq','zc-contact-query'].includes(el.id))return null;return {id:el.id,start:el.selectionStart,end:el.selectionEnd}}
-function zcRestoreFocus(saved){if(!saved)return;const el=document.getElementById(saved.id);if(el){el.focus({preventScroll:true});el.setSelectionRange(saved.start,saved.end)}}
+function zcCaptureScroll(){
+ const root=document.getElementById('scroll-root'),list=document.getElementById('zc-list');if(S.v!=='chats'||!root||!list)return null;
+ const top=root.getBoundingClientRect().top,anchor=[...list.querySelectorAll('[data-conversation-peer]')].find(node=>node.getBoundingClientRect().bottom>top);
+ return {owner:S.user?.id,top:root.scrollTop,peer:anchor?.dataset.conversationPeer,offset:anchor?anchor.getBoundingClientRect().top-top:0};
+}
+function zcRestoreScroll(saved){
+ if(!saved||S.v!=='chats'||saved.owner!==S.user?.id)return;const root=document.getElementById('scroll-root');if(!root)return;
+ root.scrollTop=saved.top;
+ const anchor=[...document.querySelectorAll('#zc-list [data-conversation-peer]')].find(node=>node.dataset.conversationPeer===saved.peer);
+ if(anchor)root.scrollTop+=anchor.getBoundingClientRect().top-root.getBoundingClientRect().top-saved.offset;
+}
+function zcCaptureFocus(){const el=document.activeElement,scroll=zcCaptureScroll(),focused=el&&['cq','zc-contact-query'].includes(el.id);return focused?{id:el.id,start:el.selectionStart,end:el.selectionEnd,scroll}:scroll?{scroll}:null}
+function zcRestoreFocus(saved){if(!saved)return;const el=saved.id&&document.getElementById(saved.id);if(el){el.focus({preventScroll:true});el.setSelectionRange(saved.start,saved.end)}zcRestoreScroll(saved.scroll)}
 function zcTime(c){if(c.displayTime)return c.displayTime;const at=new Date(c.lastAt);if(Number.isNaN(at.getTime()))return c.time||'';const age=Math.max(0,Date.now()-at.getTime()),minutes=Math.floor(age/60000);if(minutes<1)return 'Now';if(minutes<60)return minutes+'m ago';if(minutes<1440)return Math.floor(minutes/60)+'h ago';const yesterday=new Date();yesterday.setDate(yesterday.getDate()-1);return at.toDateString()===yesterday.toDateString()?'Yesterday':at.toLocaleDateString('en-IN',{month:'short',day:'numeric'})}
 function zcPhoto(h,extra=''){return `<span class="zc-avatar ${extra}">${homeCover({...h,coverUrl:h.avatarUrl||h.coverUrl})}</span>`}
 function zcRows(){const q=Chats.query.trim().toLowerCase();let rows=Chats.rows.filter(c=>{
@@ -21355,8 +21506,8 @@ function zcRows(){const q=Chats.query.trim().toLowerCase();let rows=Chats.rows.f
 });return rows.sort((a,b)=>Chats.sort==='name'?a.user.name.localeCompare(b.user.name):Chats.sort==='unread'&&(a.unread||b.unread)?b.unread-a.unread:(Date.parse(b.lastAt)||0)-(Date.parse(a.lastAt)||0))}
 function zcTabs(){const tabs=[['all','All'],['unread','Unread'],['calls','Calls'],['missed','Missed calls']];return `<div class="zc-tabs" role="tablist" aria-label="Conversation categories">${tabs.map(([key,label])=>`<button role="tab" aria-selected="${Chats.filter===key}" class="${Chats.filter===key?'selected':''}" onclick="zcSetFilter('${key}')">${label}</button>`).join('')}</div>`}
 function zcSetFilter(value){Chats.filter=value;r()}
-function zcRow(c){const h=zcPerson(c),bot=DEMO&&c.bot;return `<button class="zc-row rowlink ${c.unread?'zc-unread':''}" onclick="${bot?'homeNotifications()':`zcOpen('${domId(h.id)}')`}" aria-label="${esc(h.n)}${c.unread?', '+c.unread+' unread messages':''}"><span class="zc-avatar-wrap">${bot?`<span class="zc-avatar zc-bot">${ci('robot',30)}</span><span class="zc-bot-label">BOT</span>`:zcPhoto(h)+`<i data-presence-peer="${domId(h.id)}" class="zc-presence ${h.on?'online':''}" aria-label="${h.on?'Online':'Offline'}" ${h.presenceKnown===false?'hidden':''}></i>`}</span><span class="zc-row-body"><span class="zc-row-heading"><span class="zc-name">${esc(h.n)}${bot?' '+hi('shield',17):''}</span><time datetime="${esc(c.lastAt||'')}">${esc(zcTime(c))}</time></span><span class="zc-row-preview"><span class="zc-message ${c.lastKind==='gift'?'zc-gift-message':''}">${c.lastKind==='gift'?hi('gift',17):c.lastKind==='voice'?hi('mic',17):c.lastKind==='image'?ci('image',17):c.lastKind==='call'?hi('ph',17):c.lastMine?ci(c.lastStatus==='read'?'checks':'check',17):''}<span>${c.lastDeleted?'Message deleted':escChat(c.last||(c.lastKind==='image'?'Photo':c.lastKind==='voice'?'Voice message':'Start a conversation'))}</span></span>${c.unread?`<span class="zc-unread-count">${c.unread>99?'99+':n(c.unread)}</span>`:''}</span></span></button>`}
-function zcSkeleton(){return `<div class="zc-inbox-skeleton" role="status" aria-label="Loading conversations" aria-busy="true"><div aria-hidden="true">${Array.from({length:6},()=>`<div class="zc-row zc-skeleton-row"><span class="zh-skeleton-shape zc-avatar"></span><span class="zc-row-body"><span class="zc-row-heading">${skeletonLine('60%',17)}${skeletonLine('36px',10)}</span>${skeletonLine('90%',12)}</span></div>`).join('')}</div></div>`}
+function zcRow(c){const h=zcPerson(c),bot=DEMO&&c.bot;return `<button data-conversation-peer="${domId(h.id)}" class="zc-row rowlink ${c.unread?'zc-unread':''}" onclick="${bot?'homeNotifications()':`zcOpen('${domId(h.id)}')`}" aria-label="${esc(h.n)}${c.unread?', '+c.unread+' unread messages':''}"><span class="zc-avatar-wrap">${bot?`<span class="zc-avatar zc-bot">${ci('robot',30)}</span><span class="zc-bot-label">BOT</span>`:zcPhoto(h)+`<i data-presence-peer="${domId(h.id)}" class="zc-presence ${h.on?'online':''}" aria-label="${h.on?'Online':'Offline'}" ${h.presenceKnown===false?'hidden':''}></i>`}</span><span class="zc-row-body"><span class="zc-row-heading"><span class="zc-name">${esc(h.n)}${bot?' '+hi('shield',17):''}</span><time datetime="${esc(c.lastAt||'')}">${esc(zcTime(c))}</time></span><span class="zc-row-preview"><span class="zc-message ${c.lastKind==='gift'?'zc-gift-message':''}">${c.lastKind==='gift'?hi('gift',17):c.lastKind==='voice'?hi('mic',17):c.lastKind==='image'?ci('image',17):c.lastKind==='call'?hi('ph',17):c.lastMine?ci(c.lastStatus==='read'?'checks':'check',17):''}<span>${c.lastDeleted?'Message deleted':escChat(c.last||(c.lastKind==='image'?'Photo':c.lastKind==='voice'?'Voice message':'Start a conversation'))}</span></span>${c.unread?`<span class="zc-unread-count">${c.unread>99?'99+':n(c.unread)}</span>`:''}</span></span></button>`}
+function zcSkeleton(more=false){return `<div class="zc-inbox-skeleton" role="status" aria-label="${more?'Loading more conversations':'Loading conversations'}" aria-busy="true"><div aria-hidden="true">${Array.from({length:more?3:6},()=>`<div class="zc-row zc-skeleton-row"><span class="zh-skeleton-shape zc-avatar"></span><span class="zc-row-body"><span class="zc-row-heading">${skeletonLine('60%',17)}${skeletonLine('36px',10)}</span>${skeletonLine('90%',12)}</span></div>`).join('')}</div></div>`}
 /* Calls and Missed calls are call history, not conversations. Their rows share the chat
    row geometry: a row opens the other person's profile; a missed call adds Call back. */
 function zcOpenPerson(id){go(g(id)?'host':'user',id)}
@@ -21388,12 +21539,35 @@ function zcList(){
   if(Chats.filter==='missed')return zcMissedList();
   const official=window.ZimiOfficialChat?.row()||'';
   if(zcPending())return official+zcSkeleton();
-  const error=!DEMO&&ContentLoading.chats.error;
+  const moreError=!DEMO&&(Chats.moreError||(ContentLoading.chats.page>1&&ContentLoading.chats.error)),error=!DEMO&&!moreError&&ContentLoading.chats.error;
   if(error)return official+`<div class="zh-error" role="alert">${esc(error)}<button onclick="zcReload()">Retry</button></div>`;
-  const rows=zcRows();return `${official}${rows.length?rows.map(zcRow).join(''):official?'':`<div class="zc-empty">${Chats.query||Chats.filter!=='all'||Chats.onlineOnly?hi('chat',34):`<img class="zc-empty-photo" src="${OB_MEDIA[0]}" alt="" decoding="async">`}<h2>${Chats.query||Chats.filter!=='all'||Chats.onlineOnly?'No conversations found':'Your next connection starts here'}</h2><p>${Chats.query||Chats.filter!=='all'||Chats.onlineOnly?'Try a different search or adjust your filters.':'Meet a creator and send your first hello.'}</p><button class="zh-soft" onclick="${Chats.query||Chats.filter!=='all'||Chats.onlineOnly?'zcResetFilters()':'zcCompose()'}">${Chats.query||Chats.filter!=='all'||Chats.onlineOnly?'Clear filters':'New conversation'}</button></div>`}${Chats.loadingMore&&contentPending('chats')?zcSkeleton():Chats.total>Chats.rows.length?'<button class="zh-load-more" onclick="zcReload(true)">Load more conversations</button>':''}`;
+  const rows=zcRows();return `${official}${rows.length?rows.map(zcRow).join(''):official||Chats.hasMore||Chats.loadingMore||moreError?'':`<div class="zc-empty">${Chats.query||Chats.filter!=='all'||Chats.onlineOnly?hi('chat',34):`<img class="zc-empty-photo" src="${OB_MEDIA[0]}" alt="" decoding="async">`}<h2>${Chats.query||Chats.filter!=='all'||Chats.onlineOnly?'No conversations found':'Your next connection starts here'}</h2><p>${Chats.query||Chats.filter!=='all'||Chats.onlineOnly?'Try a different search or adjust your filters.':'Meet a creator and send your first hello.'}</p><button class="zh-soft" onclick="${Chats.query||Chats.filter!=='all'||Chats.onlineOnly?'zcResetFilters()':'zcCompose()'}">${Chats.query||Chats.filter!=='all'||Chats.onlineOnly?'Clear filters':'New conversation'}</button></div>`}${Chats.loadingMore?zcSkeleton(true):moreError?`<div class="zh-error" role="alert">${esc(moreError)}<button type="button" onclick="zcReload(true)">Retry loading more conversations</button></div>`:!DEMO&&Chats.hasMore?'<div id="zc-inbox-next" class="zc-inbox-next" aria-hidden="true"></div>':''}`;
 }
-function zcPaintList(){const list=document.getElementById('zc-list');if(list)list.innerHTML=zcList();contentImagesReady();window.ZimiPeerPresence?.watch()}
-function zcReload(more=false){if(DEMO)return;if(more&&contentPending('chats'))return;Chats.loadingMore=more;contentStart('chats',{page:more?Chats.page+1:1});Native.send('chats.reload',{page:more?Chats.page+1:1});r()}
+function zcPaintList(){const saved=zcCaptureScroll(),list=document.getElementById('zc-list');if(list)list.innerHTML=zcList();zcRestoreScroll(saved);contentImagesReady();window.ZimiPeerPresence?.watch();ZcInboxInfinite.attach()}
+function zcReload(more=false){
+ if(DEMO||more&&(Chats.requestPage||contentPending('chats')||Chats.loadingMore||!Chats.hasMore||Chats.page>=10000))return;
+ const page=more?Chats.page+1:1;Chats.requestPage=page;Chats.loadingMore=more;Chats.moreError='';
+ contentStart('chats',{page});Native.send('chats.reload',{page});r();
+}
+/* The inbox uses the app scroller, including WebViews without IntersectionObserver. */
+const ZcInboxInfinite=(()=>{
+ const margin=240;let root=null,target=null,observer=null,frame=0,generation=0,foreground=true;
+ const scope=()=>!DEMO&&S.loggedIn&&S.v==='chats'&&['all','unread'].includes(Chats.filter);
+ const ready=()=>scope()&&foreground&&!document.hidden&&!Chats.composeOpen&&!Chats.filtersOpen&&!window.ZimiOffline?.isOffline()&&Chats.hasMore&&!Chats.paginationStopped&&Chats.page<10000&&!Chats.requestPage&&!Chats.loadingMore&&!contentPending('chats')&&!Chats.moreError&&!ContentLoading.chats.error;
+ function check(){frame=0;if(!ready()||!root?.isConnected||!target?.isConnected||target!==document.getElementById('zc-inbox-next'))return;const viewport=root.getBoundingClientRect(),footer=target.getBoundingClientRect();if(root.clientHeight>0&&footer.top<=viewport.bottom+margin&&footer.bottom>=viewport.top)zcReload(true)}
+ function schedule(){if(!frame)frame=requestAnimationFrame(check)}
+ function reset(){generation++;observer?.disconnect();observer=null;root?.removeEventListener('scroll',schedule);if(frame)cancelAnimationFrame(frame);frame=0;root=null;target=null}
+ function attach(){
+  const nextRoot=document.getElementById('scroll-root'),next=scope()&&foreground&&!document.hidden&&document.getElementById('zc-inbox-next');
+  if(!nextRoot||!next){reset();return}
+  if(root!==nextRoot||target!==next){reset();root=nextRoot;target=next;const own=generation;root.addEventListener('scroll',schedule,{passive:true});if(typeof IntersectionObserver==='function'){observer=new IntersectionObserver(entries=>{if(own===generation&&entries.some(entry=>entry.target===target&&entry.isIntersecting))schedule()},{root,rootMargin:`0px 0px ${margin}px 0px`});observer.observe(target)}}
+  schedule();
+ }
+ window.addEventListener('resize',schedule,{passive:true});document.addEventListener('visibilitychange',attach);document.addEventListener('aurora:navigate',attach);
+ window.addEventListener('pagehide',reset);window.addEventListener('pageshow',attach);
+ Native.on('app.background',()=>{foreground=false;reset()});Native.on('app.foreground',()=>{foreground=true;attach()});Native.on('connection.status',schedule);
+ return {attach,reset};
+})();
 // Pull to refresh reloads what the selected tab shows.
 const zcResource=()=>({calls:'calls',missed:'missed'})[Chats.filter]||'chats';
 ZimiPullRefresh.register('chats',{refresh:()=>zcResource()==='chats'?zcReload():contentRetry(zcResource()),busy:()=>contentPending(zcResource())});
@@ -21411,7 +21585,7 @@ function zcCloseOverlay(event){if(event.target===event.currentTarget)zcCloseDial
 function zcScreen(){return `<div class="zc-chats"><div class="zc-heading"><h1>Chats</h1>${zcPending()?'<span class="zc-count-skeleton" aria-hidden="true">'+skeletonLine('46px',18)+'</span>':zcUnread()?`<span class="zc-new">${n(zcUnread())} new</span>`:''}<div class="zc-heading-actions"><button class="zc-mark-read" aria-label="Mark all as read" title="Mark all as read" aria-busy="${Chats.readBusy}" onclick="zcReadAll()" ${Chats.readBusy||zcPending()||!zcUnread()?'disabled':''}>${ci('checks',24)}</button><button class="zc-compose-button" aria-label="New chat" onclick="zcCompose()">${ci('compose',24)}</button></div></div><div class="zc-search">${hi('srch',21)}<input id="cq" aria-label="Search conversations" placeholder="Search chats" value="${esc(Chats.query)}" oninput="Chats.query=this.value;zcPaintList()"><button class="${Chats.onlineOnly||Chats.sort!=='recent'?'active':''}" onclick="Chats.filtersOpen=true;r()" aria-label="Conversation filters">${ci('sliders',21)}</button></div>${zcTabs()}<section class="zc-conversations" aria-label="${Chats.filter==='calls'?'Call history':Chats.filter==='missed'?'Missed calls':'Conversations'}">${Chats.readError?`<div class="zh-error" role="alert">${esc(Chats.readError)}<button onclick="zcReadAll()">Retry</button></div>`:''}${window.ZimiAds?.banner('chats')||''}<div id="zc-list" class="zc-list">${zcList()}</div></section>${DEMO?'<p class="zh-preview-note">Design preview · sample conversations'+MODEL_NOTE+'</p>':''}</div>${zcFilters()}${zcComposeView()}`}
 window.ZimiHome.views.chats=zcScreen;
 const chatsAfterRender=window.ZimiHome.afterRender;
-window.ZimiHome.afterRender=()=>{chatsAfterRender();zcRefreshSeenClock();const dialog=document.querySelector('.zc-dialog');if(dialog&&!dialog.contains(document.activeElement))(dialog.querySelector('input[type="text"],input:not([type]),button'))?.focus({preventScroll:true})};
+window.ZimiHome.afterRender=()=>{chatsAfterRender();zcRefreshSeenClock();ZcInboxInfinite.attach();const dialog=document.querySelector('.zc-dialog');if(dialog&&!dialog.contains(document.activeElement))(dialog.querySelector('input[type="text"],input:not([type]),button'))?.focus({preventScroll:true})};
 document.addEventListener('keydown',event=>{if(!Chats.composeOpen&&!Chats.filtersOpen)return;if(event.key==='Escape'){event.preventDefault();zcCloseDialogs();return}if(event.key==='Tab'){const nodes=[...document.querySelectorAll('.zc-dialog button:not(:disabled),.zc-dialog input,.zc-dialog select')],first=nodes[0],last=nodes.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus()}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus()}}});
 function zcLastCompare(a,b){return ZimiChatOrder.compare({id:a.lastId,sequence:a.lastSequence,orderAfterSequence:a.lastOrderAfterSequence,kind:a.lastKind,at:a.lastAt},{id:b.lastId,sequence:b.lastSequence,orderAfterSequence:b.lastOrderAfterSequence,kind:b.lastKind,at:b.lastAt})}
 function zcAdvanceSummary(peer,message,mine=false){
@@ -21424,14 +21598,38 @@ function zcAdvanceSummary(peer,message,mine=false){
  if(!mine&&!zcViewingThread(peer)){if(!row.unread)Chats.unreadConversations++;row.unread++;Chats.unreadCount++}
  return true;
 }
-Native.on('data.chats',d=>{if(d.official)window.ZimiOfficialChat?.updateSummary(d.official);const rows=(d.chats||[]).filter(c=>c.user?.id).map(c=>{const next={...c,user:{...c.user},unread:Math.max(0,Number(c.unread)||0)},old=Chats.rows.find(row=>row.user.id===c.user.id);if(old&&zcLastCompare(old,next)>0){for(const key of ['last','lastKind','lastId','lastSequence','lastOrderAfterSequence','lastAt','time','lastMine','lastAutomated','lastDeleted','lastStatus'])if(old[key]!==undefined)next[key]=old[key]}return next});Chats.rows=d.page>1?[...Chats.rows.filter(old=>!rows.some(row=>row.user.id===old.user.id)),...rows]:rows;Chats.page=d.page||1;Chats.total=d.total??Chats.rows.length;Chats.unreadCount=d.unreadCount??Chats.rows.reduce((sum,c)=>sum+c.unread,0);Chats.unreadConversations=d.unreadConversations??Chats.rows.filter(c=>c.unread>0).length;Chats.loadingMore=false;const active=Chats.rows.find(c=>c.user.id===S.h);if(Chats.threadPermission?.with===S.h&&typeof active?.canSend==='boolean'){Chats.threadPermission.canSend=active.canSend;Chats.threadPermission.reason=active.sendDisabledReason;if(S.v==='thread')zcUpdateSendControls()}if(S.v==='chats')r()});
-Native.on('data.loading',d=>{if(d.resource==='chats'){Chats.loadingMore=!!d.loading&&d.page>1;if(S.v==='chats')r()}});
+Native.on('data.chats',d=>{
+ const page=d.page||1;
+ // A page-one audience snapshot always replaces the inbox. Append only the
+ // next page; old native completions must not splice retired rows into it.
+ if(page>1&&(page!==Chats.page+1||Chats.requestPage&&Chats.requestPage!==page))return;
+ if(d.official)window.ZimiOfficialChat?.updateSummary(d.official);
+ const previous=new Map(Chats.rows.map(row=>[row.user.id,row])),incoming=new Map();
+ for(const c of d.chats||[]){if(!c.user?.id)continue;const next={...c,user:{...c.user},unread:Math.max(0,Number(c.unread)||0)},old=previous.get(c.user.id);if(old&&zcLastCompare(old,next)>0){for(const key of ['last','lastKind','lastId','lastSequence','lastOrderAfterSequence','lastAt','time','lastMine','lastAutomated','lastDeleted','lastStatus'])if(old[key]!==undefined)next[key]=old[key]}incoming.set(c.user.id,next)}
+ const merged=page>1?new Map([...previous,...incoming]):incoming,growing=page===1?incoming.size>0:merged.size>previous.size;
+ Chats.rows=[...merged.values()];Chats.page=page;Chats.total=d.total??Chats.rows.length;
+ Chats.paginationStopped=page===1?!incoming.size:Chats.paginationStopped||!growing;
+ const pagesRemain=typeof d.hasMore==='boolean'?d.hasMore:Number(d.limit)>0?page*Number(d.limit)<Chats.total:Chats.rows.length<Chats.total;
+ Chats.hasMore=!Chats.paginationStopped&&pagesRemain;
+ Chats.unreadCount=d.unreadCount??Chats.rows.reduce((sum,c)=>sum+c.unread,0);Chats.unreadConversations=d.unreadConversations??Chats.rows.filter(c=>c.unread>0).length;
+ Chats.loadingMore=false;Chats.requestPage=0;Chats.moreError='';
+ const active=Chats.rows.find(c=>c.user.id===S.h);if(Chats.threadPermission?.with===S.h&&typeof active?.canSend==='boolean'){Chats.threadPermission.canSend=active.canSend;Chats.threadPermission.reason=active.sendDisabledReason;if(S.v==='thread')zcUpdateSendControls()}if(S.v==='chats')r();
+});
+Native.on('data.loading',d=>{
+ if(d.resource!=='chats')return;const page=d.page||1;
+ if(d.loading){Chats.requestPage=page;Chats.loadingMore=page>1;if(page===1)Chats.moreError=''}
+ else if(Chats.requestPage&&page!==Chats.requestPage){
+  // A previous page's trailing loading=false cannot release the next request.
+  Object.assign(ContentLoading.chats,{loading:true,error:'',page:Chats.requestPage});
+ }else{Chats.loadingMore=false;Chats.requestPage=0;if(page>1&&d.error)Chats.moreError=d.error}
+ if(S.v==='chats')r();
+});
 Native.on('chats.readAll',()=>{Chats.readBusy=false;Chats.readError='';if(S.v==='chats')r()});
 /* Read only the rows actually visible in the foreground conversation. Incoming
    sockets no longer reload/repaint the entire thread just to acknowledge them. */
 Native.on('chat.message',d=>{zcRememberSender(d);if(!ignoreAutomatedCallMessage(d)&&!d.inCall&&zcViewingThread(d.from))zcScheduleRead()});
-Native.on('operation.error',d=>{if(d.action==='chats.readAll'){Chats.readBusy=false;Chats.readError=d.message;if(S.v==='chats')r()}if(d.action==='chats.reload'){Chats.loadingMore=false;Object.assign(ContentLoading.chats,{loading:false,error:d.message});if(S.v==='chats')r()}});
-function zcReset(){zcStopReads();zcStopSeenClock();zcSeenIds.clear();zcSenderCards.clear();zcNewMessages=0;zcTypingStop(false);zcClearPeerTyping('',false);S.msgs=[];Object.assign(Chats,{rows:[],query:'',filter:'all',sort:'recent',onlineOnly:false,filtersOpen:false,composeOpen:false,composeQuery:'',readBusy:false,readError:'',page:1,total:0,unreadCount:0,unreadConversations:0,loadingMore:false,drafts:{},gifts:{},playing:'',threadPermission:null,reply:null,editing:null,menu:'',contextPeer:null,typingPeer:'',typingUntil:0,hidden:new Set(),readIds:new Set(),messageIds:new Set()});zcEndGesture()}
+Native.on('operation.error',d=>{if(d.action==='chats.readAll'){Chats.readBusy=false;Chats.readError=d.message;if(S.v==='chats')r()}if(d.action==='chats.reload'){if(Chats.requestPage>1||ContentLoading.chats.page>1)Chats.moreError=d.message;Chats.loadingMore=false;Chats.requestPage=0;Object.assign(ContentLoading.chats,{loading:false,error:d.message});if(S.v==='chats')r()}});
+function zcReset(){ZcInboxInfinite.reset();zcStopReads();zcStopSeenClock();zcSeenIds.clear();zcSenderCards.clear();zcNewMessages=0;zcTypingStop(false);zcClearPeerTyping('',false);S.msgs=[];Object.assign(Chats,{rows:[],query:'',filter:'all',sort:'recent',onlineOnly:false,filtersOpen:false,composeOpen:false,composeQuery:'',readBusy:false,readError:'',page:1,total:0,unreadCount:0,unreadConversations:0,loadingMore:false,requestPage:0,hasMore:false,paginationStopped:false,moreError:'',drafts:{},gifts:{},playing:'',threadPermission:null,reply:null,editing:null,menu:'',contextPeer:null,typingPeer:'',typingUntil:0,hidden:new Set(),readIds:new Set(),messageIds:new Set()});zcEndGesture()}
 Native.on('data.thread',d=>{if(d.with===S.h){Chats.threadPermission={with:d.with,canSend:d.canSend,reason:d.sendDisabledReason};if(S.v==='thread'){zcUpdateSendControls();if(Chats.reply){const original=zcFind(Chats.reply.id);if(original)zcRefreshReplies(original);else zcClearContext()}}}});
 Native.on('session.none',zcReset);Native.on('session.expired',zcReset);
 document.addEventListener('aurora:navigate',()=>{if(S.v!=='chats'){Chats.composeOpen=false;Chats.filtersOpen=false}});
