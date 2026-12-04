@@ -244,7 +244,7 @@ export interface HomeData {
   unreadCount: number;
 }
 export type NotificationFilterCategory = "all" | "gifts" | "calls" | "follows" | "payments";
-export interface AppNotification { id: string; title: string; body: string; read: boolean; createdAt: string; audience: "personal" | "announcements"; category?: import("../notification-preferences").NotificationCategory; event?: string; targetType?: import("../notification-target").NotificationTarget["targetType"]; targetId?: string; actorId?: string; recipientId?: string; expiresAt?: string; actor?: { id: string; name: string; avatarUrl: string }; gift?: { name: string; coverUrl: string; emoji: string; quantity: number; coins: number }; }
+export interface AppNotification { id: string; title: string; body: string; read: boolean; createdAt: string; audience: "personal" | "announcements"; category?: import("../notification-preferences").NotificationCategory; event?: string; targetType?: import("../notification-target").NotificationTarget["targetType"]; targetId?: string; actorId?: string; recipientId?: string; expiresAt?: string; actor?: { id: string; name: string; avatarUrl: string }; gift?: { name: string; coverUrl: string; emoji: string; quantity: number; coins: number }; actions?: { followBack?: true; callBack?: true; callKind?: "audio" | "video" }; }
 export interface NotificationsQuery { page?: number; limit?: number; q?: string; category?: NotificationFilterCategory; status?: "all" | "unread" | "read"; audience?: "all" | "personal" | "announcements"; since?: string; before?: string; sort?: "newest" | "oldest"; }
 export interface NotificationsData { items: AppNotification[]; total: number; unreadCount: number; totalCount: number; page: number; limit: number; filterCategory?: NotificationFilterCategory; hasMore?: boolean; }
 export interface NotificationReadPatch { ids?: string[]; all?: true; read: boolean; }
@@ -562,7 +562,11 @@ export interface HostReward {
 /** Staff-set rule for the low-balance Recharge pop-up on a member's call screen. */
 export interface RechargePrompt { enabled: boolean; thresholdCoins: number; lastRechargeCoins: number; delaySeconds: number; repeatSeconds: number; }
 /** A host's gift and mission targets, shared with the member in their call. */
-export interface CallTargets { callId: string; gift: Gift | null; giftCount: number; giftProgress: number; goalCoins: number; earnedCoins: number; }
+export interface CallTargets {
+  callId: string; gift: Gift | null; giftCount: number; giftProgress: number; goalCoins: number; earnedCoins: number;
+  /** New servers derive progress from committed receipts, ordered per call. */
+  progressSource?: "receipts"; revision?: number; updatedAt?: string;
+}
 export interface CallTargetsInput { giftId: string | null; giftCount: number; giftProgress: number; goalCoins: number; earnedCoins: number; }
 
 export interface Payout {

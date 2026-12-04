@@ -89,6 +89,7 @@ function harness(initialAppState = 'active', initialLink = null, liveStreaming =
     payouts: (page = 1) => ({ items: [], total: 0, page, limit: 20 }),
     streamRequests: streamId => ({ streamId, requests: [], count: 0, ownRequestId: null }),
     callState: callId => ({ callId, status: 'accepted' }),
+    incomingCalls: () => [],
     ads: () => ({ adFree: false, items: [] }),
   };
   const api = new Proxy({}, { get: (_, name) => async (...args) => {
@@ -147,6 +148,7 @@ function harness(initialAppState = 'active', initialLink = null, liveStreaming =
       if (id === './src/incoming-call-screen') return incomingScreenModule;
       if (id === './src/config') return { API_URL: 'https://api.example.test/api/v1' };
       if (id === './src/app-update') return { useAppUpdates: () => ({ state: overrides.appUpdatesState ?? { status: 'allowed' }, check: () => {}, update: () => {} }) };
+      if (id === './src/acquisition-runtime') return { startAcquisition: () => () => {} };
       if (id === './src/diagnostics-runtime') return { startDiagnostics: () => () => {} };
       if (id === './src/app-update-screen') return { AppUpdateScreen: 'AppUpdateScreen' };
       if (id === './src/native-media/camera-test') return { NATIVE_CAMERA_TEST: false, NativeCameraTest: 'NativeCameraTest' };
@@ -198,13 +200,13 @@ test('profile directory emits mixed User and approved Host rows with the selecte
     : profileDirectoryPage([directoryMember, directoryHost], page, filter);
   h.bridge.handle({ type: 'profiles.search', data: { q: '  Directory  ', page: 2, filter: 'all' } }); await settle();
   assert.deepEqual(plain(h.calls.find(call => call.name === 'profileDirectory').args), ['Directory', 2, 'all']);
-  assert.deepEqual(plain(h.find('data.search').at(-1).data), { q: 'Directory', filter: 'all', hosts: [directoryMember, directoryHost], total: 2, page: 2 });
+  assert.deepEqual(plain(h.find('data.search').at(-1).data), { q: 'Directory', filter: 'all', hosts: [directoryMember, directoryHost], total: 2, page: 2, limit: 20 });
   assert.equal(h.find('data.search').at(-1).data.hosts[0].serverRole, 'user');
   assert.equal(h.find('data.search').at(-1).data.hosts[1].serverRole, 'host');
   assert.equal(h.count('me'), 0, 'Profile search is not restricted to an approved Host');
   h.bridge.handle({ type: 'profiles.search', data: { q: '', filter: 'online' } }); await settle();
   assert.deepEqual(plain(h.calls.filter(call => call.name === 'profileDirectory').at(-1).args), ['', 1, 'online']);
-  assert.deepEqual(plain(h.find('data.search').at(-1).data), { q: '', filter: 'online', hosts: [directoryHost], total: 1, page: 1 });
+  assert.deepEqual(plain(h.find('data.search').at(-1).data), { q: '', filter: 'online', hosts: [directoryHost], total: 1, page: 1, limit: 20 });
   assert.ok(h.find('data.search').at(-1).data.hosts.every(profile => profile.online === true), 'The Online filter emits only online rows');
   h.bridge.close();
 });
@@ -223,7 +225,45 @@ test('profile directory discards stale rows and failures without completing the 
   assert.equal(h.find('operation.error').filter(event => event.data.action === 'profiles.search').length, 0, 'Retired failures never replace current search results');
   const completed = h.find('data.loading').filter(event => event.data.resource === 'search' && event.data.loading === false);
   assert.deepEqual(completed.map(event => event.data.page), [3], 'Retired reads cannot complete the latest loading state');
+  assert.equal(completed[0].data.filter, 'online', 'Loading completion belongs to the requested filter');
   h.bridge.close();
+});
+
+test('profile directory pagination failures identify the query, filter and page being retried', async () => {
+  const h = harness();
+  h.overrides.profileDirectory = () => { throw new h.ApiError('Next profiles unavailable', 503); };
+  try {
+    h.bridge.handle({ type: 'profiles.search', data: { q: '  Directory  ', page: 2, filter: 'online' } }); await settle();
+    const loading = h.find('data.loading').filter(event => event.data.resource === 'search').map(event => event.data);
+    assert.deepEqual(loading.map(({ q, filter, page, loading }) => ({ q, filter, page, loading })), [
+      { q: 'Directory', filter: 'online', page: 2, loading: true },
+      { q: 'Directory', filter: 'online', page: 2, loading: false },
+    ]);
+    assert.equal(loading[1].error, 'Next profiles unavailable');
+    const failure = h.find('operation.error').at(-1).data;
+    assert.deepEqual({ action: failure.action, q: failure.q, filter: failure.filter, page: failure.page },
+      { action: 'profiles.search', q: 'Directory', filter: 'online', page: 2 });
+  } finally { h.bridge.close(); }
+});
+
+test('profile directory pagination retires results and failures after account or document changes', async () => {
+  for (const change of ['account', 'document']) for (const outcome of ['success', 'failure']) {
+    const h = harness(), append = deferred();
+    await h.session.setSessionTokens(tokenPair());
+    h.overrides.profileDirectory = () => append.promise;
+    try {
+      h.bridge.handle({ type: 'profiles.search', data: { q: '', page: 2, filter: 'all' } }); await settle();
+      if (change === 'account') { await h.session.clearToken(); await h.session.setSessionTokens(tokenPair('next')); }
+      else h.bridge.documentLoading();
+      const loadingCount = h.find('data.loading').filter(event => event.data.resource === 'search').length;
+      if (outcome === 'success') append.resolve(profileDirectoryPage([directoryMember], 2));
+      else append.reject(new h.ApiError('Retired profiles unavailable', 503));
+      await settle();
+      assert.equal(h.find('data.search').length, 0, `${change}: old profiles stay retired`);
+      assert.equal(h.find('operation.error').filter(event => event.data.action === 'profiles.search').length, 0);
+      assert.equal(h.find('data.loading').filter(event => event.data.resource === 'search').length, loadingCount);
+    } finally { h.bridge.close(); }
+  }
 });
 
 test('active host directory messages bound search and page and reject client authority fields', async () => {
@@ -3836,6 +3876,41 @@ test('resource loading starts before list reads and settles failures with an exp
   h.bridge.close();
 });
 
+test('chat pagination retires appended pages superseded by a fresh inbox snapshot', async () => {
+  for (const outcome of ['success', 'error']) {
+    const h = harness(), append = deferred(), refresh = deferred();
+    await h.session.setSessionTokens(tokenPair());
+    h.overrides.chats = page => page === 2 ? append.promise : refresh.promise;
+    try {
+      h.bridge.handle({ type: 'chats.reload', data: { page: 2 } }); await settle();
+      h.bridge.handle({ type: 'chats.reload', data: { page: 1 } }); await settle();
+      const snapshot = { chats: [], total: 0, page: 1, limit: 20, unreadCount: 0, unreadConversations: 0 };
+      refresh.resolve(snapshot); await settle();
+      const loadingCount = h.find('data.loading').filter(event => event.data.resource === 'chats').length;
+      if (outcome === 'success') append.resolve({ ...snapshot, chats: [{ user: { id: 'retired-peer' }, unread: 1 }], page: 2, total: 21 });
+      else append.reject(new h.ApiError('Retired page failed', 503));
+      await settle();
+      assert.deepEqual(h.find('data.chats').map(event => event.data.page), [1], 'An old append cannot restore rows after an authoritative refresh');
+      assert.equal(h.find('data.loading').filter(event => event.data.resource === 'chats').length, loadingCount, 'A stale append cannot settle newer loading state');
+      assert.equal(h.find('operation.error').length, 0, 'Stale page failures remain silent');
+    } finally { h.bridge.close(); }
+  }
+});
+
+test('chat pagination results cannot cross an authenticated account change', async () => {
+  const h = harness(), append = deferred();
+  await h.session.setSessionTokens(tokenPair());
+  h.overrides.chats = () => append.promise;
+  try {
+    h.bridge.handle({ type: 'chats.reload', data: { page: 2 } }); await settle();
+    await h.session.clearToken(); await h.session.setSessionTokens(tokenPair('next'));
+    const loadingCount = h.find('data.loading').filter(event => event.data.resource === 'chats').length;
+    append.resolve({ chats: [{ user: { id: 'previous-account-peer' }, unread: 1 }], total: 21, page: 2, limit: 20 }); await settle();
+    assert.equal(h.find('data.chats').length, 0, 'Previous account conversations must never enter the new inbox');
+    assert.equal(h.find('data.loading').filter(event => event.data.resource === 'chats').length, loadingCount);
+  } finally { h.bridge.close(); }
+});
+
 test('stale home and search reads cannot finish or error a newer skeleton', async () => {
   for (const [type, resource] of [['home.reload', 'home'], ['hosts.search', 'search']]) {
     const h = harness(), older = deferred(), newer = deferred();
@@ -4287,6 +4362,24 @@ test('follow waits for acknowledgement, protects in-flight relationship reads an
   const failure = h.find('follow.error')[0].data;
   assert.equal(failure.id, 'host'); assert.equal(failure.on, false); assert.equal(failure.requestId, 5); assert.equal(failure.message, 'Follow unavailable');
   assert.equal(h.find('follow.saved').length, 1); h.bridge.close();
+});
+
+test('a fresh follow request during an existing write receives a correlated retry instead of hanging', async () => {
+  const h = harness(), write = deferred(); h.overrides.follow = () => write.promise;
+  const first = { type: 'follow.set', data: { id: 'host', on: true, requestId: 41 } };
+  h.bridge.handle(first); h.bridge.handle(first); await settle();
+  assert.equal(h.find('follow.error').length, 0, 'An exact duplicate remains silently coalesced');
+  h.bridge.handle({ type: 'follow.set', data: { id: 'host', on: true, requestId: 42 } }); await settle();
+  assert.equal(h.count('follow'), 1, 'Reopening another screen does not create a second write');
+  const failure = h.find('follow.error').at(-1).data;
+  assert.equal(failure.id, 'host'); assert.equal(failure.requestId, 42); assert.equal(failure.on, true);
+  assert.match(failure.message, /still finishing/);
+  write.resolve({ following: true }); await settle();
+  assert.equal(h.find('follow.saved').at(-1).data.requestId, 41, 'The original acknowledgment keeps its owner');
+  h.overrides.follow = () => ({ following: true });
+  h.bridge.handle({ type: 'follow.set', data: { id: 'host', on: true, requestId: 43 } }); await settle();
+  assert.equal(h.count('follow'), 2); assert.equal(h.find('follow.saved').at(-1).data.requestId, 43, 'Retry succeeds after the earlier request settles');
+  h.bridge.close();
 });
 
 test('follow acknowledgements never leak into a replacement account', async () => {
@@ -5865,11 +5958,46 @@ test('call targets reach only the call on screen and target messages need that a
   const before = h.posts.length;
   h.bridge.handle({ type: 'call.targets.set', data: { callId: 'target-call', ...input } }); await settle();
   assert.deepEqual(JSON.parse(JSON.stringify(h.calls.find(call => call.name === 'setCallTargets').args)), ['target-call', input]);
-  assert.equal(h.posts.length, before, 'A refused target update stays quiet');
+  assert.equal(h.find('call.targets.error').at(-1).data.action, 'set');
+  assert.equal(h.find('call.targets.error').at(-1).data.retryable, false, 'A permission refusal releases the request without retrying');
+  assert.equal(h.posts.length, before + 1, 'Target errors do not disturb the running call');
   assert.equal(h.webMessages.parseWebMessage(JSON.stringify({ type: 'call.targets.set', data: { callId: 'target-call', ...input, giftCount: 0 } })), null);
   assert.equal(h.webMessages.parseWebMessage(JSON.stringify({ type: 'call.targets.set', data: { callId: 'target-call', ...input, extra: 1 } })), null);
   assert.equal(h.webMessages.parseWebMessage(JSON.stringify({ type: 'call.targets.load', data: { callId: 'target-call', extra: 1 } })), null);
   h.bridge.close();
+});
+
+test('call targets return committed host saves, empty reads, and retryable failures', async () => {
+  const h = harness(); await h.session.setSessionTokens(tokenPair());
+  h.bridge.handle({ type: 'session.resume', data: {} }); await settle();
+  h.live[0].onEvent({ type: 'call.connected', data: { callId: 'target-call', initiator: true } });
+  const targets = { callId:'target-call',gift:null,giftCount:10,giftProgress:3,goalCoins:10000,earnedCoins:297,progressSource:'receipts',revision:6 };
+  h.overrides.setCallTargets=()=>targets;
+  h.bridge.handle({type:'call.targets.set',data:{callId:'target-call',giftId:null,giftCount:10,giftProgress:0,goalCoins:10000,earnedCoins:0}});await settle();
+  assert.equal(h.find('call.targets').at(-1).data.revision,6,'HTTP save confirms the authoritative counter even if socket delivery was missed');
+  assert.deepEqual(plain(h.find('call.targets.result').at(-1).data),{callId:'target-call',action:'set',targets});
+  h.overrides.callTargets=()=>null;
+  h.bridge.handle({type:'call.targets.load',data:{callId:'target-call'}});await settle();
+  assert.deepEqual(plain(h.find('call.targets.result').at(-1).data),{callId:'target-call',action:'load',targets:null},'No saved target still completes the read');
+  h.overrides.callTargets=()=>{throw new h.ApiError('Try again',503)};
+  h.bridge.handle({type:'call.targets.load',data:{callId:'target-call'}});await settle();
+  assert.equal(h.find('call.targets.error').at(-1).data.retryable,true);
+  assert.equal(h.find('call.ended').length,0);h.bridge.close();
+});
+
+test('call targets retire HTTP results on document, session, or active-call changes', async () => {
+  for (const retirement of ['document','session','call']) {
+    const h=harness(),pending=deferred();await h.session.setSessionTokens(tokenPair());
+    h.bridge.handle({type:'session.resume',data:{}});await settle();
+    h.live[0].onEvent({type:'call.connected',data:{callId:'target-call',initiator:true}});
+    h.overrides.callTargets=()=>pending.promise;
+    h.bridge.handle({type:'call.targets.load',data:{callId:'target-call'}});await settle();
+    if(retirement==='document')h.bridge.documentLoading();
+    else if(retirement==='session'){await h.session.clearToken();await h.session.setSessionTokens(tokenPair('next'));}
+    else h.live[0].onEvent({type:'call.ended',data:{callId:'target-call'}});
+    pending.resolve({callId:'target-call',gift:null,giftCount:10,giftProgress:1,goalCoins:10000,earnedCoins:99,progressSource:'receipts',revision:1});await settle();
+    assert.equal(h.find('call.targets').length+h.find('call.targets.result').length+h.find('call.targets.error').length,0,retirement);h.bridge.close();
+  }
 });
 
 
@@ -5911,4 +6039,104 @@ test('a call answered over the lock screen keeps showing until no call remains, 
   h.live[0].onEvent({ type: 'call.ended', data: { callId: 'lock-call-b' } }); await settle();
   assert.deepEqual(h.push.released, [null], 'A repeated ending does not release twice');
   h.bridge.close();
+});
+
+
+test('incoming recovery restores a missed host ring on startup and foreground without repeated Answer screens', async () => {
+  const h = harness(), self = '507f1f77bcf86cd799439101';
+  const call = { callId: '507f1f77bcf86cd799439102', recipientId: self, expiresAt: new Date(Date.now() + 60000).toISOString(),
+    from: { id: '507f1f77bcf86cd799439103', name: 'Caller' }, voice: true, fromHost: false, rate: 20, entryFee: 0, feeHoldSeconds: 0 };
+  h.overrides.me = () => approvedAccount(self); h.overrides.incomingCalls = () => [call];
+  try {
+    await h.session.setSessionTokens(tokenPair()); h.bridge.handle({ type: 'ready', data: { demo: false } }); await settle();
+    assert.equal(h.find('call.incoming').length, 1); assert.equal(h.find('call.incoming')[0].data.callId, call.callId);
+    assert.equal(h.count('acceptCall'), 0); assert.equal(h.count('declineCall'), 0);
+    for (const listener of [...h.activities]) listener('background');
+    for (const listener of [...h.activities]) listener('active'); await settle();
+    assert.equal(h.count('incomingCalls'), 2); assert.equal(h.find('call.incoming').length, 1);
+    h.overrides.incomingCalls = () => [call, { ...call, callId: '507f1f77bcf86cd799439104' }];
+    h.live[0].onEvent({ type: 'realtime.status', data: { connected: true } }); await settle();
+    assert.equal(h.find('call.incoming').length, 2, 'Reconnect recovers waiting calls too');
+  } finally { h.bridge.close(); }
+});
+
+test('incoming recovery is recipient scoped and discards background, document and logout races', async () => {
+  for (const retire of ['background', 'document', 'logout']) {
+    const h = harness(), self = '507f1f77bcf86cd799439111', pending = deferred();
+    h.overrides.me = () => approvedAccount(self); h.overrides.incomingCalls = () => pending.promise;
+    try {
+      await h.session.setSessionTokens(tokenPair()); h.bridge.handle({ type: 'ready', data: { demo: false } }); await settle();
+      if (retire === 'background') for (const listener of [...h.activities]) listener('background');
+      if (retire === 'document') h.bridge.documentLoading();
+      if (retire === 'logout') { h.bridge.handle({ type: 'auth.logout', data: {} }); await settle(); }
+      pending.resolve([{ callId: '507f1f77bcf86cd799439112', recipientId: self, expiresAt: new Date(Date.now() + 60000).toISOString(), from: { id: 'caller', name: 'Caller' }, fromHost: false }]);
+      await settle(); assert.equal(h.find('call.incoming').length, 0, retire);
+    } finally { h.bridge.close(); }
+  }
+});
+
+test('incoming recovery shows host-to-member calls and rejects another recipient or member caller', async () => {
+  const h = harness(), self = '507f1f77bcf86cd799439121';
+  const call = { callId: '507f1f77bcf86cd799439122', recipientId: self, expiresAt: new Date(Date.now() + 60000).toISOString(), from: { id: 'host', name: 'Host' }, fromHost: true };
+  h.overrides.me = () => ({ ...account(self), requiresOnboarding: false });
+  h.overrides.incomingCalls = () => [call, { ...call, callId: 'other-owner', recipientId: 'someone-else' }, { ...call, callId: 'member-caller', fromHost: false }];
+  try {
+    await h.session.setSessionTokens(tokenPair()); h.bridge.handle({ type: 'ready', data: { demo: false } }); await settle();
+    assert.deepEqual(h.find('call.incoming').map(event => event.data.callId), [call.callId]); assert.equal(h.count('acceptCall'), 0);
+  } finally { h.bridge.close(); }
+});
+
+
+test('incoming recovery waits for reconnect host approval instead of causing the web to decline a real ring', async () => {
+  const h = harness(), self = '507f1f77bcf86cd799439131', approval = deferred();
+  const call = { callId: '507f1f77bcf86cd799439132', recipientId: self, expiresAt: new Date(Date.now() + 60000).toISOString(), from: { id: 'caller', name: 'Caller' }, fromHost: false };
+  h.overrides.me = () => approvedAccount(self);
+  try {
+    await h.session.setSessionTokens(tokenPair()); h.bridge.handle({ type: 'ready', data: { demo: false } }); await settle();
+    h.overrides.me = () => approval.promise; h.overrides.incomingCalls = () => [call];
+    h.live[0].onEvent({ type: 'realtime.status', data: { connected: true } }); await settle();
+    assert.equal(h.find('host.access').at(-1).data.checking, true); assert.equal(h.find('call.incoming').length, 0);
+    approval.resolve(approvedAccount(self)); await settle();
+    assert.equal(h.find('host.access').at(-1).data.approved, true);
+    assert.equal(h.find('call.incoming').length, 1, 'Approval publishes before the recovered ring and triggers immediate retry');
+    assert.equal(h.count('declineCall'), 0);
+  } finally { h.bridge.close(); }
+});
+
+
+test('incoming ringing selection accepts only a call ID and cannot import unverified presentation authority', () => {
+  const h = harness();
+  try {
+    const id = '507f1f77bcf86cd799439141';
+    assert.ok(h.webMessages.parseWebMessage(JSON.stringify({ type: 'call.ringing', data: { callId: id } })));
+    for (const data of [{}, { callId: 'bad' }, { callId: id, recipientId: id }, { callId: id, expiresAt: new Date().toISOString() }])
+      assert.equal(h.webMessages.parseWebMessage(JSON.stringify({ type: 'call.ringing', data })), null);
+  } finally { h.bridge.close(); }
+});
+
+test('peer presence watches validate bounded IDs and never accept client online authority', async () => {
+  const h=harness(),id='507f1f77bcf86cd799439181';
+  try {
+    for(const ids of [[],[id]])assert.ok(h.webMessages.parseWebMessage(JSON.stringify({type:'presence.watch',data:{ids}})));
+    for(const data of [{},{ids:'bad'},{ids:['bad']},{ids:[id],online:true},{ids:Array(51).fill(id)}]){
+      assert.equal(h.webMessages.parseWebMessage(JSON.stringify({type:'presence.watch',data})),null);h.bridge.handle({type:'presence.watch',data});
+    }
+    h.bridge.handle({type:'presence.watch',data:{ids:[id]}});await settle();assert.equal(h.count('peerPresence'),0,'Unsigned and unready surfaces do not read presence');
+  } finally {h.bridge.close()}
+});
+test('peer presence bridge refreshes on resume and reconnect, and retires document and logout reads', async () => {
+  const h=harness(),self='507f1f77bcf86cd799439180',peer='507f1f77bcf86cd799439181';
+  h.overrides.me=()=>({...account(self),requiresOnboarding:false});h.overrides.peerPresence=()=>[{id:peer,online:true}];
+  try {
+    await h.session.setSessionTokens(tokenPair());h.bridge.handle({type:'ready',data:{demo:false}});await settle();
+    h.bridge.handle({type:'presence.watch',data:{ids:[self,peer]}});await settle();
+    assert.deepEqual(plain(h.calls.find(call=>call.name==='peerPresence').args),[[peer]]);assert.equal(h.find('presence.peers').at(-1).data.items[0].online,true);
+    h.activities[0]('background');const reads=h.count('peerPresence');h.live[0].onEvent({type:'realtime.status',data:{connected:true}});await settle();assert.equal(h.count('peerPresence'),reads);
+    h.overrides.peerPresence=()=>[{id:peer,online:false}];h.activities[0]('active');await settle();assert.equal(h.find('presence.peers').at(-1).data.items[0].online,false);
+    const pending=deferred();h.overrides.peerPresence=()=>pending.promise;h.connection.emit({connected:true,checking:false});await settle();
+    const events=h.find('presence.peers').length;h.bridge.documentLoading();pending.resolve([{id:peer,online:true}]);await settle();assert.equal(h.find('presence.peers').length,events);
+    h.bridge.handle({type:'ready',data:{demo:false}});await settle();
+    const retired=deferred();h.overrides.peerPresence=()=>retired.promise;h.bridge.handle({type:'presence.watch',data:{ids:[peer]}});await settle();
+    h.bridge.handle({type:'auth.logout',data:{}});await settle();retired.resolve([{id:peer,online:true}]);await settle();assert.equal(h.find('presence.peers').length,events);
+  } finally {h.bridge.close()}
 });

@@ -8,6 +8,22 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
 const root = path.resolve(__dirname, '..');
 const artifacts = path.join(root, 'artifacts');
+const sourceMode = process.env.NOTIFICATIONS_USE_SOURCE === '1';
+async function openBundle(page, preview = false) {
+  const file = path.join(root, preview ? 'dist/index.html' : 'assets/aurora.html');
+  if (!sourceMode) return page.goto(pathToFileURL(file).href + '?role=sender');
+  let html = fs.readFileSync(file, 'utf8');
+  for (const [current, next] of [['notifications.js', 'navigation.js'], ['notifications.css', 'payouts.css'], ['flat.css', 'all-creators.css']]) {
+    const source = fs.readFileSync(path.join(root, 'web', current), 'utf8');
+    const marker = source.split(/\r?\n/)[0], nextMarker = fs.readFileSync(path.join(root, 'web', next), 'utf8').split(/\r?\n/)[0];
+    const start = html.indexOf(marker), end = html.indexOf(nextMarker, start + marker.length);
+    assert.ok(start >= 0 && end > start, `${current} bundle boundaries exist`);
+    html = html.slice(0, start) + source + '\n' + html.slice(end);
+  }
+  const url = `https://notifications-source.test/${preview ? 'preview' : 'app'}`;
+  await page.route(url + '**', route => route.fulfill({ contentType: 'text/html', body: html }));
+  return page.goto(url + '?role=sender');
+}
 const account = { user: { id: '507f1f77bcf86cd799439001', name: 'Mira North', role: 'sender', serverRole: 'user', hostStatus: 'none', isVerifiedHost: false, languages: ['English'] }, verification: 'none', requiresOnboarding: false };
 const now = Date.now();
 const notices = [
@@ -38,8 +54,11 @@ const selected = (page, notice) => page.getByRole('checkbox', { name: `Select no
 const detail = page => page.getByRole('dialog', { name: 'Notification details', exact: true });
 const isSelected = async (page, notice) => await selected(page, notice).count() > 0 && await selected(page, notice).isChecked();
 async function showFilters(page) {
-  if (!await search(page).isVisible()) await button(page, 'Filter notifications').click();
+  if (!await search(page).isVisible()) await toggleLegacyFilters(page);
 }
+// Retain coverage of the existing query/read-state machinery without restoring
+// the overflow menu the user removed from the production header.
+const toggleLegacyFilters = page => page.evaluate(() => znToggleFilters());
 async function startSelecting(page) {
   if (await button(page, 'Select notifications').isVisible()) await button(page, 'Select notifications').click();
 }
@@ -84,6 +103,8 @@ async function layout(page, label) {
       documentOverflow: document.documentElement.scrollWidth > innerWidth + 1,
       pageOverflow: element.scrollWidth > element.clientWidth + 1,
       clippedControls: [...element.querySelectorAll('button,input,select')].filter(visible).filter(node => {
+        // The reference category rail intentionally scrolls at narrow widths.
+        if(node.closest('.zn-categories'))return false;
         const box = node.getBoundingClientRect();
         return box.left < bounds.left - 1 || box.right > bounds.right + 1;
       }).map(node => node.getAttribute('aria-label') || node.textContent.trim()),
@@ -97,6 +118,7 @@ async function layout(page, label) {
   assert.equal(await page.locator('.zh-header').count(), 0, `${label}: the Home header stays off the notification page`);
   assert.equal(await page.locator('#top').getByRole('heading', { name: 'Notifications', exact: true }).isVisible(), true, `${label}: the notification title remains visible`);
   assert.equal(await button(page.locator('#top'), 'Back to home').isVisible(), true, `${label}: notifications retains its own Back action`);
+  assert.equal(await page.locator('.zn-header button').count(), 1, `${label}: the header contains only Back, with no three-dot or replacement menu`);
   assert.equal(await page.locator('#nav').isVisible(), false, `${label}: notification details do not show primary footer tabs`);
   assert.equal(await page.locator('#nav').innerHTML(), '', `${label}: hidden footer has no stale tab controls`);
 }
@@ -471,7 +493,7 @@ async function visualChecks(page) {
   const longNotice = { ...moreNotice, title: 'An announcement with a longer message', body: ('A longer announcement should stay readable on small screens.\n\n').repeat(30) + 'End of announcement.', targetType: 'appUpdate' };
   await result(page, request, [...notices, longNotice]);
   await stopSelecting(page);
-  await button(page, 'Filter notifications').click();
+  await toggleLegacyFilters(page);
   fs.mkdirSync(artifacts, { recursive: true });
   for (const mode of ['dark', 'light']) {
     const themes = await page.evaluate(value => ({ items: [ZThemeOriginal, ZThemeRose], selectedThemeId: value === 'dark' ? ZThemeOriginal.id : ZThemeRose.id, premium: { active: false } }), mode);
@@ -486,7 +508,7 @@ async function visualChecks(page) {
       if (width === 1280 && mode === 'dark') await page.screenshot({ path: path.join(artifacts, 'notifications-desktop.png'), fullPage: true });
       await showFilters(page);
       await layout(page, `${mode} expanded notification filters at ${width}px`);
-      await button(page, 'Filter notifications').click();
+      await toggleLegacyFilters(page);
       const openNotice = button(page, `Open notification: ${longNotice.title}`);
       await openNotice.click();
       const dialog = detail(page);
@@ -535,15 +557,16 @@ async function activityCategories(page) {
   assert.match(await row(page,activity[2]).locator('h3').textContent(),/Asha · Missed call/);
   assert.match(await row(page,activity[3]).locator('p').textContent(),/Star worth 25 coins/,'Older servers retain meaningful gift details');
   assert.equal(await row(page,activity[4]).locator('.zn-system-avatar').count(),1);
-  await button(page,'Filter notifications').click();
+  await toggleLegacyFilters(page);
   for(const mode of ['dark','light']){
     await page.evaluate(dark=>window.ZimiThemes.setDark(dark),mode==='dark');
     for(const width of [320,390]){
       await page.setViewportSize({width,height:844});await layout(page,`${mode} reference activity ${width}`);
       await page.locator('#scroll-root').evaluate(el=>el.scrollTop=0);
       await page.waitForFunction(()=>[...document.querySelectorAll('.zn-avatar img,.zn-gift-art img')].every(img=>img.complete&&img.naturalWidth>0));
-      const geometry=await page.evaluate(()=>{const heading=document.querySelector('.zn-header h1'),title=heading.getBoundingClientRect(),avatar=document.querySelector('.zn-avatar'),pill=document.querySelector('.zn-categories .on>span'),back=document.querySelector('.zn-header .zb-back');return {centered:Math.abs(title.x+title.width/2-innerWidth/2)<1,title:parseFloat(getComputedStyle(heading).fontSize),avatar:avatar.getBoundingClientRect().width,round:parseFloat(getComputedStyle(avatar).borderRadius)>20,pill:parseFloat(getComputedStyle(pill).borderRadius)>20,bareBack:parseFloat(getComputedStyle(back).borderWidth)===0,backTarget:back.getBoundingClientRect().width}});
-      assert.deepEqual(geometry,{centered:true,title:18,avatar:44,round:true,pill:true,bareBack:true,backTarget:44});
+      const geometry=await page.evaluate(()=>{const heading=document.querySelector('.zn-header h1'),title=heading.getBoundingClientRect(),avatar=document.querySelector('.zn-avatar'),pill=document.querySelector('.zn-categories .on>span'),back=document.querySelector('.zn-header .zb-back'),copy=document.querySelector('.zn-notice-content h3'),time=document.querySelector('.zn-notice-content time');return {centered:Math.abs(title.x+title.width/2-innerWidth/2)<1,title:parseFloat(getComputedStyle(heading).fontSize),avatar:avatar.getBoundingClientRect().width,round:parseFloat(getComputedStyle(avatar).borderRadius)>=20,pill:parseFloat(getComputedStyle(pill).borderRadius),pillHeight:pill.getBoundingClientRect().height,copy:parseFloat(getComputedStyle(copy).fontSize),time:parseFloat(getComputedStyle(time).fontSize),inlineTime:getComputedStyle(time.parentElement).display==='inline',bareBack:parseFloat(getComputedStyle(back).borderWidth)===0,backTarget:back.getBoundingClientRect().width}});
+      assert.deepEqual(geometry,{centered:true,title:16,avatar:40,round:true,pill:8,pillHeight:30,copy:14,time:12,inlineTime:true,bareBack:true,backTarget:44});
+      assert.deepEqual(await page.evaluate(()=>{const title=document.querySelector('.zn-header h1').getBoundingClientRect(),pill=document.querySelector('.zn-categories button>span');return {headerCenter:Number((title.y+title.height/2).toFixed(1)),pillTop:pill.getBoundingClientRect().top,pillFont:parseFloat(getComputedStyle(pill).fontSize),groupTop:document.querySelector('.zn-activity-group>h2').getBoundingClientRect().top}}),{headerCenter:31.5,pillTop:61,pillFont:14,groupTop:108},'The compact rail moves up without moving the header title');
       await page.screenshot({path:path.join(artifacts,`notifications-activity-${width}-${mode}.png`),fullPage:true});
     }
   }
@@ -555,7 +578,7 @@ async function activityCategories(page) {
   assert.equal(await page.getByRole('heading',{name:'New',exact:true}).count(),0,'Oldest first uses chronological date groups without promoting recent unread items');
   assert.deepEqual(await rows(page).evaluateAll(elements=>elements.map(el=>el.dataset.notificationId)),oldest.map(item=>item.id),'Oldest sorting stays chronological across unread yesterday and read today');
   request=await loadAfter(page,()=>page.getByLabel('Sort notifications',{exact:true}).selectOption('newest'));await result(page,request,activity,{filterCategory:'all',hasMore:false});
-  await button(page,'Filter notifications').click();
+  await toggleLegacyFilters(page);
   const category=name=>page.getByRole('group',{name:'Notification categories',exact:true}).getByRole('button',{name,exact:true});
   request=await loadAfter(page,()=>category('Gifts').click());assert.equal(request.category,'gifts');
   const stale=request;
@@ -614,6 +637,94 @@ async function personTargets(page) {
   console.log('PASS notifications: gift, message and call taps open the sender profile; inbox person rows skip details');
 }
 
+async function activityActions(page) {
+  const self=await page.evaluate(()=>S.user.id),follower='507f1f77bcf86cd799439080',caller='507f1f77bcf86cd799439081';
+  const base={read:true,audience:'personal',recipientId:self,targetType:'creator',createdAt:new Date(Date.now()-120000).toISOString()};
+  const follow={...base,id:'507f1f77bcf86cd799439082',category:'follows',event:'profile.followed',actorId:follower,targetId:follower,title:'Nisha started following you.',body:'',actor:{id:follower,name:'Nisha',avatarUrl:'https://inbox-fixtures.test/avatar.svg'},actions:{followBack:true}};
+  // The real inbox also retains call.incoming notices after their referenced
+  // call ends. Only the server's verified terminal-call action enables retry.
+  const call={...base,id:'507f1f77bcf86cd799439083',category:'calls',event:'call.incoming',actorId:caller,targetType:'call',targetId:'507f1f77bcf86cd799439090',expiresAt:new Date(Date.now()-90000).toISOString(),title:'Incoming voice call',body:'',actor:{id:caller,name:'Asha',avatarUrl:'https://inbox-fixtures.test/avatar.svg'},actions:{callBack:true,callKind:'audio'}};
+  const noHints={...follow,id:'507f1f77bcf86cd799439084',actorId:'507f1f77bcf86cd799439085',targetId:'507f1f77bcf86cd799439085',title:'An earlier follower',actor:undefined,actions:undefined};
+  const ringing={...call,id:'507f1f77bcf86cd799439091',expiresAt:new Date(Date.now()+30000).toISOString(),title:'Another incoming call',actions:undefined};
+  const fresh=async()=>{const request=await loadAfter(page,()=>page.evaluate(()=>homeNotifications()));await result(page,request,[follow,call,noHints,ringing],{filterCategory:'all'});};
+  await fresh();
+  if(await search(page).isVisible())await toggleLegacyFilters(page);
+  assert.equal(await row(page,noHints).locator('.zn-row-action').count(),0,'Legacy/missing eligibility never invents a follow button');
+  assert.equal(await row(page,call).locator('.zn-row-action').count(),1,'A verified ended incoming-call notification has Call back');
+  assert.equal(await row(page,ringing).locator('.zn-row-action').count(),0,'An incoming call without terminal-call proof never invents Call back');
+  assert.deepEqual(await page.evaluate(items=>items.map(znActionKind),[
+    {...call,event:'call.missed'},
+    {...call,actions:undefined},
+    {...call,actions:{callBack:false,callKind:'audio'}},
+    {...call,actions:{callBack:true}},
+    {...call,category:'gifts'},
+    {...call,recipientId:'507f1f77bcf86cd799439099'},
+  ]),['call','','','','',''],'Missed calls retain support, while absent/denied/unknown-kind/foreign metadata cannot enable callback');
+  for(const mode of ['dark','light']){
+    await page.evaluate(dark=>ZimiThemes.setDark(dark),mode==='dark');
+    for(const width of [320,390]){
+      await page.setViewportSize({width,height:844});await layout(page,`${mode} notification actions ${width}`);
+      assert.deepEqual(await row(page,call).locator('.zn-row-action').evaluate(el=>{const pill=el.firstElementChild,box=pill.getBoundingClientRect();return{width:box.width,height:box.height,radius:parseFloat(getComputedStyle(pill).borderRadius),target:el.getBoundingClientRect().height}}),{width:95,height:30,radius:7,target:44});
+      await page.screenshot({path:path.join(artifacts,`notifications-actions-${width}-${mode}.png`),fullPage:true});
+    }
+  }
+  const first=await requestAfter(page,'follow.set',()=>button(page,'Follow back Nisha').click());
+  assert.deepEqual([first.id,first.on],[follower,true]);
+  assert.notEqual(await page.evaluate(id=>S.following[id],follower),true,'Followback waits for server confirmation');
+  await receive(page,'follow.error',{...first,requestId:first.requestId+1,message:'Retired failure'});
+  assert.equal(await row(page,follow).locator('.zn-row-error').count(),0);
+  await receive(page,'follow.error',{...first,message:'Could not follow. Try again.'});
+  assert.match(await row(page,follow).locator('.zn-row-error').textContent(),/Could not follow/);
+  const retry=await requestAfter(page,'follow.set',()=>button(page,'Follow back Nisha').click());
+  await receive(page,'follow.saved',first);
+  assert.equal(await button(page,'Follow back Nisha').isDisabled(),true,'A stale follow acknowledgment cannot settle the retry');
+  await receive(page,'follow.saved',retry);
+  assert.equal(await button(page,'Follow back Nisha').count(),0);
+  assert.equal(await page.evaluate(id=>S.following[id],follower),true);
+  const pending=await requestAfter(page,'profile.load',()=>button(page,'Call back Asha').click());
+  const profile={id:caller,name:'Asha',serverRole:'host',role:'host',verified:true,online:false,availableForCall:true,ratePerMin:12,entryFee:0,following:false,avatarUrl:'https://inbox-fixtures.test/avatar.svg'};
+  await receive(page,'data.publicProfile',{...pending,requestId:pending.requestId+1,profile});
+  assert.equal(await page.evaluate(()=>S.v),'notifications');
+  await receive(page,'data.publicProfile',{...pending,profile:{...profile,availableForCall:false}});
+  assert.match(await row(page,call).locator('.zn-row-error').textContent(),/not available/);
+  const leaving=await requestAfter(page,'profile.load',()=>button(page,'Call back Asha').click());
+  await page.evaluate(()=>go('home'));await receive(page,'data.publicProfile',{...leaving,profile});
+  assert.equal(await page.evaluate(()=>S.v),'home','A profile response after navigation never starts a callback');
+  await fresh();
+  const retired=await requestAfter(page,'profile.load',()=>button(page,'Call back Asha').click());
+  await receive(page,'session',{...account,user:{...account.user,id:'507f1f77bcf86cd799439086'}});
+  await receive(page,'data.publicProfile',{...retired,profile});
+  assert.notEqual(await page.evaluate(()=>S.v),'precall','Account change retires callback intent');
+  assert.equal(await page.evaluate(()=>ZNotices.rowAction),null);
+  await receive(page,'session',{...account,user:{...account.user,id:self}});await fresh();
+  const final=await requestAfter(page,'profile.load',()=>button(page,'Call back Asha').click());
+  await receive(page,'data.publicProfile',{...final,profile});
+  assert.deepEqual(await page.evaluate(()=>[S.v,S.h,CallSetup.mode]),['precall',caller,'voice'],'A validated missed voice callback enters the existing priced preflight');
+  assert.equal((await sent(page,'call.start')).length,0,'Opening callback preflight does not place or charge a call');
+  await page.evaluate(()=>go('home'));await fresh();
+  await page.evaluate(()=>{S.bgCall={callId:'507f1f77bcf86cd799439087',view:'voice',h:'507f1f77bcf86cd799439088'};r()});
+  assert.equal(await button(page,'Call back Asha').isDisabled(),true,'An ongoing call cannot be replaced by a callback');
+  await page.evaluate(()=>{S.bgCall=null;r()});
+  const hostId='507f1f77bcf86cd799439089';
+  await receive(page,'session',{...account,user:{...account.user,id:hostId,role:'host',serverRole:'host',hostStatus:'approved',isVerifiedHost:true},verification:'verified'});
+  await receive(page,'host.access',{approved:true,role:'host',serverRole:'host',hostStatus:'approved',verified:true,checking:false});
+  const hostLoad=await loadAfter(page,()=>page.evaluate(()=>homeNotifications()));
+  await result(page,hostLoad,[{...call,recipientId:hostId}],{filterCategory:'all'});
+  await page.evaluate(()=>{window.__hostCallbackArgs=[];window.__noticeOriginalHostCall=hostCallMember;hostCallMember=(...args)=>__hostCallbackArgs.push(args)});
+  const hostRequest=await requestAfter(page,'profile.load',()=>button(page,'Call back Asha').click());
+  const memberProfile={...profile,serverRole:'user',role:'sender',verified:false,availableForCall:false};
+  await receive(page,'data.publicProfile',{...hostRequest,profile:memberProfile});
+  assert.deepEqual(await page.evaluate(()=>__hostCallbackArgs),[],'Fresh unavailable member status prevents starting host capture or dialing');
+  assert.match(await row(page,call).locator('.zn-row-error').textContent(),/not available/);
+  const availableRequest=await requestAfter(page,'profile.load',()=>button(page,'Call back Asha').click());
+  await receive(page,'data.publicProfile',{...availableRequest,profile:{...memberProfile,availableForCall:true}});
+  await receive(page,'data.publicProfile',{...availableRequest,profile:{...memberProfile,availableForCall:true}});
+  assert.deepEqual(await page.evaluate(()=>__hostCallbackArgs.map(args=>args.slice(0,2))),[[caller,true]],'An approved host invokes the existing member voice-call flow exactly once');
+  await page.evaluate(()=>{hostCallMember=__noticeOriginalHostCall;delete window.__noticeOriginalHostCall;delete window.__hostCallbackArgs});
+  await receive(page,'session',{...account,user:{...account.user,id:self}});await fresh();
+  console.log('PASS notifications: authorized follow/callback controls, acknowledgment-only follow+retry, real profile preflight, stale navigation/account results and active-call preservation');
+}
+
 async function previewChecks(browser, errors) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
   page.setDefaultTimeout(7000);
@@ -623,7 +734,7 @@ async function previewChecks(browser, errors) {
     window.__sent = [];
     window.ReactNativeWebView = { postMessage: raw => __sent.push(JSON.parse(raw)) };
   });
-  await page.goto(pathToFileURL(path.join(root, 'dist/index.html')).href + '?role=sender');
+  await openBundle(page, true);
   await page.evaluate(() => homeNotifications());
   await page.locator('.zn-page').waitFor();
   assert.equal(await rows(page).count(), 5, 'The browser preview has its own sample inbox');
@@ -662,7 +773,7 @@ async function run() {
       window.__sent = [];
       window.ReactNativeWebView = { postMessage: raw => __sent.push(JSON.parse(raw)) };
     });
-    await page.goto(pathToFileURL(path.join(root, 'assets/aurora.html')).href + '?role=sender');
+    await openBundle(page);
     await receive(page, 'session', account);
     const initial = await loadAfter(page, () => page.evaluate(() => homeNotifications()));
     await page.locator('.zn-page').waitFor();
@@ -678,6 +789,7 @@ async function run() {
     await realLogoutIsolation(page);
     await visualChecks(page);
     await activityCategories(page);
+    await activityActions(page);
     await personTargets(page);
     await previewChecks(browser, errors);
     assert.deepEqual(errors, [], 'The notification inbox has no uncaught or caught native handler errors');

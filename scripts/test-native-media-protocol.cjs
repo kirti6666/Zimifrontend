@@ -33,3 +33,12 @@ test('native video surfaces reject malformed, repeated and unbounded geometry', 
   assert.equal(validLayout({ width: 390, height: 844, slots: [], fullScreen: 'true' }), false);
   for (const item of [{ width: 0, height: 844, slots: [] }, { width: 390, height: Infinity, slots: [] }, { width: 390, height: 844, slots: [slot(), slot()] }, { width: 390, height: 844, slots: [{ ...slot(), x: NaN }] }, { width: 390, height: 844, slots: [{ ...slot(), width: -1 }] }, { width: 390, height: 844, slots: [{ ...slot(), kind: 'camera' }] }, { width: 390, height: 844, slots: [{ ...slot(), fit: 'fill' }] }, { width: 390, height: 844, slots: [{ ...slot(), radius: 100000 }] }]) assert.equal(validLayout(item), false);
 });
+
+test('native video surface layers are explicit and remain compatible with older web layouts', () => {
+  for (const layer of [undefined, 'base', 'overlay']) {
+    assert.equal(validLayout({ width: 390, height: 844, slots: [{ ...slot(), layer }] }), true);
+  }
+  for (const layer of [null, 0, 1, 'top', '', ['base'], ['overlay'], { toString: () => 'overlay' }]) {
+    assert.equal(validLayout({ width: 390, height: 844, slots: [{ ...slot(), layer }] }), false);
+  }
+});

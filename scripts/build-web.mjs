@@ -219,6 +219,7 @@ const page = (demo, hosted = false) =>
   "\n" + read("web/icons.js") +
   "\n" + read("web/offline.js") +
   "\n" + read("web/public-profile.js") +
+  "\n" + read("web/peer-presence.js") +
   "\n" + read("web/post-create.js") +
   "\n" + read("web/post-view.js") +
   "\n" + read("web/payouts.js") +

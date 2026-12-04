@@ -395,7 +395,7 @@ const receive = (page, type, data) => page.evaluate(({ type, data }) => { if(typ
 
     // The queue handoff can reach one user before the other grants camera
     // access. Their expected call offer must survive that capture delay.
-    await pages.viewer.evaluate(() => { S.v='home'; S.callId=null; document.getElementById('screen').innerHTML='<video data-zimi-local autoplay muted playsinline></video><video data-zimi-remote autoplay playsinline></video>'; });
+    await pages.viewer.evaluate(() => { S.v='home'; S.callId=null; S.memberRing={callId:'queued-private-call'}; document.getElementById('screen').innerHTML='<video data-zimi-local autoplay muted playsinline></video><video data-zimi-remote autoplay playsinline></video>'; });
     await receive(pages.viewer, 'call.incoming', {callId:'queued-private-call'});
     await pages.host.evaluate(async () => { S.v='call'; S.callId='queued-private-call'; S.cam=1; S.mic=1; await ZimiMedia.prepare(true); });
     await receive(pages.host, 'call.connected', {callId:'queued-private-call',initiator:true,peerId:'viewer',voice:false});
@@ -409,6 +409,7 @@ const receive = (page, type, data) => page.evaluate(({ type, data }) => { if(typ
     await Promise.all(Object.values(pages).map(page=>page.waitForFunction(()=>document.querySelector('[data-zimi-remote]').readyState>=2,{timeout:15000})));
     assert.equal(messages.filter(message=>message.data.callId==='queued-private-call'&&message.data.description?.type==='offer').length,1,'Opening the incoming screen preserves the first queued offer');
     await Promise.all(Object.values(pages).map(page=>receive(page,'call.ended',{callId:'queued-private-call'})));
+    await pages.viewer.evaluate(()=>{S.memberRing=null});
 
     await Promise.all(Object.values(pages).map(page=>page.evaluate(async()=>{S.v='precall';await ZimiMedia.prepare(true);S.v='call'})));
     await receive(pages.viewer,'call.connected',{callId:'retry-initial-call',initiator:false,peerId:'host',voice:false});

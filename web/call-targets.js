@@ -2,26 +2,75 @@
    rate, so gifts visibly help the host. Hosts share their targets whenever they change.
    Target Coin totals measure member gift spending, never the host's earnings.
    Staff set when the low-balance Recharge pop-up appears; the server sends the threshold. */
-const CallTargets = { data: null, loading: '', sent: '', shareTimer: 0, recharge: null, shownAt: 0 };
+const CallTargets = { data: null, callId: '', loading: '', reload: false, sent: '', inFlight: null, dirty: false, shareTimer: 0, loadTimer: 0, retryTimer: 0, loadRetries: 0, setRetries: 0, giftReads: new Set(), recharge: null, shownAt: 0 };
 const CT_PREVIEW_RECHARGE = { enabled: true, thresholdCoins: 500, lastRechargeCoins: 0, delaySeconds: 10, repeatSeconds: 180 };
 
 function ctMemberCall() { return ['call', 'voice'].includes(S.v) && (!!S.callId || DEMO); }
+function ctActiveCall() {
+  const parked = S.bgCall, view = parked?.view || S.v;
+  if (parked?.ringing || !['hcall', 'call', 'voice'].includes(view) || S.answering || S.connecting) return null;
+  const host = view === 'hcall', caller = parked?.caller || S.caller;
+  const callId = parked?.callId || S.callId || (host ? caller?.callId : '');
+  return callId ? { callId, host, peerId: host ? caller?.id : parked?.h || S.h } : null;
+}
+function ctSyncCall() {
+  const call = ctActiveCall(); if (!call) return null;
+  if (CallTargets.callId !== call.callId) {
+    clearTimeout(CallTargets.shareTimer); clearTimeout(CallTargets.loadTimer); clearTimeout(CallTargets.retryTimer);
+    Object.assign(CallTargets, { callId: call.callId, data: null, loading: '', reload: false, sent: '', inFlight: null, loadRetries: 0, setRetries: 0, giftReads: new Set() });
+    if (call.host) hsEnsureCallProgress(call.callId);
+  }
+  return call;
+}
+function ctHostPayload(callId) {
+  const gift = hsTargetGift();
+  return { callId, giftId: /^[a-f\d]{24}$/i.test(gift?.id || '') ? gift.id : null, giftCount: HostStudio.giftCount,
+    giftProgress: Math.min(1000000, hsGiftProgress(gift)), goalCoins: HostStudio.goal, earnedCoins: Math.max(0, Math.floor(HostStudio.receivedCoins)) };
+}
+function ctShareKey(targets) {
+  const { giftProgress, earnedCoins, ...configuration } = targets;
+  return JSON.stringify(CallTargets.data?.progressSource === 'receipts' ? configuration : targets);
+}
+function ctConfigurationMatches(data, targets) {
+  return data.giftCount === targets.giftCount && data.goalCoins === targets.goalCoins &&
+    ((data.gift?.id || null) === targets.giftId || !!data.gift?.name && data.gift.name === hsTargetGift()?.name);
+}
+function ctTargetChanged() { CallTargets.dirty = true; CallTargets.setRetries = 0; ctShareTargets(); }
+function ctLoadTargets(followup = false) {
+  const call = ctSyncCall();
+  if (DEMO || !call) return;
+  if (CallTargets.loading === call.callId) { if (followup) CallTargets.reload = true; return; }
+  CallTargets.loading = call.callId; Native.send('call.targets.load', { callId: call.callId });
+}
 
 /* Host: called while the targets render, so every change reaches the member once. */
 function ctShareTargets() {
-  if (DEMO || S.v !== 'hcall' || !S.callId) return;
+  const call = ctSyncCall();
+  if (DEMO || !call?.host || !isApprovedHost()) return;
   clearTimeout(CallTargets.shareTimer);
   CallTargets.shareTimer = setTimeout(() => {
-    if (S.v !== 'hcall' || !S.callId || S.connecting) return;
-    const gift = hsTargetGift();
-    const targets = {
-      callId: S.callId, giftId: /^[a-f\d]{24}$/i.test(gift?.id || '') ? gift.id : null, giftCount: HostStudio.giftCount,
-      giftProgress: Math.min(1000000, hsGiftProgress(gift)), goalCoins: HostStudio.goal, earnedCoins: Math.max(0, Math.floor(HostStudio.receivedCoins)),
-    };
-    const key = JSON.stringify(targets);
+    const current = ctActiveCall();
+    if (!current?.host || current.callId !== call.callId || CallTargets.inFlight || CallTargets.loading && !CallTargets.data || CallTargets.setRetries > 2) return;
+    const targets = ctHostPayload(call.callId), key = ctShareKey(targets);
     if (key === CallTargets.sent) return;
-    CallTargets.sent = key; Native.send('call.targets.set', targets);
+    CallTargets.inFlight = { callId: call.callId, key, targets }; Native.send('call.targets.set', targets);
   }, 500);
+}
+function ctAcceptTargets(data) {
+  const call = ctSyncCall(); if (!data || !call || data.callId !== call.callId) return;
+  const previous = CallTargets.data;
+  if (previous?.progressSource === 'receipts' && (data.progressSource !== 'receipts' || data.revision < previous.revision)) return;
+  CallTargets.data = data;
+  if (call.host) {
+    const pending = CallTargets.dirty && !ctConfigurationMatches(data, ctHostPayload(call.callId));
+    hsApplyTargetSnapshot(data, pending);
+    if (!pending) {
+      CallTargets.dirty = false;
+      CallTargets.sent = ctShareKey({ callId: data.callId, giftId: data.gift?.id || null, giftCount: data.giftCount,
+        giftProgress: data.giftProgress, goalCoins: data.goalCoins, earnedCoins: data.earnedCoins });
+    }
+    if (S.v === 'hcall') hsPaintTargets();
+  } else if (ctMemberCall()) ctPaintTargets();
 }
 
 /* Member */
@@ -87,16 +136,60 @@ function ctRechargeClose() {
 function ctRechargeLater() { CallTargets.shownAt = Date.now(); ctRechargeClose(); }
 function ctRecharge() { CallTargets.shownAt = Date.now(); ctRechargeClose(); zrCallTopup(); }
 
-Native.on('call.connected', d => {
-  if (!ctMemberCall() || d.callId !== S.callId || DEMO || CallTargets.loading === d.callId) return;
-  CallTargets.loading = d.callId; Native.send('call.targets.load', { callId: d.callId });
+Native.on('call.connected', d => { if (ctActiveCall()?.callId === d.callId) ctLoadTargets(); });
+Native.on('call.targets', ctAcceptTargets);
+Native.on('call.targets.result', data => {
+  if (ctActiveCall()?.callId !== data.callId) return;
+  if (data.targets) ctAcceptTargets(data.targets);
+  CallTargets[data.action === 'load' ? 'loadRetries' : 'setRetries'] = 0;
+  if (data.action === 'load') {
+    CallTargets.loading = '';
+    if (CallTargets.reload) { CallTargets.reload = false; ctLoadTargets(); }
+  } else if (data.action === 'set') {
+    const pending = CallTargets.inFlight;
+    if (pending?.callId !== data.callId) return;
+    CallTargets.inFlight = null;
+    // Keep the accepted server configuration key. A live catalog can have
+    // supplied a default/replacement gift while this request was in flight;
+    // that new selection still needs its own save so both callers agree.
+    if (!(CallTargets.data?.progressSource === 'receipts' && !CallTargets.dirty)) CallTargets.sent = ctShareKey(pending.targets);
+  }
+  ctShareTargets();
 });
-Native.on('call.targets', d => {
-  if (!d || d.callId !== S.callId) return;
-  CallTargets.data = d;
-  if (ctMemberCall()) ctPaintTargets();
+Native.on('call.targets.error', data => {
+  if (ctActiveCall()?.callId !== data.callId) return;
+  if (data.action === 'load') CallTargets.loading = ''; else CallTargets.inFlight = null;
+  clearTimeout(CallTargets.retryTimer);
+  const counter = data.action === 'load' ? 'loadRetries' : 'setRetries';
+  const retries = CallTargets[counter] = data.retryable ? CallTargets[counter] + 1 : 3;
+  if (data.retryable && retries <= 2) CallTargets.retryTimer = setTimeout(() => {
+    if (ctActiveCall()?.callId !== data.callId) return;
+    if (data.action === 'load') ctLoadTargets(); else ctShareTargets();
+  }, 1000 * retries);
+});
+function ctRecoverTargets() { CallTargets.loadRetries = CallTargets.setRetries = 0; ctLoadTargets(true); }
+Native.on('app.foreground', ctRecoverTargets);
+Native.on('realtime.status', data => { if (data.connected) ctRecoverTargets(); });
+document.addEventListener('aurora:navigate', () => {
+  if (!S.bgCall && ['hcall', 'call', 'voice'].includes(S.v)) ctLoadTargets();
+});
+for (const type of ['gift.sent', 'gift.received']) Native.on(type, data => {
+  const call = ctSyncCall();
+  if (DEMO || !call || data.callId !== call.callId || data.scope && data.scope !== 'call') return;
+  const peer = type === 'gift.sent' ? data.to : data.senderId || data.from?.id || data.from;
+  if (!call.peerId || peer !== call.peerId) return;
+  const id = data.id || data._id || data.transactionId;
+  if (!id || CallTargets.giftReads.has(id)) return;
+  CallTargets.giftReads.add(id);
+  if (CallTargets.giftReads.size > 1000) CallTargets.giftReads.delete(CallTargets.giftReads.values().next().value);
+  clearTimeout(CallTargets.loadTimer);
+  CallTargets.loadTimer = setTimeout(() => { if (ctActiveCall()?.callId === call.callId) ctLoadTargets(true); }, 150);
 });
 Native.on('wallet.balance', d => { if (d.rechargePrompt) CallTargets.recharge = d.rechargePrompt; ctRechargeCheck(); });
-Native.on('session', d => { if (CallTargets.owner !== d.user?.id) Object.assign(CallTargets, { owner: d.user?.id, data: null, loading: '', sent: '', recharge: null, shownAt: 0 }); });
-['session.none', 'session.expired'].forEach(type => Native.on(type, () => { ctRechargeClose(); Object.assign(CallTargets, { owner: '', data: null, loading: '', sent: '', recharge: null, shownAt: 0 }); }));
+function ctReset(owner = '') {
+  ctRechargeClose(); clearTimeout(CallTargets.shareTimer); clearTimeout(CallTargets.loadTimer); clearTimeout(CallTargets.retryTimer);
+  Object.assign(CallTargets, { owner, data: null, callId: '', loading: '', reload: false, sent: '', inFlight: null, dirty: false, loadRetries: 0, setRetries: 0, giftReads: new Set(), recharge: null, shownAt: 0 });
+}
+Native.on('session', d => { if (CallTargets.owner !== d.user?.id) ctReset(d.user?.id); });
+['session.none', 'session.expired'].forEach(type => Native.on(type, () => ctReset()));
 setInterval(ctRechargeCheck, 1000);

@@ -8,7 +8,6 @@ import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.KeyguardManager
 import android.app.Notification
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Person
 import android.content.Context
@@ -270,7 +269,6 @@ internal object BinzoIncomingCalls {
     if (BinzoCallRinging.suppressed(value.optString("callId"))) return null
     BinzoNotifications.channel(context)
     val remaining = (BinzoNotificationPolicy.expiry(value.optString("expiresAt"))!! - System.currentTimeMillis()).coerceIn(1, 180_000)
-    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, BinzoNotifications.CHANNEL) else Notification.Builder(context)
     val icon = drawable(context, "notification_icon").takeIf { it != 0 } ?: context.applicationInfo.icon
     val open = pendingIntent(context, value, "open")
@@ -298,9 +296,11 @@ internal object BinzoIncomingCalls {
       builder.addAction(Notification.Action.Builder(actionIcon("binzo_call_end"), "Decline", decline).build())
       builder.addAction(Notification.Action.Builder(actionIcon(if (video) "binzo_videocam" else "binzo_call"), "Answer", answer).build())
     }
-    // Android 14 can withhold this special access. The same CallStyle heads-up
-    // notification and explicit actions remain usable without it.
-    if (Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent()) builder.setFullScreenIntent(open, true)
+    // Always supply the call intent. Android enforces full-screen access itself:
+    // when denied on Android 14+, it uses this intent to keep an actionable
+    // heads-up call visible on the lock screen / screen-off display for 60s.
+    // Omitting it loses that locked/screen-off fallback.
+    builder.setFullScreenIntent(open, true)
     if (Build.VERSION.SDK_INT >= 26) builder.setTimeoutAfter(remaining)
     else builder.setSound(android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_RINGTONE))
     return builder.build().apply { flags = flags or Notification.FLAG_INSISTENT; extras.putString(BinzoNotifications.CALL_ID, value.optString("callId"))

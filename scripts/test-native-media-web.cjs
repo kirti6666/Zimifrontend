@@ -3,6 +3,7 @@
    through transparent ancestors while web controls stay above them. */
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const { PNG } = require('pngjs');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const root = path.resolve(__dirname, '..');
@@ -10,6 +11,13 @@ const creator = { id: '507f1f77bcf86cd799439011', name: 'Camera tester', role: '
 const member = { id: '507f1f77bcf86cd799439012', name: 'Native caller', role: 'sender', serverRole: 'user', hostStatus: 'none', isVerifiedHost: false, isPhoneVerified: true };
 const receive = (page, type, data) => page.evaluate(message => Native.receive(message), { type, data });
 const count = (page, action) => page.evaluate(action => __sent.filter(message => message.type === 'native.media' && message.data.action === action).length, action);
+async function checkMemberPreviewTransparency(page, label) {
+  const rect = await page.locator('.zr-pip').boundingBox();
+  const pixels = PNG.sync.read(await page.screenshot({ omitBackground: true }));
+  const x = Math.round(rect.x + rect.width / 2), y = Math.round(rect.y + rect.height / 2);
+  const alpha = pixels.data[(y * pixels.width + x) * 4 + 3];
+  assert.ok(alpha < 128, `${label}: WebView PiP must expose the native camera, including through overlapping siblings (alpha ${alpha})`);
+}
 async function checkGeometry(page, label, slots = 2) {
   await page.waitForFunction(slots => {
     const layout = __sent.filter(message => message.type === 'native.media.layout').at(-1)?.data;
@@ -86,8 +94,19 @@ async function checkCameraFacingLayout(page, label, slots = 2) {
       await ZimiMedia.prepare(true);
       go('call', creator.id); r();
     }, creator);
-    await receive(page, 'native.media.state', { hasVideo: true, remoteVideo: true, camera: true, microphone: true, facing: 'user', quality: 'good', beautyStatus: 'idle', status: 'Connected' });
+    await receive(page, 'native.media.state', { hasVideo: true, remoteVideo: false, camera: true, microphone: true, facing: 'user', quality: 'good', beautyStatus: 'idle', status: 'Connecting' });
+    await checkGeometry(page, 'Member camera before first remote frame', 1);
+    await checkMemberPreviewTransparency(page, 'Before the first remote frame');
+    assert.deepEqual(await page.evaluate(() => __sent.filter(message => message.type === 'native.media.layout').at(-1).data.slots.map(slot => ({ kind: slot.kind, layer: slot.layer }))),
+      [{ kind: 'local', layer: 'overlay' }], 'Member self-preview is an overlay before remote video becomes available');
+    await receive(page, 'native.media.state', { remoteVideo: true, status: 'Connected' });
     await page.waitForFunction(() => __sent.some(message => message.type === 'native.media.layout' && message.data.slots.length === 2));
+    for (const remoteVideo of [false, true]) {
+      await receive(page, 'native.media.state', { remoteVideo });
+      await checkGeometry(page, 'Member camera survives remote camera ' + (remoteVideo ? 'on' : 'off'), remoteVideo ? 2 : 1);
+      await checkMemberPreviewTransparency(page, 'Remote camera ' + (remoteVideo ? 'on' : 'off'));
+      assert.equal(await page.evaluate(() => __sent.filter(message => message.type === 'native.media.layout').at(-1).data.slots.find(slot => slot.kind === 'local').layer), 'overlay', 'Remote camera changes never demote the existing member PiP surface');
+    }
     await page.evaluate(async()=>{window.__preserveHandoffVideo=true;await ZimiMedia.prepare(false);window.__preserveHandoffVideo=false;await new Promise(requestAnimationFrame)});
     assert.equal(await page.evaluate(()=>ZimiMedia.hasVideo()),true,'A pending voice handoff retains actual native camera state');
     assert.equal(await page.locator('video[data-zimi-local]').getAttribute('data-zimi-native-video'),'', 'Preparing a waiting voice call does not hide the current native camera');
@@ -103,7 +122,9 @@ async function checkCameraFacingLayout(page, label, slots = 2) {
     assert.ok(layout.slots.every(slot => slot.width > 0 && slot.height > 0));
     assert.equal(layout.fullScreen, true, 'A visible video call requests an edge-to-edge native viewport');
     assert.equal(layout.slots.find(slot => slot.kind === 'remote').fit, 'cover');
+    assert.equal(layout.slots.find(slot => slot.kind === 'remote').layer, 'base');
     assert.equal(layout.slots.find(slot => slot.kind === 'local').fit, 'cover', 'The call PiP fills its window too');
+    assert.equal(layout.slots.find(slot => slot.kind === 'local').layer, 'overlay');
     await receive(page, 'app.insets', { top: 32, right: 0, bottom: 24, left: 0 });
     await page.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector('.zr-call>.zr-top')).paddingTop) === 32);
     assert.equal(await page.evaluate(() => {
@@ -135,11 +156,12 @@ async function checkCameraFacingLayout(page, label, slots = 2) {
     assert.equal(await page.evaluate(() => {
       const slots = __sent.filter(message => message.type === 'native.media.layout').at(-1).data.slots;
       const local = slots.find(slot => slot.kind === 'local'), remote = slots.find(slot => slot.kind === 'remote');
-      return local.width * local.height > remote.width * remote.height;
+      return local.width * local.height > remote.width * remote.height && local.layer === 'base' && remote.layer === 'overlay';
     }), true, 'Beauty enlarges one native local preview while retaining remote video');
     await checkCameraFacingLayout(page, 'Beauty preview camera orientation');
     await page.evaluate(() => zrClose());
     await checkGeometry(page, 'Closed beauty preview');
+    assert.equal(await page.evaluate(() => __sent.filter(message => message.type === 'native.media.layout').at(-1).data.slots.find(slot => slot.kind === 'local').layer), 'overlay', 'Closing Beauty restores member self-preview above the remote video');
     await receive(page, 'native.media.dimensions', { kind: 'local', width: 1920, height: 1080 });
     await page.waitForFunction(() => document.querySelector('video[data-zimi-local]').dataset.zimiShape === 'landscape');
     await checkGeometry(page, 'Whole landscape camera frame');

@@ -94,6 +94,15 @@ export function hostFrom(value: unknown): Host {
 }
 
 const count = (value: unknown) => Math.max(0, Math.floor(finite(value) ?? 0));
+/** Live Online/Offline for watched profiles. A malformed row is dropped, never shown Offline. */
+export function presenceFrom(value: unknown): { id: string; online: boolean }[] {
+  const data = record(value);
+  if (!Array.isArray(data.items)) throw new ApiError("Online status could not be loaded.", 502, "INVALID_RESPONSE");
+  return data.items.slice(0, 50).flatMap(item => {
+    const entry = item && typeof item === "object" ? item as RecordValue : {}, id = idOf(entry);
+    return /^[a-f\d]{24}$/i.test(id) && typeof entry.isOnline === "boolean" ? [{ id, online: entry.isOnline }] : [];
+  });
+}
 export function memberUsersFrom(value: unknown): import("./types").MemberUsers {
   const data = record(value);
   const invalid = () => new ApiError("Users could not be loaded. Please try again.", 502);
@@ -260,10 +269,22 @@ export function notificationsFrom(value: unknown, expectedRecipientId?: string):
     const actorId = identity(actor.id), personId = target?.actorId || (["thread", "creator"].includes(target?.targetType || "") ? target?.targetId : "");
     const gift = note.gift && typeof note.gift === "object" ? record(note.gift) : {};
     const validGift = category === "gifts" && typeof gift.name === "string" && gift.name.length <= 100 && Number.isSafeInteger(gift.quantity) && Number(gift.quantity) > 0 && Number.isSafeInteger(gift.coins) && Number(gift.coins) >= 0;
+    const actionHints = note.actions && typeof note.actions === "object" && !Array.isArray(note.actions) ? record(note.actions) : {}, actions: NonNullable<NotificationsData["items"][number]["actions"]> = {};
+    // Only explicit server eligibility on a personal, typed event adds a CTA.
+    // Missing/legacy metadata leaves the original notice navigable as before.
+    if (ownerId && recipientId && target?.actorId && target.actorId !== recipientId) {
+      if (category === "follows" && note.event === "profile.followed" && actionHints.followBack === true) actions.followBack = true;
+      const callTarget = target.targetType === "call" && !!target.targetId || target.targetType === "creator" && target.targetId === target.actorId;
+      if (category === "calls" && ["call.missed", "call.incoming"].includes(String(note.event)) && callTarget && actionHints.callBack === true && (actionHints.callKind === "audio" || actionHints.callKind === "video")) {
+        actions.callBack = true;
+        actions.callKind = actionHints.callKind;
+      }
+    }
     list.push({ id: idOf(note), title: string(note.title), body: string(note.body), read: note.read === true, createdAt: string(note.createdAt), audience: ownerId ? "personal" : "announcements",
       ...(category ? { category } : {}), ...(note.targetType && target ? target : {}), ...(recipientId ? { recipientId } : {}),
       ...(typeof note.event === "string" && /^[a-z][a-z0-9_.]{0,79}$/.test(note.event) ? { event: note.event } : {}),
       ...(actorId && actorId === personId && typeof actor.name === "string" && actor.name.trim() && actor.name.length <= 100 ? { actor: { id: actorId, name: actor.name, avatarUrl: giftArtworkFrom(actor.avatarUrl) } } : {}),
+      ...(actions.followBack || actions.callBack ? { actions } : {}),
       ...(validGift ? { gift: { name: gift.name as string, coverUrl: giftArtworkFrom(gift.coverUrl), emoji: typeof gift.emoji === "string" && gift.emoji.length <= 32 ? gift.emoji : "", quantity: gift.quantity as number, coins: gift.coins as number } } : {}) });
   }
   const unread = typeof data.unreadCount === "number" ? Math.max(0, count(data.unreadCount) - hiddenUnread) : list.filter(note => !note.read).length;
@@ -585,8 +606,16 @@ export function callTargetsFrom(value: unknown): CallTargets | null {
   const data = record(value), callId = idOf(data.callId);
   if (!callId || !wholeNumber(data.giftCount, 1000) || Number(data.giftCount) < 1 || !wholeNumber(data.giftProgress, 1000000) ||
     !wholeNumber(data.goalCoins, 1e9) || Number(data.goalCoins) < 1 || !wholeNumber(data.earnedCoins)) throw new ApiError("Call targets could not be loaded.", 502);
+  if ((data.progressSource !== undefined && data.progressSource !== "receipts") ||
+    (data.revision !== undefined && (!Number.isSafeInteger(data.revision) || Number(data.revision) < 1)) ||
+    (data.progressSource === "receipts" && data.revision === undefined) ||
+    (data.updatedAt !== undefined && (typeof data.updatedAt !== "string" || !Number.isFinite(Date.parse(data.updatedAt)))))
+    throw new ApiError("Call targets could not be loaded.", 502);
   const gift = data.gift && typeof data.gift === "object" ? catalogFrom({ items: [data.gift] }, { items: [] }).gifts[0] ?? null : null;
-  return { callId, gift: gift?.id ? gift : null, giftCount: Number(data.giftCount), giftProgress: Number(data.giftProgress), goalCoins: Number(data.goalCoins), earnedCoins: Number(data.earnedCoins) };
+  return { callId, gift: gift?.id ? gift : null, giftCount: Number(data.giftCount), giftProgress: Number(data.giftProgress), goalCoins: Number(data.goalCoins), earnedCoins: Number(data.earnedCoins),
+    ...(data.progressSource === "receipts" ? { progressSource: "receipts" as const } : {}),
+    ...(data.revision !== undefined ? { revision: Number(data.revision) } : {}),
+    ...(typeof data.updatedAt === "string" ? { updatedAt: data.updatedAt } : {}) };
 }
 export function payoutFrom(value: unknown): Payout {
   const payout = record(value), id = idOf(payout);

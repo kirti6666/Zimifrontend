@@ -91,6 +91,8 @@ async function run() {
     };
 
     await profile().getByRole('heading', { name: 'Settings', exact: true }).waitFor();
+    assert.equal(await profile().locator('header,.zb-back').count(),0,'Root Settings has no visual header or Back control');
+    assert.equal(await profile().getByRole('heading',{name:'Settings',exact:true}).evaluate(el=>{const box=el.getBoundingClientRect();return box.width<=1&&box.height<=1}),true,'The Settings title remains accessible without occupying the reference layout');
     assert.equal(await page.locator('.zp-summary-copy>b').innerText(), 'Mira North');
     assert.equal(await page.locator('.zp-summary-stats [aria-label="Fans: 17"]').count(), 1);
     assert.equal(await page.locator('.zp-summary-stats [aria-label="Following: 5"]').count(), 1);

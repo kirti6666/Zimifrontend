@@ -90,6 +90,51 @@ Measured on 28 November 2026 with the real Android controller in two Chromium pe
 - Scale from actual outgoing-track dimensions. Serialize encoding changes with camera flips and effect-track replacement. End-of-call cleanup invalidates pending work.
 - Repeated network reports are neutral. Recent receiver-observed packet loss survives intervening healthy local polls, clears on fresh healthy receiver feedback, and expires after eight seconds without an update. Removed RTP sources do not retain impairment state.
 
+## Physical native loopback verification on 4 December 2026
+
+The connected OPPO CPH2689, running Android 16/API 36, passed a local two-peer
+native loopback in the debug-only **1.3.4-test79** APK. The fixture used the
+production `NativeMediaLayer` and real camera/microphone capture. Screenshots
+confirmed the member's self-preview in PiP before and after the remote surface
+appeared, remote hide/show, Expand self and return to PiP, and camera off/on.
+Both native renderers reported portrait display dimensions of 1440 x 1920.
+
+The final samples at 66.2, 68.2 and 70.2 seconds reported 30 fps for capture,
+sender and receiver. The last sample, at 70,245 ms, recorded:
+
+| Measurement | Result |
+| --- | --- |
+| Camera capture | 1920 x 1440 at 30 fps |
+| H.264 sender | 1920 x 1440, 30 fps, 1,720 frames encoded |
+| H.264 receiver | 1920 x 1440, 30 fps, 1,716 frames decoded |
+| Opus audio | 3,471 packets sent and received; 3,330,240 decoded samples |
+| Peer connection state | Both connected; final local RTT 1 ms |
+
+Frame and audio counts are cumulative for this run, which included the camera
+and surface transitions above; they are not a claim of uninterrupted capture
+through every transition. Audio playout was deliberately muted. Packet and
+sample counts establish local transport/decoding, not audible output quality.
+Beauty was off, so this run does not validate licensed Facebetter processing.
+
+Closing through the fixture's UI showed **Local camera test stopped**. Android
+AppOps then reported completed camera and microphone access durations, with
+neither capture marked running. The UI and measured evidence are retained in
+[`phone-loopback-final-running.json`](../artifacts/phone-loopback-final-running.json),
+[`phone-loopback-final-running.png`](../artifacts/phone-loopback-final-running.png),
+[`phone-loopback-closed.json`](../artifacts/phone-loopback-closed.json), and the
+other `artifacts/phone-loopback-*.json` / `.png` transition captures.
+
+The standalone [`scripts/native-camera-test-entry.tsx`](../scripts/native-camera-test-entry.tsx)
+requires `EXPO_PUBLIC_NATIVE_CAMERA_TEST=1`; its embedded offline export used
+`--dev false` inside the debug-only APK. It does not import `App`, account or
+session storage, API clients, push registration or update checks. The production
+`index.js` remains unchanged. No production account call was created. This
+verification excludes production signaling, FCM delivery, lock-screen incoming
+calls, two-phone WAN/TURN behavior, audible audio, licensed beauty and extended
+thermal performance. The separate physical camera-permission revocation,
+runtime-grant recovery and restoration of the regular app are recorded under
+[notification verification](NATIVE_NOTIFICATIONS.md#verification).
+
 ## Native orientation GPU regression on 1 December 2026
 
 After building and installing the current debug app on an x86 Android emulator, run `node scripts/test-native-video-orientation.cjs emulator-5554` from `mobile-app`. The serial is required; physical devices are refused. The standalone fixture needs Android SDK 36, Java 17, and the app build's cached WebRTC AAR (`WEBRTC_AAR` can override its location). It remains separate from `test:native-media`, does not reinstall the app, and removes its own instrumentation package and temporary build files afterward.

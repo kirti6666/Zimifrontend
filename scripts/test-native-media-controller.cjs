@@ -69,7 +69,7 @@ function fixture(options = {}) {
   const mediaDevices = {
     getUserMedia: async constraints => { captures.push(plain(constraints)); if (options.foregroundOnly && activityState !== 'active') throw new Error('Background capture is unavailable'); return options.capture ? options.capture.promise : makeStream(!!constraints.video, !!constraints.audio); },
   };
-  const clock = { ...Date, now: () => now };
+  const clock = { ...Date, now: () => now, parse: Date.parse };
   const module = { exports: {} };
   const filename = path.join(__dirname, '../src/native-media/controller.ts');
   const code = ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -142,6 +142,66 @@ test('outgoing ringing promotes capture while visible, reuses that service after
   h.controller.event({ type: 'call.ended', data: { callId: 'call-one' } }); await flush();
   assert.deepEqual(h.calls.filter(call => call[0] === 'stopCallService'), [['stopCallService', h.calls.find(call => call[0] === 'startCallService')[3]]]);
   h.controller.close();
+});
+
+test('queued incoming terminals and failures cannot retire an outgoing preview or its service', async () => {
+  const h = fixture(); await h.rpc('prepare', { video: true });
+  const local = h.state().local, tracks = local.getTracks();
+  h.controller.event({ type: 'call.created', data: { callId: 'outgoing-one' } }); await flush();
+  for (let index = 0; index < 50; index++) h.controller.event({ type: 'call.incoming', data: { callId: `waiting-${index}` } });
+  h.controller.event({ type: 'call.ringing', data: { callId: 'waiting-49' } });
+  for (let index = 0; index < 50; index++) h.controller.event({ type: 'call.ended', data: { callId: `waiting-${index}` } });
+  h.controller.event({ type: 'call.failed', data: { callId: 'waiting-49' } }); await flush();
+  assert.equal(h.state().local, local); assert.ok(tracks.every(track => track.readyState === 'live'));
+  assert.equal(h.calls.some(call => call[0] === 'stopCallService'), false);
+  h.controller.event({ type: 'call.ended', data: { callId: 'outgoing-one' } }); await flush();
+  assert.equal(h.state().local, null); assert.ok(tracks.every(track => track.readyState === 'ended'));
+  assert.equal(h.calls.filter(call => call[0] === 'stopCallService').length, 1); h.controller.close();
+});
+
+test('incoming events cannot claim an outgoing capture before its call-created receipt arrives', async () => {
+  const capture = deferred(), h = fixture({ capture });
+  const preparation = h.rpc('prepare', { video: true }); await flush();
+  h.controller.event({ type: 'call.incoming', data: { callId: 'queued-before-create' } });
+  h.controller.event({ type: 'call.ended', data: { callId: 'queued-before-create' } });
+  h.controller.event({ type: 'call.failed', data: { callId: 'queued-before-create' } });
+  const local = h.makeStream(); capture.resolve(local);
+  assert.equal((await preparation).error, undefined); assert.equal(h.state().local, local);
+  assert.ok(local.getTracks().every(track => track.readyState === 'live')); h.controller.close(); await flush();
+});
+
+test('only the presented incoming caller owns prepared capture and a valid terminal still cleans it up', async () => {
+  const h = fixture();
+  h.controller.event({ type: 'call.incoming', data: { callId: 'selected-one' } });
+  h.controller.event({ type: 'call.ringing', data: { callId: 'selected-one' } });
+  await h.rpc('prepare', { video: true }); const local = h.state().local, tracks = local.getTracks();
+  h.controller.event({ type: 'call.incoming', data: { callId: 'queued-two' } });
+  h.controller.event({ type: 'call.incoming', data: { callId: 'queued-three' } });
+  h.controller.event({ type: 'call.ended', data: { callId: 'queued-three' } }); await flush();
+  assert.equal(h.state().local, local); assert.ok(tracks.every(track => track.readyState === 'live'));
+  h.controller.event({ type: 'call.ringing', data: { callId: 'queued-two' } });
+  h.controller.event({ type: 'call.ended', data: { callId: 'selected-one' } }); await flush();
+  assert.equal(h.state().local, local, 'explicitly selecting another queued caller moves capture ownership');
+  h.controller.event({ type: 'call.ended', data: { callId: 'queued-two' } }); await flush();
+  assert.equal(h.state().local, null); assert.ok(tracks.every(track => track.readyState === 'ended')); h.controller.close();
+});
+
+test('queue promotion after ending the visible call retains authenticated selection but unknown or expired IDs cannot own capture', async () => {
+  const h = fixture();
+  for (const id of ['first-ring', 'next-ring']) h.controller.event({ type: 'call.incoming', data: { callId: id } });
+  h.controller.event({ type: 'call.ringing', data: { callId: 'first-ring' } });
+  await h.rpc('prepare', { video: false });
+  h.controller.event({ type: 'call.ended', data: { callId: 'first-ring' } }); await flush();
+  h.controller.event({ type: 'call.ringing', data: { callId: 'next-ring' } });
+  await h.rpc('prepare', { video: false }); const local = h.state().local;
+  h.controller.event({ type: 'call.ringing', data: { callId: 'unknown-ring' } });
+  h.controller.event({ type: 'call.ended', data: { callId: 'unknown-ring' } });
+  h.controller.event({ type: 'call.incoming', data: { callId: 'expired-ring', expiresAt: '1970-01-01T00:00:00.000Z' } });
+  h.controller.event({ type: 'call.ringing', data: { callId: 'expired-ring' } });
+  h.controller.event({ type: 'call.ended', data: { callId: 'expired-ring' } }); await flush();
+  assert.equal(h.state().local, local);
+  h.controller.event({ type: 'call.ended', data: { callId: 'next-ring' } }); await flush();
+  assert.equal(h.state().local, null); h.controller.close();
 });
 
 test('foreground service promotion is acknowledged before audio focus, peer creation or signaling', async () => {
@@ -356,6 +416,7 @@ test('hangup invalidates a pending ICE configuration and never constructs or sig
 test('early ICE waits for the matching remote description; foreign callers cannot alter negotiation', async () => {
   const h = fixture();
   h.controller.event({ type: 'call.incoming', data: { callId: 'call-one' } });
+  h.controller.event({ type: 'call.ringing', data: { callId: 'call-one' } });
   const candidate = { candidate: 'candidate:early', sdpMid: '0', sdpMLineIndex: 0 };
   h.controller.event({ type: 'rtc.signal', data: { callId: 'call-one', from: 'peer-one', candidate } });
   const pc = await h.connect({ initiator: false });

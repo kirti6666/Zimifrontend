@@ -106,6 +106,7 @@ const tabs = ['Home', 'Chat', 'Profile', 'Settings'];
             } else {
               const title = { Chat: 'Chats', Settings: 'Settings' }[name];
               assert.equal(await layout.locator('#screen').getByRole('heading', { name: title, exact: true }).isVisible(), true, `${name} retains its own page heading`);
+              if(name==='Settings')assert.equal(await layout.locator('.zp-settings-page header,.zp-settings-page .zb-back').count(),0,'The root Settings tab has no visual header or Back button');
             }
           }
           assert.equal(await layout.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, `${name} does not overflow at ${width}px`);
@@ -117,6 +118,7 @@ const tabs = ['Home', 'Chat', 'Profile', 'Settings'];
         assert.equal(await layout.locator('#top').isVisible(), false);
         assert.equal(await layout.locator('#top').innerHTML(), '');
         assert.equal(await layout.getByRole('heading', { name: 'Settings', exact: true }).isVisible(), true);
+        assert.equal(await layout.getByRole('heading',{name:'Settings',exact:true}).evaluate(el=>{const box=el.getBoundingClientRect();return box.width<=1&&box.height<=1}),true,'Settings keeps only its screen-reader heading');
       }
     }
     await layout.setViewportSize({ width: 390, height: 900 });

@@ -22,7 +22,18 @@ const shot = (page, name) => page.screenshot({ path: path.join(os.tmpdir(), `zim
     await page.route('https://**/*', route => route.abort());
     await page.addInitScript(() => {
       window.__sent = []; window.__captures = 0;
-      window.ReactNativeWebView = { postMessage: raw => __sent.push(JSON.parse(raw)) };
+      window.__targetSnapshots = {};
+      window.ReactNativeWebView = { postMessage: raw => {
+        const event = JSON.parse(raw); __sent.push(event);
+        if (event.type === 'call.targets.load' || event.type === 'call.targets.set') queueMicrotask(() => {
+          const data = event.data, action = event.type.endsWith('.set') ? 'set' : 'load';
+          if (action === 'set') __targetSnapshots[data.callId] = { callId: data.callId, gift: Home.gifts.find(gift => gift.id === data.giftId) || null,
+            giftCount: data.giftCount, giftProgress: data.giftProgress, goalCoins: data.goalCoins, earnedCoins: data.earnedCoins };
+          const targets = __targetSnapshots[data.callId] || null;
+          if (targets) Native.receive({ type: 'call.targets', data: targets });
+          Native.receive({ type: 'call.targets.result', data: { callId: data.callId, action, targets } });
+        });
+      } };
       const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
       navigator.mediaDevices.getUserMedia = constraints => { __captures++; return capture(constraints); };
     });

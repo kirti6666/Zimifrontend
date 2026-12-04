@@ -212,7 +212,7 @@ function hcSwitchFailed(message) {
   if (c.log) { S.feeLog.splice(S.feeLog.indexOf(c.log), 1); if (c.log.early) S.early = Math.max(0, (S.early || 0) - 1); }
   addMissed(c.to); S.rmsgs.push(['sys', '', message]);
   if (c.fromEnded) { S.callEnd = null; endCall(true); return; }
-  window.ZimiMedia?.handoff(null); r();
+  window.ZimiMedia?.handoff(null); ringQueued(); r();
 }
 
 /* ---- After the session ---- */

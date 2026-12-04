@@ -59,6 +59,7 @@ function shell(options = {}) {
       if (name === './src/config') return { API_URL: 'https://api.example.test/api/v1' };
       if (name === './src/app-update') return { useAppUpdates: () => ({ state: { status: 'allowed' } }) };
       if (name === './src/diagnostics-runtime') return { startDiagnostics: () => () => {} };
+      if (name === './src/acquisition-runtime') return { startAcquisition: () => () => {} };
       if (name === './src/app-update-screen') return { AppUpdateScreen: 'AppUpdateScreen' };
       if (name === './src/incoming-call-screen') return { IncomingCallScreen: 'IncomingCallScreen', useIncomingCall: () => incomingState };
       if (name === './api/support') return { SUPPORT_CATEGORIES: [], SUPPORT_STATUSES: [] };
@@ -250,4 +251,20 @@ test('renderer observes a video track added to an existing stream and retires la
   h.unmount();
   assert.ok(h.calls.includes('media.close')); assert.ok(h.calls.includes('bridge.close')); assert.ok(h.calls.includes('prepareForUpdate'));
   assert.equal(h.timers.size, 0);
+});
+
+
+test('selected incoming IDs reach native media and ringing while forged metadata and untrusted documents are rejected', () => {
+  const h = shell(), callId = '507f1f77bcf86cd799439151';
+  try {
+    h.send('call.ringing', { callId });
+    assert.deepEqual(h.media.events.at(-1), { type: 'call.ringing', data: { callId } });
+    assert.deepEqual(h.serverWrites.at(-1), { type: 'call.ringing', data: { callId } });
+    const before = [h.media.events.length, h.serverWrites.length];
+    h.send('call.ringing', { callId, recipientId: callId });
+    h.send('call.ringing', { callId }, 'https://untrusted.example/');
+    h.send('call.ringing', { callId: 'bad' });
+    assert.deepEqual([h.media.events.length, h.serverWrites.length], before);
+    assert.equal(h.media.requests.length, 0, 'Selecting the visible caller never starts capture or accepts it');
+  } finally { h.unmount(); }
 });

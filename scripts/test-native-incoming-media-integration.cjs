@@ -69,7 +69,7 @@ const fixtureHost = { id: hostId, name: 'Native Host', role: 'host', serverRole:
           window.ReactNativeWebView = { postMessage(raw) {
             const message = JSON.parse(raw);
             if (message.type === 'native.media') { __commands.push(message.data.action); void __controller.handle(message.data); }
-            else void __nativeTransport(raw);
+            else { if (message.type === 'call.ringing') __controller.event(message); void __nativeTransport(raw); }
           } };
           window.__server = message => { __controller.event(message); Native.receive(message); };
         }, controllerSource);
@@ -86,6 +86,15 @@ const fixtureHost = { id: hostId, name: 'Native Host', role: 'host', serverRole:
         else { S.scam = 1; S.h = peerId; S.allowPreparedCall = true; go('dial', peerId); S.allowPreparedCall = false; }
         await ZimiMedia.prepare(true);
       }, { callerHost, peerId: accounts[1].user.id, callId });
+      if (callerHost) {
+        const waitingId = '507f1f77bcf86cd799439039';
+        await deliver(0, { type: 'call.incoming', data: { callId: waitingId,
+          from: { id: '507f1f77bcf86cd799439038', name: 'Waiting member' }, fromHost: false, voice: false, rate: 0 } });
+        await deliver(0, { type: 'call.ended', data: { callId: waitingId } });
+        assert.equal(await pages[0].evaluate(() => __states.at(-1).local?.getTracks().filter(track => track.readyState === 'live').length), 2,
+          'Cancelling a queued caller before outgoing creation preserves the host preview camera and microphone');
+        assert.equal(messages[0].filter(message => message.type === 'call.end').length, 0);
+      }
       await deliver(0, { type: 'call.created', data: { callId, to: accounts[1].user.id, voice: false } });
       await deliver(1, { type: 'call.incoming', data: { callId, from: { id: accounts[0].user.id, name: accounts[0].user.name }, fromHost: callerHost, voice: false, rate: 0 } });
       await pages[1].evaluate(hold => { window.__holdCapture = !!hold; window.__answerCommandStart = __commands.length; }, recheck);

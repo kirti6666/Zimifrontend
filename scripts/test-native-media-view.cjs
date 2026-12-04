@@ -35,13 +35,53 @@ function renderer(mirroringAvailable) {
     throw new Error(`Unexpected native view dependency: ${name}`);
   } }, { filename });
   const state = { local: { toURL: () => 'local-camera-stream' }, remote: { toURL: () => 'remote-peer-stream' }, camera: true, facing: 'user' };
-  const render = () => module.exports.NativeMediaLayer({ state, layout, onDimensions: (...args) => dimensions.push(args) });
+  const render = (currentLayout = layout) => module.exports.NativeMediaLayer({ state, layout: currentLayout, onDimensions: (...args) => dimensions.push(args) });
   const surfaces = tree => Object.fromEntries(tree.props.children.filter(Boolean).map(wrapper => {
     assert.equal(wrapper.props.children.type, 'RTCView');
-    return [wrapper.key, { geometry: plain(wrapper.props.style), ...wrapper.props.children.props }];
+    return [wrapper.key, { geometry: plain(wrapper.props.style), rendererKey: wrapper.props.children.key, ...wrapper.props.children.props }];
   }));
   return { state, render, surfaces, dimensions };
 }
+
+test('member PiP starts above the remote stage before the first remote frame arrives', () => {
+  const h = renderer(true);
+  const local = { ...layout.slots[0], layer: 'overlay' };
+  const remote = { ...layout.slots[1], layer: 'base' };
+  const beforeRemote = h.surfaces(h.render({ ...layout, slots: [local] }));
+  assert.equal(h.render({ ...layout, slots: [local] }).props.style.at(-1).backgroundColor, '#0b0c0f', 'Missing full-screen video retains the call canvas beneath its transparent WebView');
+  assert.equal(beforeRemote.local.zOrder, 1, 'The sole available camera is already an Android media overlay');
+  const connected = h.surfaces(h.render({ ...layout, slots: [local, remote] }));
+  assert.equal(connected.remote.zOrder, 0);
+  assert.equal(connected.local.zOrder, 1);
+  assert.equal(connected.local.rendererKey, beforeRemote.local.rendererKey, 'Remote frames do not replace or re-layer the member camera renderer');
+  assert.equal(connected.local.streamURL, beforeRemote.local.streamURL);
+  assert.equal(connected.local.mirror, false, 'Native front camera frames retain their existing orientation');
+});
+
+test('stage and PiP transitions recreate Android renderers while preserving live media streams', () => {
+  const h = renderer(true);
+  const localStage = { ...layout.slots[1], kind: 'local', layer: 'base' };
+  const localPip = { ...layout.slots[0], layer: 'overlay' };
+  const remoteStage = { ...layout.slots[1], layer: 'base' };
+  const remotePip = { ...layout.slots[0], kind: 'remote', layer: 'overlay' };
+  const dialing = h.surfaces(h.render({ ...layout, slots: [localStage] }));
+  const connected = h.surfaces(h.render({ ...layout, slots: [localPip, remoteStage] }));
+  assert.notEqual(connected.local.rendererKey, dialing.local.rendererKey, 'Dialing preview must attach a new PiP SurfaceView with media-overlay enabled');
+  const beauty = h.surfaces(h.render({ ...layout, slots: [localStage, remotePip] }));
+  for (const kind of ['local', 'remote']) {
+    assert.notEqual(beauty[kind].rendererKey, connected[kind].rendererKey, 'Beauty or swap changes native surface role before attachment');
+    assert.equal(beauty[kind].streamURL, connected[kind].streamURL, 'Changing preview size never replaces the ongoing media stream');
+  }
+  assert.equal(beauty.local.zOrder, 0);
+  assert.equal(beauty.remote.zOrder, 1);
+  const restored = h.surfaces(h.render({ ...layout, slots: [localPip, remoteStage] }));
+  assert.equal(restored.local.zOrder, 1);
+  assert.notEqual(restored.local.rendererKey, beauty.local.rendererKey);
+  h.state.camera = false;
+  assert.deepEqual(Object.keys(h.surfaces(h.render({ ...layout, slots: [localPip, remoteStage] }))), ['remote']);
+  h.state.camera = true;
+  assert.equal(h.surfaces(h.render({ ...layout, slots: [localPip, remoteStage] })).local.zOrder, 1, 'Re-enabled member camera resumes in the overlay surface');
+});
 
 for (const [name, capability] of [['supported native mirroring', true], ['legacy native binary', false], ['missing native capability', undefined]]) {
   test(`${name}: local and remote render the expected camera orientation`, () => {

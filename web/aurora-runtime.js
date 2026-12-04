@@ -1114,9 +1114,9 @@ function vDial(){
   <div class="ringact dialdock">${voice?"":tool("flip","Flip camera","Flip","zrFlip()")+tool(camOn()?"vid":"camoff",camOn()?"Turn camera off":"Turn camera on","Camera","zrCamera()",!camOn())}${tool(S.mic?"mic":"micoff",S.mic?"Mute microphone":"Unmute microphone","Mute","zrMic()",!S.mic)}<span class="rbtn"><button class="voiceend" aria-label="Cancel call" onclick="cancelDial()">${I("ph",25)}</button><span aria-hidden="true">Cancel</span></span></div>
  </div>`}
 
-function cancelDial(){if(window.ZimiMedia)window.ZimiMedia.stop();Native.send("call.end",{reason:"cancelled"});S.callId=null;if(S.v==="dialback")dialReturn();else go("precall",S.h)}
+function cancelDial(){if(window.ZimiMedia)window.ZimiMedia.stop();Native.send("call.end",{reason:"cancelled"});S.callId=null;if(S.v==="dialback")dialReturn();else{go("precall",S.h);ringQueued()}}
 /* A host's call to a member ended before it connected: back to where it was placed. */
-function dialReturn(notice){if(notice)appNotice(notice);const from=S.dialFrom||{};S.dialFrom=null;go(from.view||"chats",from.id)}
+function dialReturn(notice){if(notice)appNotice(notice);const from=S.dialFrom||{};S.dialFrom=null;go(from.view||"chats",from.id);ringQueued()}
 
 /* ---- Host: going online, waiting, and the incoming ring ---- */
 function vWaiting(){
@@ -1191,7 +1191,7 @@ function memberIncoming(d){
  if(busy&&S.memberRing?.callId!==d.callId){Native.send("call.decline",{callId:d.callId});return}
  const from=d.from||{},h=knowHost({id:from.id,name:from.name,avatarUrl:from.avatarUrl,city:from.city,gender:from.gender,verified:true,role:"host",serverRole:"host"});
  S.memberRing={callId:d.callId,id:h.id,voice:!!d.voice,rate:d.rate||0,error:""};
- S.acceptingCall=false;if(S.v!=="incoming")S.ringBack=ringOrigin();go("incoming")}
+ S.acceptingCall=false;if(S.v!=="incoming")S.ringBack=ringOrigin();go("incoming");Native.send('call.ringing',{callId:d.callId})}
 function ringOrigin(){return window.ZimiPublicProfile?.returnRoute()??{view:S.v}}
 function ringReturn(fallback="home"){
  const back=S.ringBack;S.ringBack=null;
@@ -1254,6 +1254,7 @@ function incomingAnswerAddCoins(){
 }
 function retireIncomingAnswer(remote=false,keepMember=false){
  const answer=S.answering;if(!answer)return;
+ if(answer.host)hostIncomingRetire(answer.callId);
  S.answering=null;S.acceptingCall=false;S.callId=null;S.callRate=0;S.callFee=0;if(!keepMember)S.memberRing=null;
  window.ZimiMedia?.stop();
  if(!remote)Native.send(answer.submitted?'call.end':'call.decline',{callId:answer.callId,...(answer.submitted?{reason:'cancelled'}:{})});
@@ -1299,20 +1300,71 @@ function incBanner(){const c=S.inc;
   <button class="no" aria-label="Decline" onclick="declineInc()">${I("ph",17)}</button>
   <button class="yes" aria-label="Switch to this call" onclick="hostEnd('switch')">${I("vid",17)}</button></div>`}
 
-function declineRing(){S.acceptingCall=false;Native.send("call.decline",{callId:S.caller.callId});addMissed(S.caller);ringReturn("waiting");ringQueued()}
+/* Keep every distinct waiting caller, in arrival order. The visible ring/banner
+   never changes underneath an Answer/Switch gesture when another caller arrives. */
+const HostIncoming={queue:[],retired:new Map(),owner:'',timer:0,limit:100};
+function hostIncomingLive(c){return !!c&&(!c.callOwner||c.callOwner===(S.user?.id||''))&&(!c.ringDeadline||c.ringDeadline>Date.now())&&!HostIncoming.retired.has(c.callId)}
+function hostQueueSync(){
+ const now=Date.now();for(const [id,until] of HostIncoming.retired)if(until<=now)HostIncoming.retired.delete(id);
+ HostIncoming.queue=HostIncoming.queue.filter(hostIncomingLive);S.queuedInc=HostIncoming.queue[0]||null;
+ clearTimeout(HostIncoming.timer);HostIncoming.timer=0;
+ const visible=S.bgCall?.view==='ring'?S.bgCall.caller:S.v==='ring'?S.caller:null;
+ const deadlines=[...HostIncoming.queue,visible,S.inc].filter(c=>hostIncomingLive(c)&&c.ringDeadline).map(c=>c.ringDeadline);
+ if(deadlines.length)HostIncoming.timer=setTimeout(hostIncomingExpire,Math.max(1,Math.min(...deadlines)-now));
+}
+function hostQueueAdd(c,first=false){
+ hostQueueSync();if(!hostIncomingLive(c)||HostIncoming.queue.some(row=>row.callId===c.callId))return;
+ if(HostIncoming.queue.length>=HostIncoming.limit){Native.send('call.decline',{callId:c.callId});hostIncomingRetire(c.callId);return}
+ if(first)HostIncoming.queue.unshift(c);else HostIncoming.queue.push(c);hostQueueSync();
+}
+function hostQueueTake(id){hostQueueSync();const at=id===undefined?0:HostIncoming.queue.findIndex(c=>c.callId===id);if(at<0)return null;const c=HostIncoming.queue.splice(at,1)[0]||null;hostQueueSync();return c}
+function hostIncomingRetire(id){
+ if(!id)return;HostIncoming.queue=HostIncoming.queue.filter(c=>c.callId!==id);
+ HostIncoming.retired.set(id,Date.now()+180000);while(HostIncoming.retired.size>200)HostIncoming.retired.delete(HostIncoming.retired.keys().next().value);hostQueueSync();
+}
+function hostIncomingShown(c){if(c?.callId)Native.send('call.ringing',{callId:c.callId});hostQueueSync()}
+function hostIncomingReset(owner=''){
+ clearTimeout(HostIncoming.timer);HostIncoming.timer=0;HostIncoming.queue=[];HostIncoming.retired.clear();HostIncoming.owner=owner;S.queuedInc=null;
+}
+function hostIncomingExpire(){
+ hostQueueSync();const parked=S.bgCall?.view==='ring'?S.bgCall.caller:null;
+ if(parked&&!hostIncomingLive(parked)){hostIncomingRetire(parked.callId);finishParkedIncoming(parked.callId)}
+ else if(S.v==='ring'&&S.caller&&!hostIncomingLive(S.caller)){hostIncomingRetire(S.caller.callId);addMissed(S.caller);S.acceptingCall=false;ringReturn('waiting');ringQueued()}
+ if(S.inc&&!hostIncomingLive(S.inc)){
+  if(S.bgCall?.view==='hcall')finishParkedIncoming(S.inc.callId);else missInc();
+ }
+ hostQueueSync();
+}
+/* An explicit native action can select a queued caller without discarding the
+   previous ring. An active call still requires the existing Switch choice. */
+function hostSelectIncoming(id){
+ if(S.answering||S.connecting||!isApprovedHost())return false;
+ const next=hostQueueTake(id);if(!next)return false;
+ if(S.bgCall&&['ring','hcall'].includes(S.bgCall.view))callRestore(false);
+ if(S.v==='hcall'){if(S.inc)hostQueueAdd(S.inc,true);S.inc=null;ringIncoming(next);return true}
+ if(S.v==='ring'){if(S.caller?.callId!==id)hostQueueAdd(S.caller,true);S.caller=next;S.acceptingCall=false;S.ringReplies=false;go('ring');hostIncomingShown(next);return true}
+ hostQueueAdd(next,true);ringQueued();return true;
+}
+for(const type of ['session.none','session.expired','session.restoring'])Native.on(type,()=>hostIncomingReset());
+for(const type of ['session','auth.ok'])Native.on(type,d=>{const owner=d.user?.id||'';if(HostIncoming.owner!==owner)hostIncomingReset(owner)});
+Native.on('host.access',d=>{if(!d.checking&&!d.approved)hostIncomingReset(S.user?.id||'');else if(d.approved)queueMicrotask(()=>ringQueued())});
+function declineRing(){S.acceptingCall=false;hostIncomingRetire(S.caller.callId);Native.send("call.decline",{callId:S.caller.callId});addMissed(S.caller);ringReturn("waiting");ringQueued()}
 function acceptRing(){if(!DEMO&&window.ZimiHome)return homeAcceptCall();if(window.ZimiHostAccess&&!window.ZimiHostAccess.guard())return;Native.send("call.accept",{callId:S.caller.callId});go("hcall")}
 /* A second caller while the host is in a call: a banner, never a busy signal. */
 function ringIncoming(c){
+ if(c&&!hostIncomingLive(c))return;
+ if(S.inc){if(c&&S.inc.callId!==c.callId)hostQueueAdd(c);return}
+ if(S.connecting||S.answering){if(c)hostQueueAdd(c);return}
  S.inc=c||nextCaller();
  if(navigator.vibrate)try{navigator.vibrate([300,200,300])}catch(e){}
- r();
+ r();hostIncomingShown(S.inc);
  clearTimeout(S.it);
  /* the app hears call.missed from the server instead */
  if(DEMO)S.it=setTimeout(missInc,12000)}
 function missInc(){if(S.inc&&S.v==="hcall"){
-  S.rmsgs.push(["sys","",`Missed call from ${S.inc.n}`]);addMissed(S.inc);S.inc=null;if(S.confirm==="switch")S.confirm=0;r()}}
+  S.rmsgs.push(["sys","",`Missed call from ${S.inc.n}`]);addMissed(S.inc);hostIncomingRetire(S.inc.callId);S.inc=null;if(S.confirm==="switch")S.confirm=0;ringQueued();r()}}
 function addMissed(c){S.missed.host=[{id:c.id,when:"Just now",kind:"video"}].concat(S.missed.host.filter(m=>m.id!==c.id))}
-function declineInc(){clearTimeout(S.it);Native.send("call.decline",{callId:S.inc.callId});S.rmsgs.push(["sys","",`Declined ${S.inc.n}`]);addMissed(S.inc);S.inc=null;r()}
+function declineInc(){if(!S.inc)return;clearTimeout(S.it);Native.send("call.decline",{callId:S.inc.callId});S.rmsgs.push(["sys","",`Declined ${S.inc.n}`]);addMissed(S.inc);hostIncomingRetire(S.inc.callId);S.inc=null;if(S.confirm==='switch')S.confirm=0;ringQueued();r()}
 /* Switching keeps one session: earnings and time carry over to the summary.
    Only a host who hangs up or switches before the entry fee unlocks makes an early ending. */
 function logFee(byHost){
@@ -1351,7 +1403,7 @@ function finishSwitch(d){if(S.v!=="hcall"||!S.connecting)return;const {from,to}=
   S.caller=to;S.callId=to.callId||S.callId;S.connecting=null;S.callersN++;S.swap=0;S.cstart=S.sec;S.feeOk=0;S.feeHide=0;
   if(d)hcCallTerms(d);
   if(window.Room)Room.chatOpen=false;
-  r()}
+  r();ringQueued()}
 function connectingScreen(){const {from,to}=S.connecting;
  return `<div class="conn" role="status" aria-live="polite">
   <div class="connbg">${art(to.seed)}</div>
@@ -1406,8 +1458,9 @@ function endCall(remote){
  if(S.answering)return cancelIncomingAnswer(remote);
  if(window.ZimiMedia)window.ZimiMedia.stop();
  const callId=S.v==="hcall"?S.caller.callId:S.callId,rate=S.callRate||0,end=S.callEnd?.callId===callId?S.callEnd:null;
+ if(S.v==='hcall')hostIncomingRetire(callId);
  /* A caller still waiting on the server rings as soon as this call ends. */
- const waiting=S.v==="hcall"&&!DEMO?S.inc:null;
+ const waiting=S.v==="hcall"&&!DEMO&&hostIncomingLive(S.inc)?S.inc:null;
  /* Until the server reports the charge, estimate it the way it bills: whole seconds at the call's price. */
  const charge={callId,rate,entryFee:S.callFee||0,coins:end?.coins??Math.ceil(S.sec*rate/60),outOfCoins:end?.reason==='out_of_coins'};
  S.callRate=0;S.callEnd=null;
@@ -1429,7 +1482,7 @@ function endCall(remote){
  }
  S.callFee=0;
  go("summary");
- if(waiting){S.ringBack={view:"summary"};S.caller=waiting;go("ring")}}
+ if(waiting){S.ringBack={view:"summary"};S.caller=waiting;go("ring");hostIncomingShown(waiting)}else if(isHost())ringQueued()}
 
 /* Where this session's spend sits among the host's recent callers. */
 function supportPct(h,spent){
@@ -1716,6 +1769,7 @@ function r(){
  if(!window.ZIMI_LIVE_STREAMING_ENABLED&&['live','broadcast'].includes(S.v))S.v='home';
  if(window.ZimiHostAccess&&["broadcast","setup","waiting","ring","hcall","dialback","awards","payout","host-statistics"].includes(S.v)&&!isApprovedHost()&&!hostCallChecking(S.v))S.v="home";
  const inboxFocus=window.zcCaptureFocus?.();
+ const searchScroll=window.homeSearchCaptureScroll?.();
  const supportFocus=window.ZimiSupport?.capture();
  const officialFocus=window.ZimiOfficialChat?.capture();
  const postFocus=window.ZimiPostCreate?.capture();
@@ -1741,10 +1795,10 @@ function r(){
  if(S.v==="call"&&!S.cmp)paintGoal();
  if(S.v==="hcall"){paintHostTick();paintFeed();
   if(S.cmp){const i=document.getElementById("rmsg");if(i)i.focus()}}
- if(S.v==="search"){paintSearch();const i=document.getElementById("sq");if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length)}}
+ if(S.v==="search"){paintSearch();const i=document.getElementById("sq");if(i){i.focus({preventScroll:true});i.setSelectionRange(i.value.length,i.value.length)}}
  if(S.v==="post")scrollPost();
  if(S.v==="thread")paint();
- obAfterRender();if(window.ZimiHome)window.ZimiHome.afterRender();window.ZimiBeauty?.afterRender?.();if(window.ZimiMedia)window.ZimiMedia.attach();window.ZimiCardVideo?.attach();window.zcRestoreFocus?.(inboxFocus);window.ZimiSupport?.after(supportFocus);window.ZimiOfficialChat?.after(officialFocus);window.ZimiPostCreate?.after(postFocus);window.zrAfter?.(roomFocus);window.zpcAfter?.();window.hcAfterRender?.();zimiSecureScreen();window.ZimiOffline?.render();window.ZimiLaunch?.check()}
+ obAfterRender();if(window.ZimiHome)window.ZimiHome.afterRender();window.ZimiBeauty?.afterRender?.();if(window.ZimiMedia)window.ZimiMedia.attach();window.ZimiCardVideo?.attach();window.zcRestoreFocus?.(inboxFocus);window.homeSearchRestoreScroll?.(searchScroll);window.ZimiSupport?.after(supportFocus);window.ZimiOfficialChat?.after(officialFocus);window.ZimiPostCreate?.after(postFocus);window.zrAfter?.(roomFocus);window.zpcAfter?.();window.hcAfterRender?.();zimiSecureScreen();window.ZimiOffline?.render();window.ZimiCallAlerts?.afterRender();window.ZimiLaunch?.check()}
 
 /* ---- Server events, delivered by the app (src/bridge.ts) ----
    The preview never receives these; the app build starts empty and fills in
@@ -1756,7 +1810,7 @@ const seedOf=id=>{let x=7;for(const c of String(id))x=(x*31+c.charCodeAt(0))%997
    The server validates approval, blocks, wallet balance and the final call price.
    `ready` keeps the server's own availability for lists that promise an instant answer. */
 function isHostPayload(p){return p.serverRole==="host"||p.role==="host"||p.verified===true}
-function hostShownOnline(p){return typeof p.onlineForCalls==='boolean'?p.onlineForCalls:p.online===true}
+function hostShownOnline(p){return p.online===true&&p.onlineForCalls!==false}
 function hostCallable(p){return p.availableForCall===true||isHostPayload(p)&&!isHost()}
 function hostFrom(p){const id=String(p.id);
  // A fresh server quote supersedes a previous insufficient-coins response.
@@ -1846,7 +1900,7 @@ Native.on("call.connected",d=>{
  if(S.v==="hcall"&&d.callId!==S.callId&&d.callId!==S.connecting?.to.callId)return;
  S.callRate=d.rate||0;
  if(S.v==="dial"){S.callId=d.callId;S.callFee=d.entryFee||0;go(d.voice?'voice':"call",S.h)}
- else if(S.v==="dialback"){S.caller.callId=d.callId;S.caller.voice=!!d.voice;hcCallTerms(d);go("hcall")}
+ else if(S.v==="dialback"){S.caller.callId=d.callId;S.caller.voice=!!d.voice;hcCallTerms(d);go("hcall");ringQueued()}
  else if(S.v==="incoming"&&S.memberRing?.callId===d.callId){const m=S.memberRing;S.memberRing=null;S.acceptingCall=false;S.callId=d.callId;S.callFee=0;go(m.voice?"voice":"call",m.id)}
  else if(S.v==="ring"&&S.caller.callId===d.callId){hcCallTerms(d);S.callId=d.callId;S.acceptingCall=false;go('hcall');ringQueued()}
  else if(S.v==="hcall"&&S.connecting)finishSwitch(d);
@@ -1860,33 +1914,44 @@ Native.on("call.failed",d=>{
  /* A minimized call fails where it would on screen: a ringing one returns with the reason. */
  if(S.bgCall)callRestore(!["dial","dialback"].includes(S.bgCall.view));
  S.callId=null;S.acceptingCall=false;if(window.ZimiMedia)window.ZimiMedia.stop();
- if(S.v==="dial"){const id=S.h;if(d.code==='INSUFFICIENT_COINS')S.callFunds={hostId:id,requiredCoins:Number.isSafeInteger(d.requiredCoins)&&d.requiredCoins>0?d.requiredCoins:S.bal+1};go("precall",id);S.pcerr=d.message||"The call didn't go through. Try again.";r()}
+ if(S.v==="dial"){const id=S.h;if(d.code==='INSUFFICIENT_COINS')S.callFunds={hostId:id,requiredCoins:Number.isSafeInteger(d.requiredCoins)&&d.requiredCoins>0?d.requiredCoins:S.bal+1};go("precall",id);S.pcerr=d.message||"The call didn't go through. Try again.";r();ringQueued()}
  else if(S.v==="dialback")dialReturn(d.message||"The call didn't go through. Try again.");
  else if(S.v==="incoming"&&d.callId&&S.memberRing?.callId===d.callId){S.memberRing.error=d.message||"The call couldn't be answered. Try again.";r()}
  else if(S.v==="ring"){S.caller.error=d.message||"The call didn't connect. Please try again.";appNotice(S.caller.error);r()}});
 Native.on("call.incoming",d=>{
+ if(HostIncoming.owner!==(S.user?.id||''))hostIncomingReset(S.user?.id||'');
+ hostQueueSync();if(HostIncoming.retired.has(d.callId))return;
+ if(d.expiresAt!==undefined&&(!Number.isFinite(Date.parse(d.expiresAt))||Date.parse(d.expiresAt)<=Date.now()))return;
  /* A delayed ring for the call being answered is never a second waiting call. */
  if(d.callId&&(S.bgCall?.callId===d.callId||["hcall","call","voice"].includes(S.v)&&S.callId===d.callId||S.connecting?.to.callId===d.callId))return;
- if(d.fromHost&&!isHost())return memberIncoming(d);if(window.ZimiHostAccess&&!isApprovedHost()){Native.send("call.decline",{callId:d.callId});return}const c=personFrom({...d.from,callId:d.callId});
+ if(d.fromHost&&!isHost())return memberIncoming(d);
+ const checkingHost=window.ZimiHostAccess?.checking()&&window.ZimiHostAccess.financialHost();
+ if(window.ZimiHostAccess&&!isApprovedHost()&&!checkingHost){Native.send("call.decline",{callId:d.callId});return}const c=personFrom({...d.from,callId:d.callId});
  if(window.ZimiHome&&S.v==='live'&&Home.hosting){Native.send('call.decline',{callId:d.callId});appNotice('Finish your live session before accepting a private call.');return}
- c.voice=!!d.voice;c.rate=d.rate||0;c.fee=d.entryFee||0;c.hold=d.feeHoldSeconds||0;
- /* A minimized host call comes back to show the banner; other minimized calls ignore it, as on screen. */
- if(S.bgCall?.view==="hcall"){if(S.inc?.callId===c.callId)return;callRestore();return ringIncoming(c)}
- if(S.bgCall?.view==='ring'){if(S.bgCall.callId!==c.callId)S.queuedInc=c;return}
- if(S.bgCall)return;
- if(S.answering){S.queuedInc=c;return}
+ c.voice=!!d.voice;c.rate=d.rate||0;c.fee=d.entryFee||0;c.hold=d.feeHoldSeconds||0;c.callOwner=S.user?.id||'';c.ringDeadline=Math.min(Date.parse(d.expiresAt)||Date.now()+180000,Date.now()+180000);
+ if(checkingHost){if(S.v==='ring'&&S.caller?.callId===c.callId||S.inc?.callId===c.callId)return;hostQueueAdd(c);return}
+ /* A minimized connected host call shows the banner; outgoing calls retain
+    new callers until they connect or finish. */
+ if(S.bgCall?.view==="hcall"){if(S.inc?.callId===c.callId)return;if(S.inc){hostQueueAdd(c);return}callRestore();return ringIncoming(c)}
+ if(S.bgCall?.view==='ring'){if(S.bgCall.callId!==c.callId)hostQueueAdd(c);return}
+ if(S.bgCall){hostQueueAdd(c);return}
+ if(S.answering){hostQueueAdd(c);return}
  /* Already in a call: the new caller rings as a banner, never a busy signal. */
  if(S.v==="hcall")return ringIncoming(c);
  /* One ring screen at a time: a caller arriving meanwhile rings once that one is answered or declined. */
- if(S.v==="ring"){if(S.caller?.callId!==c.callId)S.queuedInc=c;return}
- if(["dial","dialback","call","voice"].includes(S.v))return;
- S.acceptingCall=false;S.ringReplies=false;S.ringBack=ringOrigin();S.caller=c;go("ring")});
+ if(S.v==="ring"){if(S.caller?.callId!==c.callId)hostQueueAdd(c);return}
+ if(["dial","dialback","call","voice"].includes(S.v)){hostQueueAdd(c);return}
+ S.acceptingCall=false;S.ringReplies=false;S.ringBack=ringOrigin();S.caller=c;go("ring");hostIncomingShown(c)});
 /* The caller who arrived while another call was ringing: a banner on the call, or the next ring. */
-function ringQueued(){const q=S.queuedInc;if(!q)return;S.queuedInc=null;
+function ringQueued(){
+ if(!isApprovedHost()||S.answering||S.connecting||S.bgCall||S.v==='ring'||['dial','dialback','call','voice'].includes(S.v)||S.v==='hcall'&&S.inc)return;
+ const q=hostQueueTake();if(!q)return;
  if(S.v==="hcall")return ringIncoming(q);
- S.acceptingCall=false;S.ringReplies=false;S.ringBack=ringOrigin();S.caller=q;go("ring")}
+ S.acceptingCall=false;S.ringReplies=false;S.ringBack=ringOrigin();S.caller=q;go("ring");hostIncomingShown(q)}
 /* the other side hung up, or a ringing call was given up */
 Native.on("call.ended",d=>{const id=d.callId;
+ const queued=HostIncoming.queue.find(c=>c.callId===id);hostIncomingRetire(id);
+ if(queued){addMissed(queued);return}
  if(S.answering&&S.answering.callId===id)return cancelIncomingAnswer(true);
  if(typeof finishParkedIncoming==='function'&&finishParkedIncoming(id))return;
  /* A minimized call ends as it would on screen: a summary, or the unanswered notice. */
@@ -1900,9 +1965,8 @@ Native.on("call.ended",d=>{const id=d.callId;
  if(S.v==="incoming"&&S.memberRing?.callId===id){const m=S.memberRing;S.memberRing=null;S.acceptingCall=false;if(window.ZimiMedia)window.ZimiMedia.stop();appNotice(`Missed call from ${first(g(m.id)?.n||"a creator")}`);return ringReturn()}
  if(S.v==="dialback"&&(!S.callId||S.callId===id)){S.callId=null;if(window.ZimiMedia)window.ZimiMedia.stop();return dialReturn(d.reason==='host_unavailable'?'Host can’t accept the call.':`${first(S.caller?.n||"They")} didn't pick up. Try again later.`)}
  S.callEnd={callId:id,coins:d.coins,reason:d.reason};
- if(S.v==='dial'&&(!S.callId||S.callId===id)){S.callId=null;go('precall',S.h);S.pcerr=d.reason==='host_unavailable'?'Host can’t accept the call.':'The call was not answered. Please try again later.';r();return}
+ if(S.v==='dial'&&(!S.callId||S.callId===id)){S.callId=null;go('precall',S.h);S.pcerr=d.reason==='host_unavailable'?'Host can’t accept the call.':'The call was not answered. Please try again later.';r();ringQueued();return}
  if(S.inc&&S.inc.callId===id)return missInc();
- if(S.queuedInc?.callId===id){addMissed(S.queuedInc);S.queuedInc=null;return}
  if(S.v==="ring"&&S.caller.callId===id){S.acceptingCall=false;addMissed(S.caller);ringReturn("waiting");return ringQueued()}
  if(S.v==="hcall"&&S.caller.callId===id)return endCall(true);
  if((S.v==="call"||S.v==="voice")&&(!S.callId||S.callId===id))endCall(true)});

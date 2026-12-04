@@ -116,7 +116,10 @@ keeps it identical to the original Next.js version.
   recent identities or invent numeric public IDs. Include offline profiles in
   All; retain server privacy/block filtering and distinguish member and host
   identities when opening profiles. Search field, pills and Back are scoped
-  geometry exceptions; keep light/dark and account themes.
+  geometry exceptions: 36px painted field with 11px corners, 30px filter chips
+  with 7px corners, and invisible 44px touch areas. Rows use 48px avatars,
+  neutral person silhouettes for missing photos, and green online indicators.
+  Keep light/dark and account themes.
 - Host discovery lists (Home grid and All Creators) use the square photo card
   `homeTile` in `web/home.js`, matching the user's reference: an Online tag in
   the photo's top-left corner, then the name with the country flag (India as a
@@ -142,12 +145,19 @@ keeps it identical to the original Next.js version.
   them in both member and approved-host Explore before their first OTP sign-in.
   The server reports these hosts as Online while their activity is public. Their
   classification remains server-only, and calls retain the existing short-ring
-  unavailable behavior. Render the server's `onlineForCalls` choice when supplied
-  and use reported online presence when it is absent. Following and existing
+  unavailable behavior. Render the server's actual `online` presence for badges;
+  a saved `onlineForCalls: true` alone never makes an offline app Online. An
+  explicit false remains an Offline override for older payloads. Following and existing
   chats can include Offline hosts. Members may still
   manually call an approved Offline host from a profile or chat. Approval, blocks
   and Coins remain server checks. New screens read `h.on` for presence and
   `h.available` for call permission; those two values have different meanings.
+- Open public profiles, chat headers and inbox rows use `web/peer-presence.js`
+  with `src/peer-presence.ts`: watch at most 50 displayed peers, refresh every
+  five seconds while foregrounded and immediately on resume/reconnect. Reads
+  are scoped to the session, document and displayed peers. Failed reads retain
+  the current status; inaccessible omitted peers have an unknown/hidden badge.
+  Update badge nodes without replacing chat history, composer or unread state.
 - The bottom tabs are Home, Chat, Profile and Settings (the chat route remains
   `chats`). Explore is removed; old Explore routes resolve to Home. `all-creators`
   (from the Home empty state) is a detail page with Back and no bottom tabs.
@@ -168,8 +178,11 @@ keeps it identical to the original Next.js version.
   public-profile reads as other users' profiles, with Edit profile, avatar/cover
   upload and own-photo actions. Keep its bottom tabs and owner-only controls;
   public gallery publishing still requires current approved creator access.
-- Settings follows the simple reference layout: Back header, compact profile,
-  balance card and one compact list of plain icon/title rows. Members see "Refer a
+- Settings follows the simple reference layout: no visible header or Back button
+  on the root Settings tab, compact profile, balance card and one compact list
+  of plain icon/title rows. Keep its accessible heading and bottom tabs; detail
+  pages retain Back. Use 16px gutters, a 56px avatar, compact wallet card, rounded
+  balance action and 48px menu rows. Members see "Refer a
   Friend & Earn 1,000 Coins" first; all host states omit Coin promotions. The Dark
   Mode switch follows General. Account, Payments, Privacy & Terms and General open their
   detailed options; Appearance & Theme lives under General. Call availability,
@@ -212,14 +225,20 @@ keeps it identical to the original Next.js version.
   saved notification preferences, and never duplicate incoming-call UI.
 - The Notifications reference uses a centered heading, category pills
   (All/Gifts/Calls/Followers/Payments), and New/Today/Yesterday/This week/Older
-  activity groups with real avatars and gift snapshots when supplied. Keep
-  search, date/read filters and bulk actions in the secondary controls.
+  activity groups with real avatars and gift snapshots when supplied. The header
+  contains only Back and the centered title; the user explicitly removed the
+  three-dot menu. Do not restore an overflow or replacement filter button.
   Category filtering belongs before server pagination. For older servers that
   omit `filterCategory`, retain the server cursor, filter each fetched page,
   and offer Load more until exhausted; never label a partial scan as empty or
   show an unfiltered total as a category count. Payments includes actual
   transaction events only, never creator earnings reminders. Do not fabricate
   Follow back or Call back actions from incomplete availability/relationship data.
+  Use 40px avatars/gift tiles, 14px activity copy with inline 12px times, and
+  30px category chips with 8px corners. Explicit optional server `actions`
+  metadata enables compact Follow back/Call back controls (7px visible corners,
+  44px touch areas); existing follow/call endpoints still authorize the action.
+  Missing metadata keeps legacy notices navigable without inventing a CTA.
 - Tapping a notification about another person (message, gift, call, follow,
   like, comment, creator online), in the tray or the Notifications inbox, opens
   that person's profile (`notificationPerson` in `src/notification-target.ts`,
@@ -272,11 +291,19 @@ keeps it identical to the original Next.js version.
   lock-screen activity and the startup surface) with a halo. Hosts get "Decline
   with a message" (three one-tap replies; members are never charged). Calls
   must ring while the app is closed: `BinzoFirebaseMessagingService` posts the
-  ring inside FCM's own service window, and `web/call-alerts.js` ("Get calls
-  when BinzoLive is closed") opens the phone's notification, full-screen,
-  battery and manufacturer auto-launch settings: once a week on Home when
-  something needs fixing, once a day when a host goes online, and from
-  Notification preferences.
+  ring inside FCM's own service window, and `web/call-alerts.js` ("Allow these
+  so you never miss a call") lists every step a call needs and opens each
+  one: notifications, the account's own Calls switch, Android 14 full-screen
+  access, lock screen & pop-ups (MIUI reports its real state; vivo opens its
+  permission page), the call channel, battery, manufacturer auto-launch, and
+  camera & microphone, plus registered push delivery. Manufacturer steps without
+  a status API require the person's explicit confirmation after returning from
+  settings; opening a settings page alone never counts as granted. Both hosts
+  and members see the checklist once per app start while a step is missing, and
+  keep a "You may miss calls" banner on normal screens (never over a call) until
+  all required steps are ready. A host going online checks again. Read failures
+  remain warnings. It also opens from Notification preferences. Denied permissions
+  do not reopen OS dialogs in a loop; Allow/Settings controls request them explicitly.
   Incoming delivery is idempotent per recipient and call: once Answer is chosen,
   late notification launches and repeated socket events must not restore Answer,
   restart ringing, reset media preparation, or create a waiting banner for that

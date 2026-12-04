@@ -215,10 +215,12 @@ function zuSkeleton(kind='profile'){
 }
 function zuStatus(p){
   if(Zu.loading||Zu.error)return '';
-  if(window.ZIMI_LIVE_STREAMING_ENABLED&&p.stream)return `<button class="zu-presence is-live" onclick="zuWatch()"><i></i> Live now ${hi('arrow',13)}</button>`;
-  const online=isHostPayload(p)?hostShownOnline(p):p.online===true;
-  return `<span class="zu-presence ${online?'is-online':''}"><i></i>${online?'Online':'Currently offline'}</span>`;
+  if(window.ZIMI_LIVE_STREAMING_ENABLED&&p.stream)return `<button id="zu-peer-presence" class="zu-presence is-live" onclick="zuWatch()"><i></i> Live now ${hi('arrow',13)}</button>`;
+  const fallback=isHostPayload(p)?hostShownOnline(p):typeof p.online==='boolean'?p.online:null;
+  const online=window.ZimiPeerPresence?window.ZimiPeerPresence.status(p.id,fallback):fallback;
+  return `<span id="zu-peer-presence" class="zu-presence ${online?'is-online':''}" ${online===null?'hidden':''}><i></i>${online?'Online':'Currently offline'}</span>`;
 }
+function zuPaintPresence(){const badge=document.getElementById('zu-peer-presence'),p=zuPeer();if(zuActive()&&badge&&p)badge.outerHTML=zuStatus(p)}
 function zuAvatar(p){
   const source=imageSrc(p?.avatarUrl);
   return source?`<img class="zh-photo-pending" src="${source}" alt="${esc(p.name||'Profile photo')}" data-face="${faceKind(p||{})}" decoding="async">`:face(p||{});

@@ -211,6 +211,7 @@ const status = { rate: 50, tier: 2, earnedCoins: 180000, next: { tier: 3, rate: 
     await preview.evaluate(() => { S.callId = 'preview-reference-call'; S.caller = { ...nextCaller(), callId: S.callId }; go('hcall'); S.sec = 8; hostTick(); });
     await preview.waitForFunction(() => document.querySelector('.zr-gift-celebration')?.dataset.state === 'playing');
     assert.equal(await preview.locator('.zr-gift-celebration').count(), 1, 'Demo gifts use the same celebration as production receipts');
+    assert.equal(await preview.evaluate(() => HostStudio.receipts.size === 1 && Object.values(HostStudio.giftNames).reduce((sum, count) => sum + count, 0) === 1), true, 'The explicit preview receipt still advances host gift progress through its demo path');
     assert.deepEqual(errors, [], 'No browser errors');
     console.log('PASS host reference: approved Home entry, terms retry, responsive themes, acknowledged presence, incoming acceptance/retry, and shared demo flow');
   } finally { await browser.close(); }

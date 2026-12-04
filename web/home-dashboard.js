@@ -167,10 +167,10 @@ const PROFILE_SEARCH_RECENT_LIMIT=8;
 let profileSearchOwner='',profileSearchRecent=[];
 // Recents contain only profiles this account actually opened during this session.
 // Keep them in memory: logout/account changes retire names, photos and queries.
-function profileSearchReset(){profileSearchOwner='';profileSearchRecent=[]}
+function profileSearchReset(){profileSearchOwner='';profileSearchRecent=[];homeSearchReset()}
 function profileSearchScope(){
   const owner=DEMO?'demo':String(S.user?.id||'');
-  if(owner!==profileSearchOwner){profileSearchOwner=owner;profileSearchRecent=[];clearTimeout(homeSearchTimer);S.sq='';Object.assign(Home,{searchRows:[],searchTotal:0,searchPage:1,searchQuery:'',searchFilter:'all',searchResultFilter:'all',searchError:'',searchLoading:false,searchMore:false})}
+  if(owner!==profileSearchOwner){profileSearchOwner=owner;profileSearchRecent=[];S.sq='';homeSearchReset()}
   return owner;
 }
 function profileSearchRefreshRecent(rows){profileSearchRecent=profileSearchRecent.map(previous=>rows.find(row=>row.id===previous.id)||previous)}
@@ -178,7 +178,7 @@ function profileSearchRecentView(){
   profileSearchScope();if(!profileSearchRecent.length||(S.sq||'').trim()||Home.searchFilter!=='all')return '';
   return `<section class="zh-search-section" aria-labelledby="search-recent-title"><h2 id="search-recent-title">Recent</h2>${profileSearchList(profileSearchRecent)}</section>`;
 }
-function profileSearchFilters(){return `<div class="zh-profile-filters" role="group" aria-label="Availability">${PROFILE_SEARCH_FILTERS.map(([key,label])=>`<button type="button" data-profile-filter="${key}" aria-pressed="${Home.searchFilter===key}" onclick="profileSearchSetFilter('${key}')">${key==='online'?'<i class="zh-profile-filter-dot" aria-hidden="true"></i>':''}${label}</button>`).join('')}</div>`}
+function profileSearchFilters(){return `<div class="zh-profile-filters" role="group" aria-label="Availability">${PROFILE_SEARCH_FILTERS.map(([key,label])=>`<button type="button" data-profile-filter="${key}" aria-pressed="${Home.searchFilter===key}" onclick="profileSearchSetFilter('${key}')"><span>${key==='online'?'<i class="zh-profile-filter-dot" aria-hidden="true"></i>':''}${label}</span></button>`).join('')}</div>`}
 function profileSearchSetFilter(value){
   if(!PROFILE_SEARCH_FILTERS.some(([key])=>key===value)||Home.searchFilter===value)return;
   Home.searchFilter=value;Home.searchRows=[];Home.searchTotal=0;Home.searchPage=1;Home.searchQuery='';
@@ -193,8 +193,8 @@ function profileSearchOpen(id){
   go(profile.serverRole==='host'?'host':'user',domId(id));
 }
 function profileSearchAvatar(profile){
-  const src=imageSrc(profile.avatarUrl),initial=(first(profile.n||'')||'?').charAt(0).toUpperCase(),tone=Math.abs(profile.seed||0)%6;
-  return `<span class="zh-user-avatar is-tone-${tone}" aria-hidden="true">${src?`<img src="${src}" alt="" loading="lazy" decoding="async">`:`<span>${esc(initial)}</span>`}${profile.on?'<i class="is-online"></i>':''}</span>`;
+  const src=imageSrc(profile.avatarUrl);
+  return `<span class="zh-user-avatar" aria-hidden="true">${hi('person-fill',48)}${src?`<img src="${src}" alt="" loading="lazy" decoding="async" onerror="this.remove()">`:''}${profile.on?'<i class="is-online"></i>':''}</span>`;
 }
 function profileSearchRow(profile){
   const id=domId(profile.id),name=esc(profile.n);
@@ -203,3 +203,44 @@ function profileSearchRow(profile){
 function profileSearchList(rows){return `<div class="zh-user-list" aria-label="Users and hosts">${rows.map(profileSearchRow).join('')}</div>`}
 Native.on('session',()=>profileSearchScope());Native.on('auth.ok',()=>profileSearchScope());
 Native.on('session.none',profileSearchReset);Native.on('session.expired',profileSearchReset);
+
+/* Search has its own sentinel: Home's observer must never request directory
+   pages, and a changed query/filter retires callbacks from the old list. */
+window.ZimiSearchInfinite=(()=>{
+  const margin=240;
+  let root=null,target=null,observer=null,frame=0,generation=0,query='',foreground=true;
+  const scope=()=>!DEMO&&S.loggedIn&&S.v==='search';
+  function ready(){return scope()&&foreground&&!document.hidden&&!window.ZimiOffline?.isOffline()&&Home.searchHasMore&&!Home.searchPaginationStopped&&Home.searchPage<10000&&Home.searchQuery===(S.sq||'').trim()&&Home.searchResultFilter===Home.searchFilter&&!Home.searchLoading&&!contentPending('search')&&!Home.searchRequestPage&&!Home.searchError&&!Home.searchMoreError}
+  function check(){
+    frame=0;
+    if(!ready()||!root?.isConnected||!target?.isConnected||query!==homeSearchKey()||target!==document.getElementById('profile-search-next'))return;
+    const viewport=root.getBoundingClientRect(),footer=target.getBoundingClientRect();
+    if(root.clientHeight>0&&footer.top<=viewport.bottom+margin&&footer.bottom>=viewport.top)homeSearchRequest(true);
+  }
+  function schedule(){if(!frame)frame=requestAnimationFrame(check)}
+  function reset(){
+    generation++;observer?.disconnect();observer=null;root?.removeEventListener('scroll',schedule);
+    if(frame)cancelAnimationFrame(frame);
+    frame=0;root=null;target=null;query='';
+  }
+  function attach(){
+    const nextRoot=document.getElementById('scroll-root'),next=scope()&&foreground&&!document.hidden&&document.getElementById('profile-search-next');
+    if(!nextRoot||!next){reset();return}
+    if(root!==nextRoot||target!==next||query!==homeSearchKey()){
+      reset();root=nextRoot;target=next;query=homeSearchKey();const own=generation;
+      root.addEventListener('scroll',schedule,{passive:true});
+      if(typeof IntersectionObserver==='function'){
+        observer=new IntersectionObserver(entries=>{if(own===generation&&entries.some(entry=>entry.target===target&&entry.isIntersecting))schedule()},{root,rootMargin:`0px 0px ${margin}px 0px`});
+        observer.observe(target);
+      }
+    }
+    schedule();
+  }
+  const previous=ZimiHome.afterRender;ZimiHome.afterRender=()=>{previous();attach()};
+  document.addEventListener('aurora:navigate',()=>{if(S.v!=='search'){clearTimeout(homeSearchTimer);homeSearchTimer=0}attach()});
+  document.addEventListener('visibilitychange',attach);
+  window.addEventListener('resize',schedule,{passive:true});window.addEventListener('pagehide',reset);window.addEventListener('pageshow',attach);
+  Native.on('app.background',()=>{foreground=false;reset()});Native.on('app.foreground',()=>{foreground=true;attach()});
+  Native.on('connection.status',schedule);Native.on('session.none',reset);Native.on('session.expired',reset);
+  return {attach,reset};
+})();

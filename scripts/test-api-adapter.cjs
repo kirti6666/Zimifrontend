@@ -869,6 +869,7 @@ const voice = 'data:audio/webm;codecs=opus;base64,' + voiceBytes.toString('base6
   const targetsDto = { callId: 'call-1', gift: { _id: 'gift-1', name: 'Rose', emoji: '🌹', coins: 99, media: { url: 'https://cdn.example/rose.webp' } }, giftCount: 10, giftProgress: 3, goalCoins: 1000000, earnedCoins: 4200, updatedAt: '2026-10-31T08:00:00.000Z' };
   const targets = { callId: 'call-1', gift: { id: 'gift-1', name: 'Rose', emoji: '🌹', coins: 99, mediaUrl: 'https://cdn.example/rose.webp' }, giftCount: 10, giftProgress: 3, goalCoins: 1000000, earnedCoins: 4200 };
   expect('GET', '/calls/call-1/targets', targetsDto);
+  targets.updatedAt = targetsDto.updatedAt;
   assert.deepEqual(plain(await api.callTargets('call-1')), targets, 'Members read the host targets for their call');
   expect('GET', '/calls/call-1/targets', null);
   assert.equal(await api.callTargets('call-1'), null, 'No targets until the host shares them');
@@ -876,6 +877,12 @@ const voice = 'data:audio/webm;codecs=opus;base64,' + voiceBytes.toString('base6
   expect('PUT', '/calls/call-1/targets', targetsDto, body => assert.deepEqual(body, targetsInput));
   assert.deepEqual(plain(await api.setCallTargets('call-1', targetsInput)), targets);
   assert.equal(adapters.callTargetsFrom({ ...targetsDto, gift: null }).gift, null, 'A mission-only target has no gift');
+  assert.deepEqual(plain(adapters.callTargetsFrom({ ...targetsDto, progressSource: 'receipts', revision: 9 })),
+    { ...targets, progressSource: 'receipts', revision: 9 }, 'Receipt authority and revision survive the HTTP/socket adapter');
+  for (const patch of [{ progressSource: 'receipts' }, { progressSource: 'client', revision: 1 },
+    { progressSource: 'receipts', revision: 0 }, { revision: -1 }, { revision: 1.5 },
+    { revision: Number.MAX_SAFE_INTEGER + 1 }, { revision: '2' }, { updatedAt: 'bad date' }])
+    assert.throws(() => adapters.callTargetsFrom({ ...targetsDto, ...patch }), /targets/, 'Malformed authority cannot silently fall back to local counting');
   for (const broken of [{ ...targetsDto, giftCount: 0 }, { ...targetsDto, goalCoins: 0 }, { ...targetsDto, earnedCoins: -1 }, { ...targetsDto, callId: '' }])
     assert.throws(() => adapters.callTargetsFrom(broken), /targets/);
   const payoutDto = { _id: 'payout-id', amountPaise: 50000, payoutAddress: 'creator@upi', status: 'paid', createdAt: '2026-10-22T08:00:00.000Z', reason: 'Reviewed', payoutReference: 'bank-reference', userId: 'private-owner' };
@@ -1046,6 +1053,15 @@ const voice = 'data:audio/webm;codecs=opus;base64,' + voiceBytes.toString('base6
   expect('GET',`/calls/${pushCallId}/incoming`,null);assert.equal(await api.notificationCall(pushCallId),null,'A call that stopped ringing before the lookup does not reopen');
   expect('GET',`/calls/${pushCallId}/incoming`,{...activeRing,from:{...activeRing.from,avatarUrl:'javascript:alert(1)'}});
   assert.equal((await api.notificationCall(pushCallId)).from.avatarUrl,'','An invalid optional caller image cannot enter a ringing screen');
+  expect('GET', '/auth/me', { user: { ...user, id: activeRing.recipientId } }); await api.me(true);
+  expect('GET', '/calls/incoming', { calls: [activeRing, activeRing, { ...activeRing, callId: 'bad-id' },
+    { ...activeRing, callId: '507f1f77bcf86cd799439095', recipientId: '507f1f77bcf86cd799439096' },
+    { ...activeRing, callId: '507f1f77bcf86cd799439097', expiresAt: new Date(0).toISOString() }] });
+  assert.deepEqual(plain(await api.incomingCalls()), [activeRing], 'Incoming recovery rejects malformed, expired and other-owner rings and deduplicates current rings');
+  expect('GET', '/calls/incoming', { calls: [] }); assert.deepEqual(plain(await api.incomingCalls()), []);
+  expect('GET', '/calls/incoming', {}); await assert.rejects(api.incomingCalls(), /could not be checked/);
+  expect('GET', '/calls/incoming', { calls: [activeRing] }, undefined, { run: () => version++ });
+  await assert.rejects(api.incomingCalls(), /sign-in changed/, 'Retired incoming lists cannot leak to the next account');
   expect('GET',`/calls/${pushCallId}/incoming`,activeRing,undefined,{run:()=>version++});
   await assert.rejects(api.notificationCall(pushCallId),/sign-in changed/,'A response begun under an older account cannot become the next account’s incoming call');
   expect('GET','/auth/me',{user});await api.me(true);
@@ -1135,6 +1151,23 @@ const voice = 'data:audio/webm;codecs=opus;base64,' + voiceBytes.toString('base6
   assert.equal(richNotes.filterCategory, 'gifts'); assert.equal(richNotes.hasMore, false);
   assert.deepEqual(plain(richNotes.items[0].actor), richNotice.actor); assert.deepEqual(plain(richNotes.items[0].gift), richNotice.gift);
   assert.equal(richNotes.items[0].event, 'gift.received');
+  const actionNotice = { ...richNotice, category: 'follows', event: 'profile.followed', targetType: 'creator', actions: { followBack: true, callBack: true, callKind: 'video' } };
+  const noticeActions = note => {
+    const actions = adapters.notificationsFrom({ items: [note] }, 'member-id').items[0]?.actions;
+    return actions ? plain(actions) : undefined;
+  };
+  assert.deepEqual(noticeActions(actionNotice), { followBack: true }, 'Only the matching explicit action reaches the inbox');
+  assert.deepEqual(noticeActions({ ...actionNotice, category: 'calls', event: 'call.missed', targetType: 'call' }), { callBack: true, callKind: 'video' });
+  assert.deepEqual(noticeActions({ ...actionNotice, category: 'calls', event: 'call.missed', targetType: 'creator' }), { callBack: true, callKind: 'video' }, 'Canonical missed-call notices target the caller profile');
+  assert.deepEqual(noticeActions({ ...actionNotice, category: 'calls', event: 'call.incoming', targetType: 'call' }), { callBack: true, callKind: 'video' }, 'A verified terminal incoming call retains its callback action');
+  assert.equal(noticeActions({ ...actionNotice, category: 'calls', event: 'call.incoming', targetType: 'call', actions: undefined }), undefined, 'An incoming event or expired timestamp alone cannot authorize a callback');
+  for (const actions of [undefined, { followBack: 'true' }, { followBack: 1 }, { callBack: true, callKind: 'invalid' }]) {
+    assert.equal(noticeActions({ ...actionNotice, actions }), undefined, 'Legacy or malformed action metadata cannot create a CTA');
+  }
+  for (const patch of [{ category: 'gifts', event: 'gift.received' }, { actorId: undefined }, { userId: null }, { actorId: 'member-id' }, { userId: 'other-id' }]) {
+    assert.equal(noticeActions({ ...actionNotice, ...patch }), undefined, 'Unrelated, actorless, self or foreign notices cannot add an action');
+  }
+  assert.equal(noticeActions({ ...actionNotice, category: 'calls', event: 'call.missed', targetType: 'call', actions: { callBack: true, callKind: 'invalid' } }), undefined, 'Call kind is validated before offering a callback');
   const unsafeNote = adapters.notificationsFrom({ items: [{ ...richNotice, actor: { ...richNotice.actor, avatarUrl: 'javascript:alert(1)' }, gift: { ...richNotice.gift, coverUrl: 'https://user:pass@example.test/image' } }] }).items[0];
   assert.equal(unsafeNote.actor.avatarUrl, ''); assert.equal(unsafeNote.gift.coverUrl, '', 'Unsafe image metadata never reaches the WebView');
   const foreignActorNote = adapters.notificationsFrom({ items: [{ ...richNotice, actor: { ...richNotice.actor, id: '507f1f77bcf86cd799439099' }, gift: { ...richNotice.gift, quantity: -1 } }] }).items[0];
@@ -1524,6 +1557,12 @@ const voice = 'data:audio/webm;codecs=opus;base64,' + voiceBytes.toString('base6
   socket.emitServer('chat:message', { _id: 'call-message', senderId: 'host-id', recipientId: 'member-id', text: 'Call message', callId: 'accepted-call', inCall: true });
   const callMessage=events.filter(event=>event.type==='chat.message').at(-1);assert.equal(callMessage.data.callId,'accepted-call');assert.equal(callMessage.data.inCall,true);
   const receivedGift={_id:'gift-delivery',senderId:'host-id',recipientId:'member-id',streamId:'stream-id',giftId:'catalog-gift',giftName:'Diamond Crown',coins:250,senderName:'Asha Live',emoji:'💎',mediaUrl:'https://cdn.example.test/crown.png',senderAvatarUrl:'https://cdn.example.test/asha.png'};
+  socket.emitServer('call:targets', { ...targetsDto, progressSource:'receipts', revision:12 });
+  assert.deepEqual(plain(events.filter(event=>event.type==='call.targets').at(-1).data),
+    { ...targets, progressSource:'receipts', revision:12 }, 'Socket targets retain committed receipt authority and ordering');
+  const targetEvents=events.filter(event=>event.type==='call.targets').length;
+  socket.emitServer('call:targets',{...targetsDto,progressSource:'receipts',revision:0});
+  assert.equal(events.filter(event=>event.type==='call.targets').length,targetEvents,'Invalid target authority is dropped on the socket');
   socket.emitServer('gift:received',receivedGift);
   const giftEvent=events.filter(event=>event.type==='gift.received').at(-1);
   assert.deepEqual(plain(giftEvent.data),{gift:'Diamond Crown',coins:250,from:'host-id',id:'gift-delivery',streamId:'stream-id',giftId:'catalog-gift',giftName:'Diamond Crown',senderName:'Asha Live',emoji:'💎',mediaUrl:'https://cdn.example.test/crown.png',senderAvatarUrl:'https://cdn.example.test/asha.png'});
@@ -1859,6 +1898,16 @@ const voice = 'data:audio/webm;codecs=opus;base64,' + voiceBytes.toString('base6
   assert.deepEqual(plain((await api.activeHosts('   ')).hosts), [], 'Whitespace search uses the current first active host page');
   expect('GET', `/home?mode=active&q=${'x'.repeat(80)}&page=1000&limit=20`, { items: [], total: 0, page: 1000, limit: 20 });
   assert.equal((await api.activeHosts('x'.repeat(80), 1000)).page, 1000, 'The documented search and page boundaries stay usable');
+  const presenceId='507f1f77bcf86cd799439181';
+  expect('GET',`/users/presence?ids=${presenceId}`,{items:[{_id:presenceId,isOnline:false,onlineForCalls:true,phone:'private'}]});
+  assert.deepEqual(plain(await api.peerPresence([presenceId])),[{id:presenceId,online:false}],'Live server status overrides saved call reachability and strips unrelated fields');
+  const beforePresence=requests.length;
+  for(const ids of [[],['bad'],Array(51).fill(presenceId)])await assert.rejects(api.peerPresence(ids),error=>error.status===400);
+  assert.equal(requests.length,beforePresence);
+  expect('GET',`/users/presence?ids=${presenceId}`,{items:[{_id:presenceId,isOnline:true}]});
+  // Simulate an identity replacement after the HTTP response is received.
+  expected.at(-1).run=()=>version++;
+  await assert.rejects(api.peerPresence([presenceId]),/Your sign-in changed/);
   finished();
   console.log('API adapter checks passed: authentication, media, home feed, matches, presence, notifications, catalog, server-priced gifts, missions, checkout, withdrawal configuration/history/receipts, streams, and Socket.IO.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

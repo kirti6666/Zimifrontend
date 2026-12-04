@@ -5,6 +5,8 @@ import { AppState, Linking, Platform, Share } from "react-native";
 import { ApiError, checkConnection, errorMessage, getConnectionStatus, onConnectionChanged } from "./api/client";
 import { api } from "./api/endpoints";
 import { createCallRecovery } from "./call-recovery";
+import { createIncomingCallRecovery } from "./incoming-call-recovery";
+import { createPeerPresence, type PeerPresence } from "./peer-presence";
 import { createCallRinging } from "./call-ringing";
 import { clearIncomingCallAction, getVerifiedIncomingCall, onIncomingCallAction, resolveIncomingCall, type NativeCallAction } from "./incoming-call-actions";
 import { messageFrom } from "./api/adapters";
@@ -113,6 +115,7 @@ export type WebMessage =
   | { type: "agency.load"; data: { requestId: number } }
   | { type: "agency.verify" | "agency.join"; data: { agencyCode: string; requestId: number } }
   | { type: "presence.set"; data: { online: boolean; visible: boolean } }
+  | { type: "presence.watch"; data: { ids: string[] } }
   | { type: "presence.duringCalls"; data: { on: boolean } }
   | { type: "host.callStatus.load"; data: Record<string, never> }
   | { type: "host.callRate.save"; data: { rateCoinsPerMinute: number; requestId: number } }
@@ -146,6 +149,7 @@ export type WebMessage =
   | { type: "call.invitation.connect"; data: { id: string; requestId: number; expectedCoinsPerMinute: number; expectedEntryFeeCoins: number } }
   | { type: "call.invitation.dismiss"; data: { id: string; requestId: number } }
   | { type: "call.topup.hold" | "call.topup.review"; data: { callId: string; requestId: number } }
+  | { type: "call.ringing"; data: { callId: string } }
   | { type: "call.accept"; data: { callId: string } }
   | { type: "call.targets.load"; data: { callId: string } }
   | { type: "call.targets.set"; data: import("./api/types").CallTargetsInput & { callId: string } }
@@ -166,7 +170,7 @@ export type WebMessage =
 /* App -> screens. The live events (call.*, gift.received, chat.message,
    wallet.balance, verification.status) come straight from the server socket. */
 export type DataResource = "home" | "search" | "users" | "activeHosts" | "catalog" | "notifications" | "chats" | "wallet" | "transactions" | "calls" | "posts" | "thread" | "missed" | "profileSettings" | "publicProfile" | "publicPosts" | "profileMvps" | "relationships" | "blocked" | "themes" | "ads" | "leaderboard" | "referral";
-type ReadResourceContext = { page?: number; q?: string; id?: string; period?: ProfileMvpPeriod | LeaderboardPeriod; requestId?: number; background?: boolean };
+type ReadResourceContext = { page?: number; q?: string; filter?: import("./api/types").ProfileDirectoryFilter; id?: string; period?: ProfileMvpPeriod | LeaderboardPeriod; requestId?: number; background?: boolean };
 export type AppMessage =
   | NativeMediaEvent
   | OfficialAppMessage
@@ -201,7 +205,7 @@ export type AppMessage =
   | { type: "account.deactivated"; data: { requestId: number } }
   | { type: "account.deactivate.error"; data: { message: string; requestId: number } }
   | { type: "data.posts"; data: { posts: UserPost[] } }
-  | { type: "data.error" | "operation.error"; data: { message: string; action?: string; code?: string; status?: number; to?: string; id?: string; requestId?: number; clientId?: string; gift?: string; idempotencyKey?: string; packId?: string; merchantOrderId?: string; q?: string; page?: number; messageIds?: string[] } }
+  | { type: "data.error" | "operation.error"; data: { message: string; action?: string; code?: string; status?: number; to?: string; id?: string; requestId?: number; clientId?: string; gift?: string; idempotencyKey?: string; packId?: string; merchantOrderId?: string; q?: string; page?: number; filter?: import("./api/types").ProfileDirectoryFilter; messageIds?: string[] } }
   | { type: "data.loaded"; data: Record<string, never> }
   | { type: "data.loading"; data: ReadResourceContext & { resource: DataResource; loading: boolean; error?: string } }
   | { type: "realtime.status"; data: { connected: boolean; message?: string } }
@@ -209,7 +213,7 @@ export type AppMessage =
   | { type: "keyboard"; data: { open: boolean } }
   | { type: "data.hosts"; data: { hosts: Host[] } }
   | { type: "data.home"; data: HomeData & { background?: boolean } }
-  | { type: "data.search"; data: { q: string; filter: import("./api/types").ProfileDirectoryFilter; hosts: Host[]; total: number; page: number } }
+  | { type: "data.search"; data: { q: string; filter: import("./api/types").ProfileDirectoryFilter; hosts: Host[]; total: number; page: number; limit?: number } }
   | { type: "data.users"; data: import("./api/types").MemberUsers & { q: string } }
   | { type: "data.activeHosts"; data: import("./api/types").ActiveHosts & { q: string } }
   | { type: "home.updated"; data: Record<string, never> }
@@ -248,6 +252,7 @@ export type AppMessage =
   | { type: "post.comment.delete.error"; data: { id: string; commentId: string; message: string; requestId: number } }
   | { type: "follow.error"; data: { id: string; on: boolean; message: string; requestId?: number } }
   | { type: "presence.saved"; data: { online: boolean; visible: boolean } }
+  | { type: "presence.peers"; data: { ids: string[]; items: PeerPresence[] } }
   | { type: "presence.duringCalls.saved"; data: { on: boolean } }
   | { type: "host.callStatus"; data: Awaited<ReturnType<typeof api.hostCallStatus>> }
   | { type: "host.callRate.saved"; data: { status: Awaited<ReturnType<typeof api.hostCallStatus>>; requestId: number } }
@@ -285,6 +290,8 @@ export type AppMessage =
   | { type: "call.topup.error"; data: { callId: string; message: string; requestId: number } }
   | { type: "call.topup.waiting"; data: { callId: string; until: string } }
   | { type: "call.targets"; data: import("./api/types").CallTargets }
+  | { type: "call.targets.result"; data: { callId: string; action: "load" | "set"; targets: import("./api/types").CallTargets | null } }
+  | { type: "call.targets.error"; data: { callId: string; action: "load" | "set"; message: string; retryable: boolean } }
   | { type: "wallet.checkout" | "wallet.purchase"; data: Purchase }
   | { type: "wallet.payment-returned"; data: { merchantOrderId: string; status: "PENDING" | "FAILED" | "REVERTED" | "SUCCESS" | "UNKNOWN"; idempotencyKey?: string; packId?: string } }
   | { type: "wallet.payment.opening"; data: { merchantOrderId: string; method: CoinPaymentMethod; launchMethod?: "other" | "hosted" } }
@@ -325,7 +332,7 @@ export type AppMessage =
   | { type: "agency.error"; data: { action: "agency.load" | "agency.verify" | "agency.join"; message: string; requestId: number } }
   | { type: "call.connected"; data: { callId: string; initiator?: boolean; peerId?: string; voice?: boolean; rate?: number; entryFee?: number; feeHoldSeconds?: number; earlyEnds?: { today: number; limit: number; penaltyCoins: number } } }
   | { type: "call.failed"; data: { message: string; callId?: string; code?: string; requiredCoins?: number; invitationId?: string; requestId?: number } }
-  | { type: "call.incoming"; data: { callId: string; from: Record<string, unknown>; voice?: boolean; fromHost?: boolean; rate?: number; entryFee?: number; feeHoldSeconds?: number } }
+  | { type: "call.incoming"; data: { callId: string; from: Record<string, unknown>; expiresAt?: string; voice?: boolean; fromHost?: boolean; rate?: number; entryFee?: number; feeHoldSeconds?: number } }
   | { type: "call.nativeAction"; data: { callId: string; actionId: string; action: "open" | "answer" } }
   | { type: "call.ended"; data: { callId: string; coins?: number; reason?: "out_of_coins" | "switch" | "host_unavailable" } }
   | { type: "verify.incoming"; data: { callId: string } }
@@ -348,6 +355,8 @@ export function createBridge(post: (msg: AppMessage) => void) {
   let activeCall: string | undefined;
   let awaitingOutgoingAnswer: { callId: string; peerId: string; generation: number } | undefined;
   let callRecovery: ReturnType<typeof createCallRecovery> | undefined;
+  let incomingRecovery: ReturnType<typeof createIncomingCallRecovery> | undefined;
+  let peerPresence: ReturnType<typeof createPeerPresence> | undefined;
   // A staff verification call; `accepted` marks the device that answered it.
   let verifyCall: { callId: string; accepted: boolean; connected: boolean } | undefined;
   let callGeneration = 0;
@@ -450,6 +459,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
   let coinLaunch: PreparedCoinCheckout | undefined;
   let coinStore: { prepared: PreparedCoinCheckout; departed: boolean } | undefined;
   const operations = new Set<string>();
+  const pendingFollowRequests = new Map<string, { requestId?: number; on: boolean; documentRevision: number }>();
   const authWork = new Set<string>();
   type UpdateLease = { finished: boolean; finish: () => void };
   type PurchaseActivity = { lease: UpdateLease; kind: PurchaseKind; attempt?: string; orderId?: string; epoch: number; session: number; owner?: string; generation: number; inFlight: number; dismissed: boolean; uiClosed: boolean; expiresAt?: number; timer?: ReturnType<typeof setTimeout> };
@@ -519,6 +529,8 @@ export function createBridge(post: (msg: AppMessage) => void) {
   };
   const resetUpdateActivities = () => {
     callRecovery?.reset();
+    incomingRecovery?.reset();
+    peerPresence?.reset();
     preparedCoinCheckout = undefined;
     for (const entry of purchaseActivities) { entry.dismissed = true; clearTimeout(entry.timer); }
     purchaseActivities.clear();
@@ -569,6 +581,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
     if (message.type === "call.incoming" && !canReceiveIncomingCall(message.data.callId)) return;
     if ((message.type === "call.connected" || message.type === "call.ended") && awaitingOutgoingAnswer?.callId === message.data.callId)
       awaitingOutgoingAnswer = undefined;
+    if (message.type === "call.incoming") incomingRecovery?.observe(message.data.callId);
     ringing.observe(message as unknown as { type: string; data: Record<string, unknown> });
     if (message.type === "call.connected" || message.type === "call.ended") {
       if (accountId) resolveIncomingCall(message.data.callId, accountId);
@@ -598,7 +611,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
   }), changed: () => { quietly(loadChats(), "chats.reload");quietly(loadHome({ ...homeQuery, page: 1 }, true), "home.reload"); } });
   const stopConnection = onConnectionChanged(data => {
     if (webReady) emit({ type: "connection.status", data });
-    if (data.connected) callRecovery?.sync(true);
+    if (data.connected) { callRecovery?.sync(true); incomingRecovery?.sync(true); peerPresence?.sync(true); }
   });
   const userFacingError = (error: unknown, action?: string) => {
     if (error instanceof ApiError && error.code === "FINANCIAL_SELF_DEALING") {
@@ -612,7 +625,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
     message: errorMessage(error),
     ...(error instanceof ApiError ? { code: error.code, retryAfterSeconds: error.retryAfterSeconds } : {}),
   });
-  const operationError = (error: unknown, action?: string, context: { to?: string; id?: string; requestId?: number; clientId?: string; gift?: string; idempotencyKey?: string; packId?: string; merchantOrderId?: string; q?: string; page?: number } = {}) => {
+  const operationError = (error: unknown, action?: string, context: { to?: string; id?: string; requestId?: number; clientId?: string; gift?: string; idempotencyKey?: string; packId?: string; merchantOrderId?: string; q?: string; page?: number; filter?: import("./api/types").ProfileDirectoryFilter } = {}) => {
     reportDiagnosticError(error, action ?? "bridge.operation");
     const message = userFacingError(error, action);
     if (action?.startsWith("themes.")) emit({ type: "themes.error", data: { message, action, ...(error instanceof ApiError ? { code: error.code } : {}) } });
@@ -680,6 +693,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
   const publishHostAccess = () => {
     const approved = hasHostAccess();
     emit({ type: "host.access", data: { approved, role: approved || (hostChecking && hostAccount?.user.role === "host") ? "host" : "sender", serverRole: accountRole, hostStatus: hostStatus || "", verified: approved || (hostChecking && hostAccount?.user.isVerifiedHost === true), checking: hostChecking } });
+    if (approved) incomingRecovery?.sync(true);
     if (!approved && !hostChecking) {
       if (activeStream?.hosting) {
         const streamId = activeStream.id; activeStream = undefined;
@@ -925,6 +939,29 @@ export function createBridge(post: (msg: AppMessage) => void) {
     },
     ended: ({ callId, coins, reason }) => endRemoteCall({ callId, ...(coins !== undefined ? { coins } : {}), ...(reason ? { reason } : {}) }),
   });
+  incomingRecovery = createIncomingCallRecovery({
+    snapshot: () => ({
+      key: `${epoch}:${getSessionVersion()}:${documentRevision}:${accountId ?? ""}`,
+      available: !closed && appActive && sessionAvailable && !!accountId && !!getCachedToken() && webReady && !restoring && !liveOnboarding,
+    }),
+    read: () => api.incomingCalls(),
+    verified: call => {
+      if (call.recipientId === accountId && canReceiveIncomingCall(call.callId) &&
+        (hasHostAccess() || accountRole === "user" && call.fromHost)) ringing.rememberVerified(call);
+    },
+    deliver: call => {
+      if (call.recipientId !== accountId || !canReceiveIncomingCall(call.callId) ||
+        !(hasHostAccess() || accountRole === "user" && call.fromHost)) return;
+      holdCallActivity(call.callId);
+      emit({ type: "call.incoming", data: call });
+    },
+  });
+  peerPresence = createPeerPresence({
+    snapshot: () => ({ key: `${epoch}:${getSessionVersion()}:${documentRevision}:${accountId ?? ""}`,
+      available: !closed && appActive && sessionAvailable && !!accountId && !!getCachedToken() && webReady && !restoring && !liveOnboarding }),
+    read: ids => api.peerPresence(ids),
+    deliver: data => emit({ type: "presence.peers", data }),
+  });
   const homeFlightCurrent = () => homeFlight && current(homeFlight.epoch) && homeFlight.session === getSessionVersion() && homeFlight.document === documentRevision;
   const loadHome = (query = homeQuery, background = false): Promise<void> => {
     query = { ...query };
@@ -1135,6 +1172,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
       handledIncomingActions.add(key);
       if (handledIncomingActions.size > 128) handledIncomingActions.delete(handledIncomingActions.values().next().value!);
       holdCallActivity(incoming.callId);
+      ringing.rememberVerified(incoming);
       emit({ type: "call.incoming", data: incoming });
       emit({ type: "call.nativeAction", data: { callId: incoming.callId, actionId: action.actionId, action: action.action } });
     } catch { /* Native call surface retains Retry; an uncertain read never accepts. */ }
@@ -1287,6 +1325,8 @@ export function createBridge(post: (msg: AppMessage) => void) {
   const activity = AppState?.addEventListener("change", state => {
     if (closed) return;
     appActive = state === "active";
+    incomingRecovery?.sync(appActive);
+    peerPresence?.sync(appActive);
     if (!appActive) { chatReadState = undefined; stopChatTyping(); }
     syncChatNotificationContext();
     ringing.foreground(appActive);
@@ -1325,7 +1365,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
     // Back from a phone settings screen opened by the calls-when-closed sheet.
     if (callAlertsWatched && webReady) {
       const version = epoch;
-      void readCallAlerts().then(status => { if (current(version) && webReady) emit({ type: "data.callAlerts", data: { supported: callAlertsSupported(), status } }); });
+      void readCallAlerts(readDevicePermissions).then(status => { if (current(version) && webReady) emit({ type: "data.callAlerts", data: { supported: callAlertsSupported(), status } }); });
     }
   });
   const loadLists = async () => {
@@ -1358,6 +1398,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
     stopLive();
     liveOnboarding = onboarding;
     sessionAvailable = true;
+    incomingRecovery?.sync(true);
     const version = epoch;
     let connectedBefore = false;
     stopLive = connectRealtime(token, event => {
@@ -1473,9 +1514,11 @@ export function createBridge(post: (msg: AppMessage) => void) {
       }
       if (event.type === "call.incoming" && typeof callId === "string") holdCallActivity(callId);
       if (event.type === "stream.ended" && event.data?.streamId === activeStream?.id) activeStream = undefined;
-      if (event.type === "home.updated") invalidateHome();
+      if (event.type === "home.updated") { invalidateHome(); peerPresence?.sync(); }
       if (event.type === "realtime.status" && event.data?.connected === true && !liveOnboarding) {
         callRecovery?.sync(true);
+        incomingRecovery?.sync(true);
+        peerPresence?.sync(true);
         official.foreground();
         const reconnecting = connectedBefore;
         connectedBefore = true;
@@ -1527,7 +1570,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
       if (renewed && current(version)) startSession(renewed, account.requiresOnboarding);
     } catch (error) {
       if (current(version)) emit({ type: "session.error", data: { message: errorMessage(error) } });
-    } finally { restoring = false;  void flushStreamLink(); flushPushOpen(); void flushNativeIncoming(); }
+    } finally { restoring = false; incomingRecovery?.sync(true); peerPresence?.sync(true); void flushStreamLink(); flushPushOpen(); void flushNativeIncoming(); }
   };
 
   async function handle(msg: WebMessage) {
@@ -1548,6 +1591,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
         }
         return;
       case "connection.check": await checkConnection(); return;
+      case "presence.watch": peerPresence?.watch(msg.data.ids.filter(id => id !== accountId)); return;
       case "wallet.load": return refreshWallet();
       case "transactions.load": return readResource("transactions", () => api.transactions(), data => emit({ type: "data.transactions", data }));
       case "referral.load": return readResource("referral", () => api.referral(), data => emit({ type: "data.referral", data }));
@@ -1582,19 +1626,19 @@ export function createBridge(post: (msg: AppMessage) => void) {
       }
       case "session.resume": return restoreSession();
       case "data.reload": if (await getToken()) await loadLists(); return;
-      case "push.enable": if (sessionAvailable && pushSession === getSessionVersion()) await syncPush("settings"); return;
+      case "push.enable": if (sessionAvailable) { if (pushSession === getSessionVersion()) await syncPush("settings"); await loadProfileSettings(); } return;
       // Calls-when-closed checklist. Reading is side-effect free; opening a
       // screen re-reads the phone when the person returns to the app.
       case "callAlerts.load": {
         callAlertsWatched = true;
-        const status = await readCallAlerts();
+        const status = await readCallAlerts(readDevicePermissions);
         if (current(version)) emit({ type: "data.callAlerts", data: { supported: callAlertsSupported(), status } });
         return;
       }
       case "callAlerts.open": {
         callAlertsWatched = true;
         if (await openCallAlertSetting(msg.data.kind) || !current(version)) return;
-        emit({ type: "data.callAlerts", data: { supported: callAlertsSupported(), status: await readCallAlerts(), unavailable: msg.data.kind } });
+        emit({ type: "data.callAlerts", data: { supported: callAlertsSupported(), status: await readCallAlerts(readDevicePermissions), unavailable: msg.data.kind } });
         return;
       }
       case "permissions.cancel": {
@@ -1640,14 +1684,14 @@ export function createBridge(post: (msg: AppMessage) => void) {
       case "home.reload": return loadHome(msg.data);
       case "hosts.search": {
         const q = msg.data.q, page = msg.data.page ?? 1;
-        return readResource("search", () => api.home({ q, mode: "popular", page }), data => { rememberHomePeers(data); emit({ type: "data.search", data: { q, filter: "all", hosts: data.hosts, total: data.total, page: data.page } }); }, { q, page });
+        return readResource("search", () => api.home({ q, mode: "popular", page }), data => { rememberHomePeers(data); emit({ type: "data.search", data: { q, filter: "all", hosts: data.hosts, total: data.total, page: data.page } }); }, { q, page, filter: "all" });
       }
       case "profiles.search": {
         const q = msg.data.q.trim(), page = msg.data.page ?? 1, filter = msg.data.filter;
         return readResource("search", () => api.profileDirectory(q, page, filter), data => {
           for (const peer of data.profiles) chatPeers.set(peer.id, peer);
-          emit({ type: "data.search", data: { q, filter: data.filter, hosts: data.profiles, total: data.total, page: data.page } });
-        }, { q, page });
+          emit({ type: "data.search", data: { q, filter: data.filter, hosts: data.profiles, total: data.total, page: data.page, limit: data.limit } });
+        }, { q, page, filter });
       }
       case "users.load": {
         const q = msg.data.q.trim(), page = msg.data.page ?? 1;
@@ -2145,6 +2189,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
             emit({ type: "profile.saved", data: { onboarding: onboarding === true, account, requestId: id } });
             if (onboarding) {
               liveOnboarding = account.requiresOnboarding === true;
+              incomingRecovery?.sync(true);
               stopLive.setActive?.(appActive && !liveOnboarding);
               void loadLists();
               void flushStreamLink(); flushPushOpen();
@@ -2491,10 +2536,21 @@ export function createBridge(post: (msg: AppMessage) => void) {
       case "call.targets.load": case "call.targets.set": {
         const { callId, ...targets } = msg.data;
         if (callId !== activeCall) return;
+        const document = documentRevision, sessionVersion = getSessionVersion();
+        const action = msg.type === "call.targets.load" ? "load" : "set";
+        const relevant = () => current(version) && document === documentRevision && sessionVersion === getSessionVersion() && callId === activeCall;
         try {
           const result = msg.type === "call.targets.load" ? await api.callTargets(callId) : await api.setCallTargets(callId, targets as import("./api/types").CallTargetsInput);
-          if (msg.type === "call.targets.load" && result && current(version) && callId === activeCall) emit({ type: "call.targets", data: result });
-        } catch { /* Targets only encourage gifts; the call carries on without them. */ }
+          if (result && result.callId !== callId) throw new ApiError("Call targets could not be loaded.", 502);
+          if (!relevant()) return;
+          if (result) emit({ type: "call.targets", data: result });
+          emit({ type: "call.targets.result", data: { callId, action, targets: result } });
+        } catch (error) {
+          // A failed share must release the web request so it can retry. Keep
+          // target recovery separate from the media/call's own error handling.
+          if (relevant()) emit({ type: "call.targets.error", data: { callId, action, message: errorMessage(error),
+            retryable: !(error instanceof ApiError) || error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500 } });
+        }
         return;
       }
       case "call.topup.hold": case "call.topup.review": {
@@ -2582,6 +2638,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
         finally { if (pendingHostAccept === intent) pendingHostAccept = undefined; }
         return;
       }
+      case "call.ringing": return; // Presentation selection is verified by the native ringing controller.
       case "call.decline": {
         void dismissIncomingCallNotification(msg.data.callId).catch(() => {});
         rememberCancelledCall(msg.data.callId);
@@ -2826,7 +2883,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
   });
 
   return {
-    documentLoading: () => { ringing.reset(); support.reset(); official.reset(); callRecovery?.reset(); setChatActivity(); preparedCoinCheckout = undefined; webReady = false; documentRevision++; homeQuery = { mode: "popular" }; resetHomeReads(); notificationQueryOwner = undefined; },
+    documentLoading: () => { ringing.reset(); support.reset(); official.reset(); callRecovery?.reset(); incomingRecovery?.reset(); peerPresence?.reset(); setChatActivity(); preparedCoinCheckout = undefined; webReady = false; documentRevision++; homeQuery = { mode: "popular" }; resetHomeReads(); notificationQueryOwner = undefined; },
     handle: (msg: WebMessage) => {
       if (closed || !parseWebMessage(JSON.stringify(msg))) return;
       if (msg.type === "diagnostics.event") { reportDiagnostic({ category: "runtime", severity: "error", code: msg.data.code, action: "web.runtime", screen: msg.data.screen }); return; }
@@ -2837,8 +2894,20 @@ export function createBridge(post: (msg: AppMessage) => void) {
       const serialized = notificationWrite || ((msg.type === "chat.send" || msg.type === "chat.photo") && !!msg.data.clientId) ||
         (msg.type === "wallet.checkout" && !msg.data.prepareOnly) || ["account.deactivate", "creator.card.save", "profile.cover.save", "media.post.delete", "call.start", "call.invitation.connect", "call.invitation.dismiss", "call.topup.hold", "call.accept", "verify.accept", "call.match", "stream.start", "stream.join", "stream.share", "stream.request", "stream.request.cancel", "stream.request.decline", "stream.request.accept", "stream.react", "themes.premium.checkout", "themes.select", "gift.send", "awards.claim", "chats.readAll", "chat.voice", "chat.photoDownload", "profile.settings.save", "settings.set", "privacy.save", "block.set", "follow.set", "payout.request", "payout.kyc.submit", "host.callRate.save", "host.reward.restart", "ads.click"].includes(msg.type);
       const key = `${version}:${msg.type === "settings.set" ? "profile.settings.save" : msg.type}${notificationWrite ? `:${documentRevision}:${msg.data.requestId}` : msg.type === "block.set" || msg.type === "follow.set" || msg.type === "ads.click" ? `:${msg.data.id}` : msg.type === "gift.send" ? `:${msg.data.idempotencyKey ?? "legacy"}` : msg.type === "chat.voice" || ((msg.type === "chat.send" || msg.type === "chat.photo") && msg.data.clientId) ? `:${msg.data.clientId}` : msg.type === "chat.photoDownload" ? `:${documentRevision}:${msg.data.to}:${msg.data.id}:${msg.data.requestId}` : msg.type === "payout.request" || msg.type === "payout.kyc.submit" || msg.type === "host.callRate.save" || msg.type === "profile.cover.save" || msg.type === "creator.card.save" ? `:${documentRevision}` : ""}`;
-      if (serialized && operations.has(key)) return;
+      if (serialized && operations.has(key)) {
+        if (msg.type === "follow.set") {
+          const pending = pendingFollowRequests.get(key);
+          // A new screen may submit a new intent while the original HTTP write
+          // is pending. Give that screen a correlated reply instead of leaving
+          // its loading state waiting for an acknowledgment with an older ID.
+          if (!pending || pending.requestId !== msg.data.requestId || pending.on !== msg.data.on || pending.documentRevision !== documentRevision) {
+            emit({ type: "follow.error", data: { ...msg.data, message: "A follow update is still finishing. Please try again in a moment." } });
+          }
+        }
+        return;
+      }
       if (serialized) operations.add(key);
+      if (msg.type === "follow.set") pendingFollowRequests.set(key, { requestId: msg.data.requestId, on: msg.data.on, documentRevision });
       void handle(msg).catch(error => {
         if (!current(version)) return;
         // These reads already report errors in their correlated loading events.
@@ -2848,10 +2917,11 @@ export function createBridge(post: (msg: AppMessage) => void) {
           : msg.type === "wallet.checkout" ? { packId: msg.data.packId, idempotencyKey: msg.data.idempotencyKey }
           : msg.type === "wallet.verify" || msg.type === "wallet.payment.open" ? { merchantOrderId: msg.data.merchantOrderId }
           : msg.type === "ads.click" ? { id: msg.data.id }
+          : msg.type === "profiles.search" || msg.type === "hosts.search" ? { q: msg.data.q.trim(), page: msg.data.page ?? 1, filter: msg.type === "profiles.search" ? msg.data.filter : "all" as const }
           : msg.type === "users.load" || msg.type === "hosts.active.load" ? { q: msg.data.q.trim(), page: msg.data.page ?? 1 }
           : msg.type === "referral.apply" ? { requestId: msg.data.requestId } : {};
         operationError(error, msg.type, context);
-      }).finally(() => operations.delete(key));
+      }).finally(() => { operations.delete(key); pendingFollowRequests.delete(key); });
     },
     prepareForUpdate: () => {
       if (updateActivities.size) return;
@@ -2863,6 +2933,6 @@ export function createBridge(post: (msg: AppMessage) => void) {
       if (verification) void api.endVerificationCall(verification.callId).catch(() => {});
       if (stream) void (stream.hosting ? api.endStream(stream.id) : api.leaveStream(stream.id)).catch(() => {});
     },
-    close: () => { resetPushRegistration(); setChatActivity(); void syncPushConversation(null, null).catch(() => {}); ringing.reset(); support.reset(); official.reset(); callRecovery?.close(); closed = true; resetUpdateActivities(); epoch++; callGeneration++; resetHomeReads(); unsubscribe(); stopConnection(); activity?.remove(); linkSubscription.remove(); stopPush(); stopIncomingActions(); stopPushToken(); stopLive(); },
+    close: () => { resetPushRegistration(); setChatActivity(); void syncPushConversation(null, null).catch(() => {}); ringing.reset(); support.reset(); official.reset(); callRecovery?.close(); incomingRecovery?.close(); peerPresence?.close(); closed = true; resetUpdateActivities(); epoch++; callGeneration++; resetHomeReads(); unsubscribe(); stopConnection(); activity?.remove(); linkSubscription.remove(); stopPush(); stopIncomingActions(); stopPushToken(); stopLive(); },
   };
 }

@@ -934,7 +934,17 @@
   Native.on('stream.signal', data => receive('stream', data));
   Native.on('rtc.signal', data => receive('call', data));
   Native.on('call.created', data => { prefetchIceConfig(); if (!active && local) pendingCall = data.callId; });
-  Native.on('call.incoming', data => { prefetchIceConfig(); if (!active) pendingCall = data.callId; });
+  function selectedIncomingCall() {
+    if (typeof S === 'undefined') return null;
+    return S.answering?.callId || S.memberRing?.callId || (S.v === 'ring' ? S.caller?.callId : null) ||
+      (S.bgCall?.ringing ? S.bgCall.callId : null);
+  }
+  Native.on('call.incoming', data => {
+    prefetchIceConfig();
+    // A queued caller does not own the camera/microphone prepared for another
+    // incoming or outgoing call. Its terminal event must not release that media.
+    if (!active && selectedIncomingCall() === data.callId) pendingCall = data.callId;
+  });
   async function connectCall(data) {
     if (typeof DEMO !== 'undefined' && DEMO) return;
     if (active && active.kind === 'call' && active.id === data.callId) {
@@ -1014,6 +1024,10 @@
     }
   });
   document.addEventListener('aurora:navigate', () => {
+    // FIFO/native selection can promote a previously received caller without
+    // another socket event. Transfer pending media ownership with that choice.
+    const selected = selectedIncomingCall();
+    if (!active && selected) pendingCall = selected;
     // A minimized call (web/ongoing-call.js) keeps its camera, microphone and connection.
     if (typeof S !== 'undefined' && S.bgCall) { attach(); return; }
     const view = typeof S !== 'undefined' ? S.v : '';
