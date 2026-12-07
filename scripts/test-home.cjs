@@ -238,15 +238,16 @@ async function testHomeVideoCalls(browser, errors, host, home) {
     const online={...host,id:'507f1f77bcf86cd799439031',name:'Online host',category:'Talk',onlineForCalls:true,stream:null};
     const busy={...online,id:'507f1f77bcf86cd799439032',name:'Online host currently busy',availableForCall:false};
     const offline={...online,id:'507f1f77bcf86cd799439033',name:'Offline host',online:true,onlineForCalls:false,availableForCall:false};
-    // Explore is filtered by the server before pagination. A connected host
-    // with availability switched off is absent even if socket online is true.
-    await receive('data.home',{...home,hosts:[host,online,busy],stage:[host],total:3});
+    // Explore includes every eligible approved host, regardless of presence or
+    // availability. Its Online labels do not change the shared presence data.
+    await receive('data.home',{...home,hosts:[host,online,busy,offline],stage:[host],total:4});
     assert.equal(await real.locator('.zh-live-section').getByRole('button',{name:/^Join .* live$/}).count(),0,'Streaming discovery stays disabled even with live server metadata');
-    assert.equal(await real.locator('.zh-discover article[data-host-id]').count(),3,'Explore displays the authoritative online-only server page');
-    assert.deepEqual(await real.locator('article[data-host-id]').evaluateAll(nodes=>nodes.map(node=>node.dataset.hostId)),[host.id,online.id,busy.id],'Explore preserves server order without inventing unavailable creators');
-    assert.equal(await real.locator(`article[data-host-id="${offline.id}"]`).count(),0,'An offline host is absent from Explore');
-    assert.deepEqual(await real.locator('article[data-host-id] :is(.zh-person-status,.zh-creator-status)').allInnerTexts(),['Online','Online','Online'],'Explore status labels follow real host presence');
-    assert.deepEqual(await real.locator('.zh-discover article.zh-creator-card .zh-creator-call').evaluateAll(nodes=>nodes.map(node=>node.disabled)),[false,false,false],'Manual video call buttons remain active for every returned approved host');
+    assert.equal(await real.locator('.zh-discover article[data-host-id]').count(),4,'Explore displays all approved hosts returned by the server');
+    assert.deepEqual(await real.locator('article[data-host-id]').evaluateAll(nodes=>nodes.map(node=>node.dataset.hostId)),[host.id,online.id,busy.id,offline.id],'Explore preserves the server ranking, including offline hosts');
+    assert.equal(await real.locator(`article[data-host-id="${offline.id}"]`).count(),1,'An offline approved host is included in Explore');
+    assert.deepEqual(await real.locator('article[data-host-id] :is(.zh-person-status,.zh-creator-status)').allInnerTexts(),['Online','Online','Online','Online'],'Every listed Home host displays Online');
+    assert.deepEqual(await real.evaluate(id=>({online:!!g(id).on,ready:g(id).ready,available:g(id).available}),offline.id),{online:false,ready:false,available:true},'The Home label preserves offline presence, automatic-call readiness and existing manual-call permission');
+    assert.deepEqual(await real.locator('.zh-discover article.zh-creator-card .zh-creator-call').evaluateAll(nodes=>nodes.map(node=>node.disabled)),[false,false,false,false],'Manual video call buttons remain active for every returned approved host');
     assert.equal(await real.getByRole('button',{name:'View '+busy.name+' profile',exact:true}).isEnabled(),true,'Unavailable hosts still open their profile, where chat is offered');
     await openProfile(busy);
     assert.equal(await real.locator('#zu-call').isEnabled(),true,'Members can manually call an approved host whose availability toggle is off');
@@ -257,7 +258,7 @@ async function testHomeVideoCalls(browser, errors, host, home) {
     assert.equal(await real.locator('.zh-region-chips').count(),0,'Following has no country chips');
     await receive('data.home',{...home,hosts:[host,offline],stage:[],total:2});
     assert.deepEqual(await real.locator('article[data-host-id]').evaluateAll(nodes=>nodes.map(node=>node.dataset.hostId)),[host.id,offline.id],'Following preserves the server-provided followed users, including offline hosts');
-    assert.deepEqual(await real.locator('.zh-creator-status').allInnerTexts(),['Online','Offline'],'Availability off remains truthful even when a host socket is connected');
+    assert.deepEqual(await real.locator('.zh-creator-status').allInnerTexts(),['Online','Online'],'Following also displays Online for every listed host');
     await openProfile(offline);
     assert.equal(await real.locator('#zu-call').isEnabled(),true,'An offline followed host still permits an explicit manual call');
     assert.equal(await real.locator('.zu-presence').innerText(),'Currently offline','Profile presence does not borrow manual-call permission');
@@ -276,9 +277,9 @@ async function testHomeVideoCalls(browser, errors, host, home) {
     await real.locator('.zh-empty-actions').getByRole('button',{name:/Show Popular/}).click();
     assert.deepEqual(await lastSent('home.reload'),{page:1,mode:'new'},'Popular shows creators from every country again');
     await real.getByRole('tab',{name:'Explore',exact:true}).click();
-    assert.deepEqual(await lastSent('home.reload'),{page:1,mode:'popular'},'Explore requests its authoritative online host feed');
-    await receive('data.home',{...home,hosts:[host,online,busy],stage:[host],total:3});
-    assert.deepEqual(await real.locator('article[data-host-id]').evaluateAll(nodes=>nodes.map(node=>node.dataset.hostId)),[host.id,online.id,busy.id],'Returning to Explore restores the online page without duplicates');
+    assert.deepEqual(await lastSent('home.reload'),{page:1,mode:'popular'},'Explore requests its authoritative approved host feed');
+    await receive('data.home',{...home,hosts:[host,online,busy,offline],stage:[host],total:4});
+    assert.deepEqual(await real.locator('article[data-host-id]').evaluateAll(nodes=>nodes.map(node=>node.dataset.hostId)),[host.id,online.id,busy.id,offline.id],'Returning to Explore restores all approved hosts without duplicates');
     await openProfile();
     await real.getByRole('button',{name:'Message',exact:true}).click();
     assert.equal(await real.evaluate(()=>S.v),'thread','Chat opens the selected conversation');
@@ -390,8 +391,8 @@ async function testHomeVideoCalls(browser, errors, host, home) {
     assert.equal(await real.locator('#home-add-coins').count(),0,'Host Home has no Coin purchase action');
     await real.evaluate(()=>homeNotifications());
     await receive('data.notifications',{items:[{id:'507f1f77bcf86cd799439016',title:'A real update',body:'Welcome back',createdAt:new Date().toISOString(),read:false}],unreadCount:1});
-    await real.getByRole('button',{name:'Filter notifications',exact:true}).click();
-    await real.getByRole('button',{name:'Mark all read',exact:true}).click();
+    assert.equal(await real.getByRole('button',{name:'Filter notifications',exact:true}).count(),0,'The notification header keeps its removed menu hidden');
+    await real.evaluate(()=>homeMarkRead());
     assert.equal(typeof await real.evaluate(()=>window.__sent.filter(m=>m.type==='notifications.readAll').at(-1)?.data.requestId),'number');
     await real.getByRole('button',{name:'Back to home',exact:true}).click();
     await real.evaluate(()=>go('coins'));

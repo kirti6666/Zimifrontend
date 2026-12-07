@@ -94,7 +94,9 @@ keeps it identical to the original Next.js version.
   `ZIMI_CREATOR_LEADERBOARD_ENABLED`. The
   feeds map to the server's `mode`: Following
   = `following`, Explore = `popular` (default), For You = `foryou` (hosts not
-  followed yet), New = `new` (latest hosts first). Under the header, country
+  followed yet), New = `new` (latest host activations first, falling back to
+  account creation). Following, Explore and For You rank highest lifetime gifts
+  plus paid call Coins first, then newest hosts, before pagination. Under the header, country
   chips: Popular and India only for now (`country=India`), hidden on
   Following. The right-aligned coin pill shows the authenticated member's
   balance and opens Add coins directly via its plus button. Show the exact
@@ -139,16 +141,17 @@ keeps it identical to the original Next.js version.
   view per slide and a counted tap (`zaCampaigns` in `web/ads.js`). Sponsored
   cards (banner/video) follow ten hosts (`HOME_AD_AFTER`). A shorter grid keeps
   both below its hosts.
-- Explore normally includes only hosts who explicitly choose Online; the server
-  filters before pagination and keeps Online hosts reachable through background
-  push. Approved staff-created dummy hosts are the deliberate exception: include
-  them in both member and approved-host Explore before their first OTP sign-in.
-  The server reports these hosts as Online while their activity is public. Their
-  classification remains server-only, and calls retain the existing short-ring
-  unavailable behavior. Render the server's actual `online` presence for badges;
-  a saved `onlineForCalls: true` alone never makes an offline app Online. An
-  explicit false remains an Offline override for older payloads. Following and existing
-  chats can include Offline hosts. Members may still
+- Explore includes all approved, active, discoverable hosts regardless of their
+  Online choice, app connection or call availability. Approval, blocks and
+  discovery privacy are filtered on the server before ranking and pagination.
+  Home cards always display Online, including Following, For You and New; this
+  is a Home-only label and must not overwrite `h.on` or `h.available`. Profiles,
+  chats, Search and All Creators retain server presence: a saved
+  `onlineForCalls: true` alone never makes an offline app Online, and an explicit
+  false remains an Offline override for older payloads. Approved staff-created
+  dummy hosts remain visible before their first OTP sign-in; their classification
+  stays server-only and calls retain the existing short-ring unavailable behavior.
+  Members may still
   manually call an approved Offline host from a profile or chat. Approval, blocks
   and Coins remain server checks. New screens read `h.on` for presence and
   `h.available` for call permission; those two values have different meanings.

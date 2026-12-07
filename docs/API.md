@@ -386,7 +386,7 @@ for it (login, call failed).
 | Go online or offline | `PATCH /safety` `{onlineForCalls, allowRequests, showActivity, discoverable}` | Saved safety flags; `onlineForCalls` persists through backgrounding and socket loss and keeps the host callable, but the public Online badge also needs a live app connection |
 | Live Online/Offline for an open profile or chat | `GET /users/presence?ids=a,b` (1-50 ids) | `{items: [{_id, isOnline}]}`; `presence.watch {ids}` selects displayed peers, `presence.peers {ids, items: [{id, online}]}` delivers authenticated snapshots |
 | Show MVPs switch | `PUT /me/settings` | – |
-| Home header feeds | `GET /home?mode=following\|popular\|foryou\|new&page=1`, optional `country` (the India chip sends `country=India`) | Adapter returns `HomeData`. Following lists saved follows, Explore (`popular`) every host, For You the hosts not followed yet, New the latest hosts first; `country` matches the host's country (ignoring case) before pagination |
+| Home header feeds | `GET /home?mode=following\|popular\|foryou\|new&page=1`, optional `country` (the India chip sends `country=India`) | Adapter returns `HomeData`. Following lists saved follows, Explore (`popular`) every approved discoverable host, For You the hosts not followed yet. These feeds rank lifetime gift and paid-call Coins first, then newest hosts. New orders by host activation (account creation fallback). Country, privacy and block filters apply before pagination. Home cards always display Online without changing actual presence/call permission; more hosts load automatically on scroll |
 | Other discovery filters | `GET /home?mode=online` or `mode=instant`, optional `category` and `page` | Adapter returns `HomeData` for the selected discovery filters |
 | Refer a Friend (Settings, Home pop-up, call card) | `GET /referrals/me`, `POST /referrals/apply` `{code}` | `referral.load` → `data.referral` `{code, shareUrl, rewardCoins, friendBonusCoins, applyDays, friendsJoined, friendsRewarded, coinsEarned, appliedCode, canApplyCode}`; `referral.apply {code, requestId}` → `referral.applied` (same summary + `requestId`, then a wallet refresh) or `referral.error {message, requestId, status}`; `referral.share` opens the native share sheet with the code and link |
 | Leaderboard (Home trophy) | `GET /leaderboard/creators?period=daily\|weekly\|monthly&limit=50&includeSamples=true`, optional `page` from 1 to 1000 | `leaderboard.load {period, page?}` → `data.leaderboard {period, page, items, total, sampleItems, sampleTotal}`. `items` ranks eligible creators by confirmed gift Coins received during the UTC calendar period. Each row has `{id, name, avatarUrl, coins, rank}`. Sample rows include `sample: true` and use simulated scores. Both lists use the requested page, which defaults to 1. `data.loading` includes `period` and `page`. Older servers return only ranked creators, so the adapter supplies an empty sample list and zero sample total. |
@@ -470,9 +470,10 @@ bonus illustration; members receive no host earnings policy.
 New reward periods freeze `activityBasis: "paid_video"`: only paid video-call time
 counts toward targets. Existing periods retain their recorded activity basis.
 Initial week 1 begins on the Monday after Host approval; earlier pending call
-rewards carry into that first period. Explore excludes hosts whose explicit
-`onlineForCalls` setting is off. Their existing profile and chat call actions
-remain available, subject to the normal approval, privacy and availability checks.
+rewards carry into that first period. Explore includes approved discoverable hosts
+even when `onlineForCalls` is off or their app is disconnected. Home cards always
+display Online; profiles and chats retain actual presence. Call actions remain
+subject to the normal approval, privacy and availability checks.
 
 `wallet.hostReward.restart` supplies server-calculated eligibility, shortfall,
 threshold, current `periodId`, current-period `pendingDiamonds` and
