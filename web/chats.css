@@ -99,11 +99,9 @@
 .zc-thread-title .zh-verified{color:var(--accent-ink)}
 .zc-thread-title small{font-size:12.5px;color:var(--muted);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;transition:color 160ms ease}
 .zc-thread-title small.is-typing{color:var(--accent-ink);font-weight:600}
-/* Keep city/country out of the narrow name/status column beside the call actions. */
-.zc-thread-location-row{flex:none;display:flex;align-items:center;justify-content:center;gap:5px;min-width:0;padding:0 var(--zc-gutter) 8px;color:var(--muted)}
-.zc-thread-location-row[hidden]{display:none}
-.zc-thread-location-row>svg{flex:none;width:14px;height:14px}
-.zc-thread-location{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12px;line-height:18px}
+/* Typing, location and presence share one stable line; updates never resize the history. */
+#zc-thread-status{height:18px;line-height:18px;flex:none}
+@media(prefers-reduced-motion:reduce){#zc-thread-status{transition:none}}
 .zc-thread-actions{flex:none;display:flex;align-items:center;gap:2px}
 .zc-thread-actions>.zc-thread-video{color:var(--accent-ink)}
 .zc-thread-more{position:relative}
@@ -322,7 +320,6 @@ html:root[data-theme] .zc-thread{background:var(--canvas)}
 :root[data-theme="dark"] .zc-thread.zc-thread-reference{--zc-chat-canvas:color-mix(in srgb,var(--surface) 35%,var(--canvas));--zc-chat-received:color-mix(in srgb,var(--ink) 5%,var(--raised));--zc-chat-pattern-opacity:.08}
 html:root[data-theme] .zc-thread.zc-thread-reference{background:var(--zc-chat-canvas)}
 .zc-thread-reference .zc-thread-header{gap:2px;padding:8px max(6px,calc(50% - 390px)) 8px max(4px,calc(50% - 400px));background:var(--zc-chat-canvas)}
-:root[data-theme-id] .zc-thread-reference button.zb-back{background:transparent;border-color:transparent}
 .zc-thread-reference .zc-thread-person{gap:9px;padding:3px 0}
 .zc-thread-reference .zc-thread-person .zc-avatar{width:36px;height:36px}
 .zc-thread-reference .zc-thread-presence{border-color:var(--zc-chat-canvas)}

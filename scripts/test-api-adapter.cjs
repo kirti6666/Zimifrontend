@@ -503,12 +503,15 @@ const voice = 'data:audio/webm;codecs=opus;base64,' + voiceBytes.toString('base6
   assert.equal((await api.createPost(png,'Hello')).id,'sender-post','Sender photos use the confirmed upload and publication path');finished();
   expect('DELETE','/posts/sender-post',{});await api.deletePost('sender-post');finished();
   expect('POST','/account/deactivate',{deactivated:true},body=>assert.deepEqual(plain(body),{confirmed:true}));await api.deactivateAccount();finished();
-  const connections={items:[{user:{_id:'follower-id',name:'Mira',role:'host',hostStatus:'approved',isVerifiedHost:true,isFollowing:true,canViewProfile:true,avatar:{url:'https://cdn.example.test/mira.jpg'}}}],total:21,page:2,limit:20};
+  const connections={items:[{user:{_id:'follower-id',name:'Mira',role:'host',hostStatus:'approved',isVerifiedHost:true,isFollowing:true,followsYou:true,canFollow:true,canViewProfile:true,avatar:{url:'https://cdn.example.test/mira.jpg'}}}],total:21,page:2,limit:20};
   expect('GET','/users/member-id/followers?page=2&limit=20',connections);
   const followers=await api.relationships('followers',2);
-  assert.equal(followers.users[0].id,'follower-id');assert.equal(followers.users[0].following,true);assert.equal(followers.users[0].canViewProfile,true);assert.equal(followers.page,2);finished();
+  assert.equal(followers.users[0].id,'follower-id');assert.equal(followers.users[0].following,true);assert.equal(followers.users[0].canViewProfile,true);assert.equal(followers.page,2);
+  assert.deepEqual([followers.users[0].canFollow,followers.users[0].followsYou],[true,true],'Rows carry the server’s Follow permission and follow-back state');finished();
   expect('GET','/users/member-id/following?page=1&limit=20',{items:[{user:{_id:'unnamed-id',name:null}}],total:1,page:1,limit:20});
-  const following=await api.relationships('following');assert.equal(following.users[0].name,'BinzoLive user');assert.equal(following.users[0].canViewProfile,false);finished();
+  const following=await api.relationships('following');assert.equal(following.users[0].name,'BinzoLive user');assert.equal(following.users[0].canViewProfile,false);assert.deepEqual([following.users[0].canFollow,following.users[0].followsYou],[false,false],'Missing permissions offer no Follow');finished();
+  expect('GET','/users/other-host/followers?page=1&limit=20',connections);
+  assert.equal((await api.relationships('followers',1,'other-host')).users[0].name,'Mira','Any profile’s followers load by its owner ID');finished();
   for(const invalid of [{...connections,total:-1},{...connections,page:0},{...connections,limit:0},{...connections,items:[{user:{name:'Missing ID'}}]}])assert.throws(()=>adapters.relationshipsFrom(invalid,'followers'),/connections could not be loaded/);
   reset();
   const imageOwner={...user,role:'host',hostStatus:'approved',isVerifiedHost:true,onboardingStatus:'completed',coverKey:'covers/member-id/profile.png',coverUrl:'https://cdn.example.test/profile-cover.png'};
@@ -727,6 +730,24 @@ const voice = 'data:audio/webm;codecs=opus;base64,' + voiceBytes.toString('base6
   assert.equal(chat.lastAutomated, false, 'Ordinary conversation previews are not labeled automated');
   const welcomeChat = adapters.chatsFrom({ items: [{ participants: [{ _id: 'member-id' }, { _id: 'host-id' }], lastMessage: { text: 'Welcome!', automated: true } }] }, 'member-id');
   assert.equal(welcomeChat.chats[0].lastAutomated, true, 'Persisted welcome metadata reaches the inbox');
+  const previewOf = lastMessage => adapters.chatsFrom({ items: [{ _id: 'preview-thread', participants: [{ _id: 'member-id' }, { _id: 'host-id' }],
+    lastMessageAt: '2026-10-13T10:00:00.000Z', lastMessage }] }, 'member-id').chats[0];
+  const selectedPreview = previewOf({ _id: 'visible-before-hidden', senderId: 'host-id', kind: 'text', text: 'Still visible', sequence: 7, createdAt: chatAt });
+  assert.equal(selectedPreview.lastAt, chatAt, 'A selected visible message keeps its own timestamp after the newest message is hidden for me');
+  assert.equal(selectedPreview.time, adapters.timeOf(chatAt)); assert.equal(selectedPreview.lastId, 'visible-before-hidden'); assert.equal(selectedPreview.lastSequence, 7);
+  assert.equal(previewOf({ text: 'Legacy date fallback', createdAt: 'invalid' }).lastAt, '2026-10-13T10:00:00.000Z');
+  for (const [kind, media] of [['image', { image: { url: 'https://media.example.test/photo.jpg' } }], ['voice', { audio: { url: 'https://media.example.test/audio.webm', durationMs: 1800 } }]]) {
+    assert.equal(previewOf({ ...media, text: '', createdAt: chatAt }).lastKind, kind, 'Legacy media payloads classify inbox previews without an explicit kind');
+    const tombstone = { _id: 'deleted-media', senderId: 'member-id', kind, text: '', createdAt: chatAt, deletedAt: '2026-10-13T11:00:00.000Z' };
+    const normalized = adapters.messageFrom(tombstone, 'member-id'), preview = previewOf(tombstone);
+    assert.equal(normalized.kind, kind, 'Deleted media keeps its declared type after the URL has been removed');
+    assert.equal(preview.lastKind, kind); assert.equal(preview.lastDeleted, true); assert.equal(preview.lastDeletedAt, tombstone.deletedAt);
+    assert.equal(preview.lastAt, chatAt, 'Deleting a message does not replace its sent time with its mutation time');
+  }
+  const editedPreview = previewOf({ _id: 'edited-preview', kind: 'text', text: 'Corrected text', createdAt: chatAt, editedAt: '2026-10-13T09:15:00.000Z' });
+  assert.equal(editedPreview.lastEdited, true); assert.equal(editedPreview.lastEditedAt, '2026-10-13T09:15:00.000Z'); assert.equal(editedPreview.last, 'Corrected text');
+  const deletedPreview = previewOf({ text: 'Removed content', deleted: true, kind: 'text', createdAt: chatAt });
+  assert.equal(deletedPreview.lastDeleted, true); assert.equal(deletedPreview.last, '', 'Boolean tombstones cannot leak prior preview text');
   assert.equal(chat.user.role, 'host'); assert.equal(chat.user.online, true); assert.equal(chat.user.verified, true); assert.equal(chat.user.availableForCall, true);
   assert.equal(adapters.hostFrom({ _id: 'pending', role: 'host', hostStatus: 'pending', isVerifiedHost: true }).role, 'sender', 'Role labels require an approved host');
   expect('POST', '/chats/read-all', { updated: 12, readAt: chatAt }, body => assert.deepEqual(plain(body), {}));

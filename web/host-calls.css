@@ -15,7 +15,7 @@
 .hc-preview.is-off .hc-stage>video{display:none}
 .hc-stage-shade{display:none}
 .hc-setup-header{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:58px;padding:9px 2px 8px}
-.hc-setup-header .zb-back,.hc-preview-tools>button{width:36px;height:36px;min-height:36px;border-radius:50%;display:grid;place-items:center;background:var(--surface);background:color-mix(in srgb,var(--surface) 86%,transparent);color:var(--ink);border:1px solid var(--line);backdrop-filter:blur(10px)}
+.hc-preview-tools>button{width:36px;height:36px;min-height:36px;border-radius:50%;display:grid;place-items:center;background:var(--surface);background:color-mix(in srgb,var(--surface) 86%,transparent);color:var(--ink);border:1px solid var(--line);backdrop-filter:blur(10px)}
 .hc-preview-tools{display:flex;gap:8px}
 .hc-preview-tools>button[aria-pressed="true"]{background:var(--ink);color:var(--canvas);border-color:var(--ink)}
 .hc-setup-panels{position:relative;z-index:1;border-radius:16px;background:var(--surface);background:color-mix(in srgb,var(--surface) 88%,transparent);backdrop-filter:blur(14px);border:1px solid var(--line);padding:11px 13px 0}
@@ -70,7 +70,6 @@
 .hc-reference .hc-setup-scroll::-webkit-scrollbar{display:none}
 .hc-reference .hc-setup-header{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;gap:8px;height:44px;min-height:44px;padding:0;flex:none}
 .hc-reference .hc-setup-header h1{margin:0;color:var(--ink);font-size:17px;font-weight:600;line-height:1.25;letter-spacing:-.2px;text-align:center}
-.hc-reference .hc-setup-header>.zb-back{width:44px;height:44px;min-height:44px;background:var(--surface);border-color:var(--line);backdrop-filter:none}
 
 .hc-reference .hc-rate-card{position:relative;display:flex;flex:none;flex-direction:column;gap:0;min-height:104px;padding:12px 14px 10px;background:var(--surface);border:0;color:var(--ink);overflow:hidden;border-radius:18px!important}
 .hc-reference .hc-rate-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}

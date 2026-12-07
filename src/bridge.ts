@@ -127,7 +127,7 @@ export type WebMessage =
   | { type: "profile.load"; data: { id: string; requestId?: number } }
   | { type: "profile.posts.load"; data: { id: string; page?: number; requestId?: number } }
   | { type: "profile.mvps.load"; data: { id: string; period: ProfileMvpPeriod; requestId: number } }
-  | { type: "relationships.load"; data: { kind: RelationshipKind; page?: number; requestId: number } }
+  | { type: "relationships.load"; data: { id?: string; kind: RelationshipKind; page?: number; requestId: number } }
   | { type: "profile.settings.save" | "settings.set"; data: ProfileSettingsPatch & { requestId?: number } }
   | { type: "privacy.save"; data: Partial<Pick<PrivacySettings, "discoverable" | "showActivity">> & { requestId?: number } }
   | { type: "blocked.load"; data: { page?: number } }
@@ -1213,10 +1213,11 @@ export function createBridge(post: (msg: AppMessage) => void) {
   };
   const loadPublicPosts = (id: string, page = 1, requestId?: number) => readResource("publicPosts", () => api.publicPosts(id, page), data => emit({ type: "data.publicPosts", data: { ...data, id, requestId } }), { id, page, requestId });
   const loadProfileMvps = (id: string, period: ProfileMvpPeriod, requestId: number) => readResource("profileMvps", () => api.profileMvps(id, period), data => emit({ type: "data.profileMvps", data: { ...data, requestId } }), { id, period, requestId });
-  const loadRelationships = (kind: RelationshipKind, page: number, requestId: number) => {
-    const id = accountId;
-    if (!id) return Promise.reject(new ApiError("Sign in to view your connections.", 401));
-    return readResource("relationships", () => api.relationships(kind, page), data => emit({ type: "data.relationships", data: { ...data, id, kind, requestId } }), { id, page, requestId });
+  // Any profile's lists may be read; the owner defaults to the signed-in account.
+  const loadRelationships = (kind: RelationshipKind, page: number, requestId: number, ownerId?: string) => {
+    if (!accountId) return Promise.reject(new ApiError("Sign in to view connections.", 401));
+    const id = ownerId || accountId;
+    return readResource("relationships", () => api.relationships(kind, page, id === accountId ? undefined : id), data => emit({ type: "data.relationships", data: { ...data, id, kind, requestId } }), { id, page, requestId });
   };
   const loadBlocked = (page = 1) => readResource("blocked", () => api.blockedUsers(page), data => emit({ type: "data.blocked", data }), { page });
   const deliverProfileSettings = (settings: ProfileSettings) => {
@@ -1795,7 +1796,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
       case "profile.load": return loadPublicProfile(msg.data.id, msg.data.requestId);
       case "profile.posts.load": return loadPublicPosts(msg.data.id, msg.data.page, msg.data.requestId);
       case "profile.mvps.load": return loadProfileMvps(msg.data.id, msg.data.period, msg.data.requestId);
-      case "relationships.load": return loadRelationships(msg.data.kind, msg.data.page ?? 1, msg.data.requestId);
+      case "relationships.load": return loadRelationships(msg.data.kind, msg.data.page ?? 1, msg.data.requestId, msg.data.id);
       case "blocked.load": return loadBlocked(msg.data.page);
       case "rtc.config": { const data = await api.rtcConfig(); if (current(version)) emit({ type: "rtc.config", data }); return; }
       case "beauty.auth": {

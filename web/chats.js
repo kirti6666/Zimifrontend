@@ -127,7 +127,7 @@ function zcRows(){const q=Chats.query.trim().toLowerCase();let rows=Chats.rows.f
 });return rows.sort((a,b)=>Chats.sort==='name'?a.user.name.localeCompare(b.user.name):Chats.sort==='unread'&&(a.unread||b.unread)?b.unread-a.unread:(Date.parse(b.lastAt)||0)-(Date.parse(a.lastAt)||0))}
 function zcTabs(){const tabs=[['all','All'],['unread','Unread'],['calls','Calls'],['missed','Missed calls']];return `<div class="zc-tabs" role="tablist" aria-label="Conversation categories">${tabs.map(([key,label])=>`<button role="tab" aria-selected="${Chats.filter===key}" class="${Chats.filter===key?'selected':''}" onclick="zcSetFilter('${key}')">${label}</button>`).join('')}</div>`}
 function zcSetFilter(value){Chats.filter=value;r()}
-function zcRow(c){const h=zcPerson(c),bot=DEMO&&c.bot;return `<button data-conversation-peer="${domId(h.id)}" class="zc-row rowlink ${c.unread?'zc-unread':''}" onclick="${bot?'homeNotifications()':`zcOpen('${domId(h.id)}')`}" aria-label="${esc(h.n)}${c.unread?', '+c.unread+' unread messages':''}"><span class="zc-avatar-wrap">${bot?`<span class="zc-avatar zc-bot">${ci('robot',30)}</span><span class="zc-bot-label">BOT</span>`:zcPhoto(h)+`<i data-presence-peer="${domId(h.id)}" class="zc-presence ${h.on?'online':''}" aria-label="${h.on?'Online':'Offline'}" ${h.presenceKnown===false?'hidden':''}></i>`}</span><span class="zc-row-body"><span class="zc-row-heading"><span class="zc-name">${esc(h.n)}${bot?' '+hi('shield',17):''}</span><time datetime="${esc(c.lastAt||'')}">${esc(zcTime(c))}</time></span><span class="zc-row-preview"><span class="zc-message ${c.lastKind==='gift'?'zc-gift-message':''}">${c.lastKind==='gift'?hi('gift',17):c.lastKind==='voice'?hi('mic',17):c.lastKind==='image'?ci('image',17):c.lastKind==='call'?hi('ph',17):c.lastMine?ci(c.lastStatus==='read'?'checks':'check',17):''}<span>${c.lastDeleted?'Message deleted':escChat(c.last||(c.lastKind==='image'?'Photo':c.lastKind==='voice'?'Voice message':'Start a conversation'))}</span></span>${c.unread?`<span class="zc-unread-count">${c.unread>99?'99+':n(c.unread)}</span>`:''}</span></span></button>`}
+function zcRow(c){const h=zcPerson(c),bot=DEMO&&c.bot;return `<button data-conversation-peer="${domId(h.id)}" class="zc-row rowlink ${c.unread?'zc-unread':''}" onclick="${bot?'homeNotifications()':`zcOpen('${domId(h.id)}')`}" aria-label="${esc(h.n)}${c.unread?', '+c.unread+' unread messages':''}"><span class="zc-avatar-wrap">${bot?`<span class="zc-avatar zc-bot">${ci('robot',30)}</span><span class="zc-bot-label">BOT</span>`:zcPhoto(h)+`<i data-presence-peer="${domId(h.id)}" class="zc-presence ${h.on?'online':''}" aria-label="${h.on?'Online':'Offline'}" ${h.presenceKnown===false?'hidden':''}></i>`}</span><span class="zc-row-body"><span class="zc-row-heading"><span class="zc-name">${esc(h.n)}${bot?' '+hi('shield',17):''}</span><time datetime="${esc(c.lastAt||'')}">${esc(zcTime(c))}</time></span><span class="zc-row-preview"><span class="zc-message ${c.lastKind==='gift'?'zc-gift-message':''}">${c.lastKind==='gift'?hi('gift',17):c.lastKind==='voice'?hi('mic',17):c.lastKind==='image'?ci('image',17):c.lastKind==='call'?hi('ph',17):c.lastMine?ci(c.lastStatus==='read'?'checks':'check',17):''}<span>${c.lastDeleted?'Message deleted':escChat(c.last||({image:'Photo',voice:'Voice message',gift:'Gift',call:'Call',system:'Message'})[c.lastKind]||(c.lastId?'Message':'Start a conversation'))}</span></span>${c.unread?`<span class="zc-unread-count">${c.unread>99?'99+':n(c.unread)}</span>`:''}</span></span></button>`}
 function zcSkeleton(more=false){return `<div class="zc-inbox-skeleton" role="status" aria-label="${more?'Loading more conversations':'Loading conversations'}" aria-busy="true"><div aria-hidden="true">${Array.from({length:more?3:6},()=>`<div class="zc-row zc-skeleton-row"><span class="zh-skeleton-shape zc-avatar"></span><span class="zc-row-body"><span class="zc-row-heading">${skeletonLine('60%',17)}${skeletonLine('36px',10)}</span>${skeletonLine('90%',12)}</span></div>`).join('')}</div></div>`}
 /* Calls and Missed calls are call history, not conversations. Their rows share the chat
    row geometry: a row opens the other person's profile; a missed call adds Call back. */
@@ -209,15 +209,33 @@ const chatsAfterRender=window.ZimiHome.afterRender;
 window.ZimiHome.afterRender=()=>{chatsAfterRender();zcRefreshSeenClock();ZcInboxInfinite.attach();const dialog=document.querySelector('.zc-dialog');if(dialog&&!dialog.contains(document.activeElement))(dialog.querySelector('input[type="text"],input:not([type]),button'))?.focus({preventScroll:true})};
 document.addEventListener('keydown',event=>{if(!Chats.composeOpen&&!Chats.filtersOpen)return;if(event.key==='Escape'){event.preventDefault();zcCloseDialogs();return}if(event.key==='Tab'){const nodes=[...document.querySelectorAll('.zc-dialog button:not(:disabled),.zc-dialog input,.zc-dialog select')],first=nodes[0],last=nodes.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus()}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus()}}});
 function zcLastCompare(a,b){return ZimiChatOrder.compare({id:a.lastId,sequence:a.lastSequence,orderAfterSequence:a.lastOrderAfterSequence,kind:a.lastKind,at:a.lastAt},{id:b.lastId,sequence:b.lastSequence,orderAfterSequence:b.lastOrderAfterSequence,kind:b.lastKind,at:b.lastAt})}
-function zcAdvanceSummary(peer,message,mine=false){
- const row=Chats.rows.find(c=>String(c.user.id)===String(peer));if(!row)return true;
- if(message.id&&Chats.messageIds.has(String(message.id)))return false;
- if(message.id){Chats.messageIds.add(String(message.id));if(Chats.messageIds.size>1000)Chats.messageIds.delete(Chats.messageIds.values().next().value)}
- const next={lastId:message.id,lastSequence:message.sequence,lastOrderAfterSequence:message.orderAfterSequence,lastAt:message.createdAt||message.at||''};
- if(zcLastCompare(next,row)<0)return false;
- Object.assign(row,next,{last:message.kind==='gift'?'Gift: '+(message.gift?.name||'Gift'):message.text||'',lastKind:message.kind||'text',lastMine:mine,lastAutomated:message.automated===true,lastDeleted:!!message.deleted,lastStatus:message.status||'sent'});
- if(!mine&&!zcViewingThread(peer)){if(!row.unread)Chats.unreadConversations++;row.unread++;Chats.unreadCount++}
- return true;
+const zcSummaryKeys=['last','lastKind','lastId','lastSequence','lastOrderAfterSequence','lastAt','time','lastMine','lastAutomated','lastDeleted','lastDeletedAt','lastEdited','lastEditedAt','lastStatus'];
+function zcCopySummary(target,source){for(const key of zcSummaryKeys){if(source[key]!==undefined)target[key]=source[key];else delete target[key]}return target}
+function zcMergeSummary(old,next){
+ if(Chats.hidden.has(String(next.lastId)))return zcCopySummary(next,old&&!Chats.hidden.has(String(old.lastId))?old:{});
+ if(!old||Chats.hidden.has(String(old.lastId)))return next;
+ const same=old.lastId&&String(old.lastId)===String(next.lastId);
+ // Message identity and content revisions are separate: an edit/delete changes
+ // the preview without moving it or counting another unread message.
+ if(same){
+  const stale=!next.lastDeleted&&(old.lastDeleted||old.lastEdited&&!next.lastEdited||old.lastEditedAt&&next.lastEditedAt&&Date.parse(old.lastEditedAt)>Date.parse(next.lastEditedAt));
+  if(stale)zcCopySummary(next,old);else for(const key of zcSummaryKeys)if(next[key]===undefined&&old[key]!==undefined)next[key]=old[key];
+  if(old.lastStatus==='read')next.lastStatus='read';
+ }else if(zcLastCompare(old,next)>0)zcCopySummary(next,old);
+ return next;
+}
+function zcAdvanceSummary(peer,message,mine=false,countUnread=true){
+ const id=message.id&&String(message.id);if(id&&Chats.hidden.has(id))return false;
+ const seen=id&&Chats.messageIds.has(id);
+ if(id){Chats.messageIds.add(id);if(Chats.messageIds.size>1000)Chats.messageIds.delete(Chats.messageIds.values().next().value)}
+ const row=Chats.rows.find(c=>String(c.user.id)===String(peer));if(!row)return !seen&&countUnread;
+ const same=id&&id===String(row.lastId),kind=message.kind||(message.gift?'gift':message.imageUrl?'image':message.audioUrl?'voice':same?row.lastKind:'text')||'text';
+ const next={lastId:message.id,lastSequence:message.sequence,lastOrderAfterSequence:message.orderAfterSequence,lastAt:message.createdAt||message.at||undefined,last:kind==='gift'&&message.gift?.name?'Gift: '+message.gift.name:message.text||'',lastKind:kind,lastMine:mine,lastAutomated:message.automated===true,lastDeleted:message.deleted===true||!!message.deletedAt,lastDeletedAt:message.deletedAt,lastEdited:message.edited===true||!!message.editedAt,lastEditedAt:message.editedAt,lastStatus:message.status||'sent'};
+ if(!same&&!Chats.hidden.has(String(row.lastId))&&zcLastCompare(next,row)<0)return false;
+ zcCopySummary(row,zcMergeSummary(row,next));
+ const fresh=!seen&&!same&&countUnread;
+ if(fresh&&!mine&&!zcViewingThread(peer)){if(!row.unread)Chats.unreadConversations++;row.unread=(row.unread||0)+1;Chats.unreadCount++}
+ return !!fresh;
 }
 Native.on('data.chats',d=>{
  const page=d.page||1;
@@ -226,7 +244,7 @@ Native.on('data.chats',d=>{
  if(page>1&&(page!==Chats.page+1||Chats.requestPage&&Chats.requestPage!==page))return;
  if(d.official)window.ZimiOfficialChat?.updateSummary(d.official);
  const previous=new Map(Chats.rows.map(row=>[row.user.id,row])),incoming=new Map();
- for(const c of d.chats||[]){if(!c.user?.id)continue;const next={...c,user:{...c.user},unread:Math.max(0,Number(c.unread)||0)},old=previous.get(c.user.id);if(old&&zcLastCompare(old,next)>0){for(const key of ['last','lastKind','lastId','lastSequence','lastOrderAfterSequence','lastAt','time','lastMine','lastAutomated','lastDeleted','lastStatus'])if(old[key]!==undefined)next[key]=old[key]}incoming.set(c.user.id,next)}
+ for(const c of d.chats||[]){if(!c.user?.id)continue;const next={...c,user:{...c.user},unread:Math.max(0,Number(c.unread)||0)};zcMergeSummary(previous.get(c.user.id),next);incoming.set(c.user.id,next)}
  const merged=page>1?new Map([...previous,...incoming]):incoming,growing=page===1?incoming.size>0:merged.size>previous.size;
  Chats.rows=[...merged.values()];Chats.page=page;Chats.total=d.total??Chats.rows.length;
  Chats.paginationStopped=page===1?!incoming.size:Chats.paginationStopped||!growing;
@@ -281,7 +299,7 @@ function zcTimelineStamp(message,previous,dayChanged){
  const day=dayChanged?zcDay(value):'',label=[day,clock].filter(Boolean).join(' \u00b7 '),classes=`zc-thread-time${dayChanged?' zc-thread-day':''}`;
  return `<div class="${classes}"><time${value?` datetime="${esc(value)}"`:''}>${esc(label)}</time></div>`;
 }
-function zcServerMessage(m){return {id:m.id,mine:!!m.mine,text:String(m.text??''),time:m.time||'',at:m.createdAt||m.at||'',status:m.mine&&zcSeenIds.has(String(m.id))?'read':m.status,readAt:zcReadMoment(m.readAt,m.mine&&zcSeenIds.get(String(m.id))),inCall:m.inCall===true,sequence:m.sequence,clientId:m.clientId,automated:m.automated===true,edited:m.edited===true,editedAt:m.editedAt,deleted:m.deleted===true,deletedAt:m.deletedAt,reply:m.reply||null,local:false,...(m.kind==='gift'&&m.gift?{kind:'gift',legacyGift:false,gift:{...m.gift},orderAfterSequence:m.orderAfterSequence}:{}),...(m.kind==='image'&&m.imageUrl?{kind:'image',imageUrl:String(m.imageUrl)}:{}),...(m.kind==='voice'&&m.audioUrl?{kind:'voice',audioUrl:String(m.audioUrl),durationMs:m.durationMs}:{})}}
+function zcServerMessage(m){return {id:m.id,mine:!!m.mine,text:String(m.text??''),time:m.time||'',at:m.createdAt||m.at||'',status:m.mine&&zcSeenIds.has(String(m.id))?'read':m.status,readAt:zcReadMoment(m.readAt,m.mine&&zcSeenIds.get(String(m.id))),inCall:m.inCall===true,sequence:m.sequence,clientId:m.clientId,automated:m.automated===true,edited:m.edited===true,editedAt:m.editedAt,deleted:m.deleted===true,deletedAt:m.deletedAt,reply:m.reply||null,local:false,...(m.kind?{kind:m.kind}:{}),...(m.kind==='gift'&&m.gift?{kind:'gift',legacyGift:false,gift:{...m.gift},orderAfterSequence:m.orderAfterSequence}:{}),...(m.kind==='image'&&m.imageUrl?{kind:'image',imageUrl:String(m.imageUrl)}:{}),...(m.kind==='voice'&&m.audioUrl?{kind:'voice',audioUrl:String(m.audioUrl),durationMs:m.durationMs}:{})}}
 function zcThreadMessages(d){for(const id of d.hiddenIds||[])Chats.hidden.add(String(id));const rows=(d.messages||[]).map(zcServerMessage),gifts=Chats.gifts[String(d.with)]||[];for(const gift of gifts)if(!Number.isSafeInteger(gift.sequence)&&!Number.isSafeInteger(gift.orderAfterSequence)){const before=rows.filter(row=>Number.isSafeInteger(row.sequence)&&(Date.parse(row.at)||0)<=(Date.parse(gift.at)||0));if(before.length)gift.orderAfterSequence=Math.max(...before.map(row=>row.sequence))}return ZimiChatOrder.merge((S.msgs||[]).filter(row=>row.id||row.local||row.kind==='gift'),[...rows,...gifts],Chats.hidden)}
 function zcIncomingMessage(d){
  if(S.v!=='thread'||S.h!==String(d.from))return false;
@@ -291,6 +309,7 @@ function zcIncomingMessage(d){
  S.msgs=ZimiChatOrder.merge(S.msgs,[zcServerMessage({...d,mine:false})],Chats.hidden);paint();return true;
 }
 function zcConfirmMessage(d,kind){
+ if(d.id){zcAdvanceSummary(d.to,{...d,kind,status:zcSeenIds.has(String(d.id))?'read':'sent'},true);if(S.v==='chats')zcPaintList()}
  if(S.v!=='thread'||S.h!==String(d.to))return;
  const local=S.msgs.find(m=>m.local&&(d.clientId?m.clientId===d.clientId:kind==='image'?m.kind==='image'&&m.status==='sending':m.mine&&m.kind!=='image'&&m.kind!=='voice'&&m.text===d.sent&&m.status!=='failed'));
  const existing=d.id&&S.msgs.find(m=>!m.local&&String(m.id)===String(d.id));
@@ -308,16 +327,24 @@ function zcThreadPerson(){
  if(!row){const profile=typeof Zu!=='undefined'&&Zu.id===S.h&&Zu.profile?.id===S.h?Zu.profile:PEOPLE[S.h],city=profile?.city??profile?.c??'';return zcPresencePerson({...base,city,c:city,country:profile?.country??''})}
  const p=zcPerson(row);return {...p,city:row.user.city||'',c:row.user.city||'',country:row.user.country||'',rate:base.rate||p.rate,stream:base.stream||null,viewers:base.viewers||0};
 }
-function zcThreadStatus(h){return [h.presenceKnown===false?'':h.stream?'In live room':h.on?'Online':'Offline',!isHostWallet()&&h.rate>0?n(h.rate)+' coins/min':''].filter(Boolean).join(' · ')}
+function zcThreadStatus(h){return personLocation(h)||[h.presenceKnown===false?'':h.stream?'In live room':h.on?'Online':'Offline',!isHostWallet()&&h.rate>0?n(h.rate)+' coins/min':''].filter(Boolean).join(' · ')}
 function zcPeerTypingActive(peer=S.h){return !!peer&&String(Chats.typingPeer)===String(peer)&&Chats.typingUntil>Date.now()}
 function zcThreadStatusText(h){return zcPeerTypingActive(h.id)?'Typing…':zcThreadStatus(h)}
 function zcTypingMarkup(h){return `<div id="zc-typing-indicator" class="zc-typing-row" role="status" aria-live="polite" aria-label="${esc(first(h.n))} is typing" ${!zcPeerTypingActive(h.id)?'hidden':''}><span class="zc-typing-avatar" aria-hidden="true">${zcPhoto(h)}</span><span class="zc-typing-bubble" aria-hidden="true"><i></i><i></i><i></i></span></div>`}
-function zcPaintPeerStatus(){const status=document.getElementById('zc-thread-status');if(!status||S.v!=='thread')return;const peer=zcThreadPerson();zcPaintPeerLocation(peer);const active=zcPeerTypingActive(),text=active?'Typing…':zcThreadStatus(peer);status.classList.toggle('is-typing',active);if(status.textContent!==text)status.textContent=text;const indicator=document.getElementById('zc-typing-indicator'),history=document.getElementById('tf');if(indicator&&indicator.hidden===active){const atEnd=history&&history.scrollHeight-history.scrollTop-history.clientHeight<80;indicator.hidden=!active;if(atEnd)history.scrollTop=history.scrollHeight}}
+function zcPaintPeerStatus(){
+ const status=document.getElementById('zc-thread-status');if(!status||S.v!=='thread')return;
+ const peer=zcThreadPerson(),active=zcPeerTypingActive(peer.id),text=zcThreadStatusText(peer);
+ status.classList.toggle('is-typing',active);status.title=text;
+ if(status.textContent!==text){
+  status.getAnimations?.().forEach(animation=>animation.cancel());status.textContent=text;
+  if(!matchMedia('(prefers-reduced-motion: reduce)').matches)status.animate?.([{opacity:.2},{opacity:1}],{duration:160,easing:'ease-out'});
+ }
+ const indicator=document.getElementById('zc-typing-indicator'),history=document.getElementById('tf');
+ if(indicator&&indicator.hidden===active){const atEnd=history&&history.scrollHeight-history.scrollTop-history.clientHeight<80;indicator.hidden=!active;if(atEnd)history.scrollTop=history.scrollHeight}
+}
 function zcClearPeerTyping(peer='',repaint=true){if(peer&&String(Chats.typingPeer)!==String(peer))return;const changed=!!Chats.typingPeer;zcTypingInVersion++;clearTimeout(zcTypingInTimer);zcTypingInTimer=null;Chats.typingPeer='';Chats.typingUntil=0;if(changed&&repaint)zcPaintPeerStatus()}
 function zcReceivePeerTyping(d){const peer=String(d.from||'');if(DEMO||!zcViewingThread(peer))return;if(!d.typing){zcClearPeerTyping(peer);return}const until=Date.parse(d.expiresAt||'');if(!Number.isFinite(until)||until<=Date.now()){zcClearPeerTyping(peer);return}Chats.typingPeer=peer;Chats.typingUntil=until;const version=++zcTypingInVersion;clearTimeout(zcTypingInTimer);zcTypingInTimer=setTimeout(()=>{if(version===zcTypingInVersion&&Chats.typingPeer===peer){Chats.typingPeer='';Chats.typingUntil=0;zcPaintPeerStatus()}},Math.max(0,until-Date.now())+40);zcPaintPeerStatus()}
-function zcPaintPeerLocation(h=zcThreadPerson()){const node=document.getElementById('zc-thread-location');if(!node)return;const location=personLocation(h);if(node.textContent!==location)node.textContent=location;node.closest('.zc-thread-location-row').hidden=!location;node.title=location;node.setAttribute('aria-label',location?'Location: '+location:'')}
-function zcThreadLocation(h){const location=personLocation(h);return `<div class="zc-thread-location-row" ${location?'':'hidden'}>${zi('location',14)}<span id="zc-thread-location" class="zc-thread-location" title="${esc(location)}" aria-label="${location?'Location: '+esc(location):''}">${esc(location)}</span></div>`}
-function zcThreadHeader(h){const id=domId(h.id),member=!isHostWallet(),typing=zcPeerTypingActive(h.id);return `<header class="zc-thread-header">${backButton("go('chats')",{slot:"zc-thread-back"})}<button class="zc-thread-person" onclick="go('host','${id}')" aria-label="Open ${esc(h.n)} profile"><span class="zc-avatar-wrap">${zcPhoto(h)}<i class="zc-thread-presence ${h.on?'online':''}" aria-label="${h.on?'Online':'Offline'}" ${h.presenceKnown===false?'hidden':''}></i></span><span class="zc-thread-title"><b><span>${esc(h.n)}</span>${homeVerified(h)}</b><small id="zc-thread-status" class="${typing?'is-typing':''}" role="status" aria-live="polite" aria-atomic="true">${esc(zcThreadStatusText(h))}</small></span></button><div class="zc-thread-actions">${member?`<button aria-label="Voice call" onclick="homeCall('${id}',true)">${hi('ph',22)}</button><button class="zc-thread-video" aria-label="Video call" onclick="homeCall('${id}')">${hi('vid',22)}</button>`:isApprovedHost()&&zcPeerIsMember(h)?zcHostCallButtons(h):''}<div class="zc-thread-more"><button aria-label="More options" aria-haspopup="menu" aria-expanded="false" onclick="zcThreadMenu()">${ci('more',22)}</button><div class="zc-thread-menu" role="menu" hidden><button role="menuitem" onclick="go('host','${id}')">${hi('user',18)} View profile</button>${member?`<button role="menuitem" onclick="zcThreadMenu(false);homeGifts('${id}')">${hi('gift',18)} Send a gift</button>`:''}${h.stream?`<button role="menuitem" onclick="homeOpen('${id}')">${hi('broadcast',18)} Join live stream</button>`:''}</div></div></div></header>`}
+function zcThreadHeader(h){const id=domId(h.id),member=!isHostWallet(),typing=zcPeerTypingActive(h.id);return `<header class="zc-thread-header">${backButton("go('chats')",{slot:"zc-thread-back"})}<button class="zc-thread-person" onclick="go('host','${id}')" aria-label="Open ${esc(h.n)} profile"><span class="zc-avatar-wrap">${zcPhoto(h)}<i class="zc-thread-presence ${h.on?'online':''}" aria-label="${h.on?'Online':'Offline'}" ${h.presenceKnown===false?'hidden':''}></i></span><span class="zc-thread-title"><b><span>${esc(h.n)}</span>${homeVerified(h)}</b><small id="zc-thread-status" class="${typing?'is-typing':''}" title="${esc(zcThreadStatusText(h))}" role="status" aria-live="polite" aria-atomic="true">${esc(zcThreadStatusText(h))}</small></span></button><div class="zc-thread-actions">${member?`<button aria-label="Voice call" onclick="homeCall('${id}',true)">${hi('ph',22)}</button><button class="zc-thread-video" aria-label="Video call" onclick="homeCall('${id}')">${hi('vid',22)}</button>`:isApprovedHost()&&zcPeerIsMember(h)?zcHostCallButtons(h):''}<div class="zc-thread-more"><button aria-label="More options" aria-haspopup="menu" aria-expanded="false" onclick="zcThreadMenu()">${ci('more',22)}</button><div class="zc-thread-menu" role="menu" hidden><button role="menuitem" onclick="go('host','${id}')">${hi('user',18)} View profile</button>${member?`<button role="menuitem" onclick="zcThreadMenu(false);homeGifts('${id}')">${hi('gift',18)} Send a gift</button>`:''}${h.stream?`<button role="menuitem" onclick="homeOpen('${id}')">${hi('broadcast',18)} Join live stream</button>`:''}</div></div></div></header>`}
 /* A host may call a member at any time, by voice or video. */
 function zcPeerIsMember(h){return h?.serverRole==='user'||(!!h&&!h.verified&&h.role!=='host'&&h.serverRole!=='host')}
 function zcHostCallButtons(h){const id=domId(h.id);return `<button id="zc-host-voice" aria-label="Voice call" onclick="zcHostCall('${id}',true)">${hi('ph',22)}</button><button id="zc-host-video" class="zc-thread-video" aria-label="Video call" onclick="zcHostCall('${id}',false)">${hi('vid',22)}</button>`}
@@ -428,7 +455,7 @@ function zcResizeComposer(){
 function zcUpdateComposer(){zcResizeComposer();const button=document.querySelector('.zc-composer-send');if(!button)return;const send=!!document.getElementById('ti')?.value.trim()||!!Chats.editing,label=send?'Send message':'Record voice message';if(button.getAttribute('aria-label')!==label){button.setAttribute('aria-label',label);button.innerHTML=ci(send?'send':'mic',22)}button.classList.toggle('is-mic',!send);button.disabled=!!zcThreadBlocked()}
 window.addEventListener('resize',()=>{if(S.v==='thread')zcResizeComposer()});
 function zcComposerAction(){if(document.getElementById('ti')?.value.trim()||Chats.editing)zcThreadSend();else{zcTypingStop();window.ZimiChatVoice?.start()}}
-function zcThread(){if(Chats.contextPeer!==S.h){Chats.reply=null;Chats.editing=null;Chats.menu='';Chats.contextPeer=S.h;zcNewMessages=0}const h=zcThreadPerson();return `<div class="zc-thread zc-thread-reference">${zcThreadHeader(h)}${zcThreadLocation(h)}${zcThreadLive(h)}<div class="zc-history"><div class="zc-thread-scroll" id="tf" onscroll="zcHistoryScroll()"></div><button class="zc-jump-latest" type="button" hidden onclick="zcJumpLatest()">${ci('chev',16)}<span>New messages</span></button></div><div class="fx" id="fl"></div><div id="zc-thread-gifts" class="zc-thread-gifts">${zcThreadGifts(h)}</div>${zcThreadComposer(h)}<div id="zc-menu-root"></div></div>${homeGiftSheet()}`}
+function zcThread(){if(Chats.contextPeer!==S.h){Chats.reply=null;Chats.editing=null;Chats.menu='';Chats.contextPeer=S.h;zcNewMessages=0}const h=zcThreadPerson();return `<div class="zc-thread zc-thread-reference">${zcThreadHeader(h)}${zcThreadLive(h)}<div class="zc-history"><div class="zc-thread-scroll" id="tf" onscroll="zcHistoryScroll()"></div><button class="zc-jump-latest" type="button" hidden onclick="zcJumpLatest()">${ci('chev',16)}<span>New messages</span></button></div><div class="fx" id="fl"></div><div id="zc-thread-gifts" class="zc-thread-gifts">${zcThreadGifts(h)}</div>${zcThreadComposer(h)}<div id="zc-menu-root"></div></div>${homeGiftSheet()}`}
 function zcUpdateSendControls(){const reason=zcThreadBlocked();document.querySelectorAll("[data-chat-send],.zc-gift-button").forEach(button=>{const browse=button.classList.contains('zc-gift-button')&&zcCanBrowseGifts(zcThreadPerson());button.disabled=!browse&&!!reason;button.title=browse?'':reason});document.querySelectorAll('.zc-gift-strip>button').forEach(button=>{const sending=!!Home.giftBusy&&Home.giftAttempt?.to===S.h&&Home.giftAttempt?.gift===button.dataset.quickGift;button.disabled=!!reason||Home.giftBusy;button.title=reason;button.classList.toggle('is-sending',sending);button.setAttribute('aria-busy',String(sending))});zcUpdateComposer();const status=document.getElementById("zc-send-status");if(status){status.hidden=!reason;status.textContent=reason}}
 function zcPaintJump(){const button=document.querySelector('.zc-jump-latest');if(!button)return;button.hidden=!zcNewMessages;button.querySelector('span').textContent=zcNewMessages===1?'New message':`${zcNewMessages} new messages`}
 function zcHistoryScroll(){const history=document.getElementById('tf');if(history&&history.scrollHeight-history.scrollTop-history.clientHeight<80){zcNewMessages=0;zcPaintJump()}zcScheduleRead()}
@@ -482,7 +509,8 @@ function zcThreadGift(to,gift,receipt={}){
  if(receipt.message?.kind==='gift'&&receipt.message.gift){
   const m=zcServerMessage({...receipt.message,mine:true});
   Chats.gifts[target]=ZimiChatOrder.merge(rows,[m],Chats.hidden);
-  if(S.v==='thread'&&S.h===target){S.msgs=ZimiChatOrder.merge(S.msgs,[m],Chats.hidden);zcAdvanceSummary(target,m,true);paint()}
+  zcAdvanceSummary(target,m,true);if(S.v==='chats')zcPaintList();
+  if(S.v==='thread'&&S.h===target){S.msgs=ZimiChatOrder.merge(S.msgs,[m],Chats.hidden);paint()}
   window.ZimiChatGifts?.accept(target,m,receipt);
   return;
  }
@@ -491,6 +519,8 @@ function zcThreadGift(to,gift,receipt={}){
  const m={id:'gift-'+(identity||crypto.randomUUID()),giftReceipt:identity?String(identity):'',kind:'gift',legacyGift:true,mine:true,at:receipt.createdAt||new Date().toISOString(),status:'sent',gift:{giftId:gift.id,name:gift.name,emoji:gift.emoji||'',mediaUrl:gift.mediaUrl||'',...(gift.coverUrl?{coverUrl:gift.coverUrl}:{}),durationMs:gift.durationMs,transferId:receipt.id||receipt.transactionId||'',coins:Number.isSafeInteger(receipt.coins)?receipt.coins:gift.coins,quantity:1}};
  rows.push(m);
  if(S.v==='thread'&&S.h===target){const sequences=S.msgs.filter(row=>Number.isSafeInteger(row.sequence)).map(row=>row.sequence);if(sequences.length)m.orderAfterSequence=Math.max(...sequences);S.msgs=ZimiChatOrder.merge(S.msgs,[m],Chats.hidden);paint()}
+ const last=Chats.rows.find(row=>String(row.user.id)===target);if(m.orderAfterSequence===undefined&&last&&(Date.parse(m.at)||0)>=(Date.parse(last.lastAt)||0))m.orderAfterSequence=last.lastSequence??last.lastOrderAfterSequence;
+ zcAdvanceSummary(target,m,true);if(S.v==='chats')zcPaintList();
  window.ZimiChatGifts?.accept(target,m,receipt);
 }
 function zcThreadMenu(open){const menu=document.querySelector('.zc-thread-menu'),button=document.querySelector('.zc-thread-more>button');if(!menu||!button)return;const show=open??menu.hidden;menu.hidden=!show;button.setAttribute('aria-expanded',String(show));if(show)menu.querySelector('button')?.focus()}
@@ -565,9 +595,10 @@ async function zcSendPhoto(input){
  }catch(error){if(current())appNotice(error.message)}
 }
 Native.on('chat.photoSent',d=>zcConfirmMessage(d,'image'));
+Native.on('chat.voiceSent',d=>{if(d.message){zcAdvanceSummary(d.to,d.message,true);if(S.v==='chats')zcPaintList()}});
 /* An edit or a delete for everyone, from either person or another device. */
-Native.on('chat.updated',d=>{const u=d.message;if(!u||S.v!=='thread'||S.h!==String(d.with))return;S.msgs=ZimiChatOrder.merge(S.msgs,[zcServerMessage(u)],Chats.hidden);zcAdvanceSummary(d.with,u,!!u.mine);zcRefreshReplies(zcFind(u.id)||u);if(u.deleted&&String(Chats.menu)===String(u.id)){Chats.menu='';zcPaintMenu()}paint()});
-Native.on('chat.removed',d=>{Chats.hidden.add(String(d.id));const before=S.msgs.length;S.msgs=S.msgs.filter(x=>String(x.id)!==String(d.id));if(String(Chats.reply?.id)===String(d.id)||String(Chats.editing?.id)===String(d.id))zcClearContext();if(String(Chats.menu)===String(d.id)){Chats.menu='';zcPaintMenu()}if(S.msgs.length!==before)paint()});
+Native.on('chat.updated',d=>{const u=d.message;if(!u)return;zcAdvanceSummary(d.with,u,!!u.mine,false);if(S.v==='chats')zcPaintList();if(S.v!=='thread'||S.h!==String(d.with))return;S.msgs=ZimiChatOrder.merge(S.msgs,[zcServerMessage(u)],Chats.hidden);zcRefreshReplies(zcFind(u.id)||u);if(u.deleted&&String(Chats.menu)===String(u.id)){Chats.menu='';zcPaintMenu()}paint()});
+Native.on('chat.removed',d=>{Chats.hidden.add(String(d.id));const before=S.msgs.length;S.msgs=S.msgs.filter(x=>String(x.id)!==String(d.id));for(const row of Chats.rows)if(String(row.lastId)===String(d.id)){const previous=S.v==='thread'&&String(S.h)===String(row.user.id)?[...S.msgs].filter(m=>!m.local&&!Chats.hidden.has(String(m.id))).sort(ZimiChatOrder.compare).at(-1):null;zcCopySummary(row,{});if(previous)zcAdvanceSummary(row.user.id,previous,!!previous.mine,false)}if(S.v==='chats')zcPaintList();if(String(Chats.reply?.id)===String(d.id)||String(Chats.editing?.id)===String(d.id))zcClearContext();if(String(Chats.menu)===String(d.id)){Chats.menu='';zcPaintMenu()}if(S.msgs.length!==before)paint()});
 Native.on('chat.typing',zcReceivePeerTyping);
 Native.on('chat.read',d=>{
  if(DEMO)return;
@@ -584,7 +615,7 @@ Native.on('chat.read',d=>{
  if(changed)zcPaintSeen();
 });
 /* The server hid a phone number or abusive word: show the sender exactly what was delivered. */
-Native.on('chat.sent',d=>{const changed=d.text!==d.sent;if(d.inCall){const m=changed&&[...S.rmsgs].reverse().find(x=>x[0]==='me'&&x[2]===d.sent);if(m){m[2]=d.text;paintFeed()}}else zcConfirmMessage(d,'text');if(changed)appNotice('Phone numbers and abusive words are hidden in chat.')});
+Native.on('chat.sent',d=>{const changed=d.text!==d.sent;if(d.inCall){zcAdvanceSummary(d.to,{...d,kind:'text'},true);if(S.v==='chats')zcPaintList();const m=changed&&[...S.rmsgs].reverse().find(x=>x[0]==='me'&&x[2]===d.sent);if(m){m[2]=d.text;paintFeed()}}else zcConfirmMessage(d,'text');if(changed)appNotice('Phone numbers and abusive words are hidden in chat.')});
 Native.on('operation.error',d=>{if(S.v!=='thread'||(d.to&&String(d.to)!==S.h)||!['chat.photo','chat.send'].includes(d.action))return;const m=d.clientId?S.msgs.find(x=>x.local&&x.clientId===d.clientId):[...S.msgs].reverse().find(x=>x.local&&(x.status==='sending'||x.status==='sent')&&(d.action==='chat.photo'?x.kind==='image':x.kind!=='image'&&x.kind!=='voice'));if(m){m.status='failed';paint()}});
 /* Swipe own messages left and incoming messages right; vertical intent remains native scrolling.
    Event delegation survives history redraws without attaching one listener per message. */

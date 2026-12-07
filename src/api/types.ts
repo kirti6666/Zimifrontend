@@ -202,7 +202,8 @@ export interface ProfileMvps {
 
 export type RelationshipKind = "followers" | "following";
 export interface Relationships {
-  users: (Host & { canViewProfile: boolean })[];
+  /** following: you follow them; followsYou: they follow you; canFollow: Follow/Unfollow is allowed. */
+  users: (Host & { canViewProfile: boolean; canFollow: boolean; followsYou: boolean })[];
   total: number;
   page: number;
   limit: number;
@@ -375,6 +376,9 @@ export interface ChatSummary {
   unread: number;
   lastKind: "text" | "image" | "voice" | "gift";
   lastDeleted?: boolean;
+  lastDeletedAt?: string;
+  lastEdited?: boolean;
+  lastEditedAt?: string;
   lastMine: boolean;
   lastAutomated: boolean;
   lastAt: string;

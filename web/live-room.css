@@ -61,7 +61,7 @@
 .zr-call .hs-target-card{background:transparent;border-color:transparent}
 /* Panels may dim the camera, but never blur it or the controls behind them. */
 .zr-call,.zr-call *,.zr-call::before,.zr-call::after,.zr-call *::before,.zr-call *::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
-.zr-call:not(.zr-voice-call) .zr-call-toolbar :is(.zr-call-back,.zr-round){background:var(--room-glass);color:var(--room-ink);border-color:var(--call-line)}
+.zr-call:not(.zr-voice-call) .zr-call-toolbar .zr-round{background:var(--room-glass);color:var(--room-ink);border-color:var(--call-line)}
 .zr-call:not(.zr-voice-call) .zr-call-dock>.zr-round{background:var(--room-glass);color:var(--room-ink)}
 .zr-call:not(.zr-voice-call) .zr-call-dock>.zr-call-chat-toggle.is-active{background:var(--accent);color:var(--cta-ink)}
 .zr-call:not(.zr-voice-call) .zr-hangup>svg{color:var(--call-ink)}
@@ -73,7 +73,7 @@
 .zr-call .zr-top{padding:0 10px}
 .zr-call:not(.zr-voice-call)>.zr-top{padding-top:var(--safe-top);padding-left:calc(10px + var(--safe-left));padding-right:calc(10px + var(--safe-right))}
 .zr-call-toolbar{display:flex;align-items:center;gap:8px;padding:9px 0}
-.zr-call-toolbar .zr-round,.zr-call-toolbar .zr-call-back{width:36px;height:36px;min-height:36px;flex:0 0 36px;border:1px solid var(--line);border-radius:50%;background:var(--room-glass);color:var(--room-ink)}
+.zr-call-toolbar .zr-round{width:36px;height:36px;min-height:36px;flex:0 0 36px;border:1px solid var(--line);border-radius:50%;background:var(--room-glass);color:var(--room-ink)}
 .zr-call-toolbar .zr-timer{min-height:30px;padding:6px 10px;font-size:12px;gap:6px}
 .zr-timer>i{width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 9px color-mix(in srgb,var(--accent) 35%,transparent)}
 .zr-call-private{margin-left:auto;display:flex;align-items:center;gap:4px;font-size:10px;color:var(--room-muted)}

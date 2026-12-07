@@ -5608,11 +5608,11 @@ test('verified members publish photos and delete their own posts through correla
   h.bridge.close();
 });
 
-test('connection list loads validate owner-free payloads and retire stale tab/account reads',async()=>{
+test('connection list loads validate payloads, read any profile owner and retire stale tab/account reads',async()=>{
   const h=harness();await h.session.setSessionTokens(tokenPair());
   h.overrides.me=()=>({...account(),requiresOnboarding:false});
   h.bridge.handle({type:'session.resume',data:{}});await settle();
-  for(const data of [{kind:'followers',requestId:0},{kind:'other',requestId:1},{kind:'followers',page:0,requestId:1},{kind:'followers',page:1.5,requestId:1},{kind:'following',requestId:1,id:'someone-else'}]){
+  for(const data of [{kind:'followers',requestId:0},{kind:'other',requestId:1},{kind:'followers',page:0,requestId:1},{kind:'followers',page:1.5,requestId:1},{kind:'following',requestId:1,id:'../someone-else'},{kind:'following',requestId:1,id:''},{kind:'following',requestId:1,owner:'someone-else'}]){
     assert.equal(h.webMessages.parseWebMessage(JSON.stringify({type:'relationships.load',data})),null);
     h.bridge.handle({type:'relationships.load',data});
   }
@@ -5625,10 +5625,20 @@ test('connection list loads validate owner-free payloads and retire stale tab/ac
   latest.resolve({users:[{id:'current'}],total:21,page:2,limit:20});await settle();
   const delivered=h.find('data.relationships').at(-1).data;
   assert.equal(delivered.id,'alice');assert.equal(delivered.kind,'following');assert.equal(delivered.requestId,2);assert.equal(delivered.page,2);
+  let args;const other=deferred();h.overrides.relationships=(...values)=>{args=values;return other.promise};
+  h.bridge.handle({type:'relationships.load',data:{id:'bob',kind:'followers',requestId:4}});await settle();
+  assert.deepEqual(args,['followers',1,'bob'],'Another profile’s list is read for that owner');
+  other.resolve({users:[{id:'bob-fan',name:'Fan'}],total:1,page:1,limit:20});await settle();
+  const otherList=h.find('data.relationships').at(-1).data;
+  assert.deepEqual({id:otherList.id,kind:otherList.kind,requestId:otherList.requestId},{id:'bob',kind:'followers',requestId:4});
+  h.overrides.relationships=(...values)=>{args=values;return {users:[],total:0,page:1,limit:20}};
+  h.bridge.handle({type:'relationships.load',data:{id:'alice',kind:'following',requestId:5}});await settle();
+  assert.deepEqual(args,['following',1,undefined],'The signed-in owner keeps the self read');
+  const delivered_count=h.find('data.relationships').length;
   const late=deferred();h.overrides.relationships=()=>late.promise;
-  h.bridge.handle({type:'relationships.load',data:{kind:'followers',requestId:3}});await settle();
+  h.bridge.handle({type:'relationships.load',data:{kind:'followers',requestId:6}});await settle();
   await h.session.clearToken();late.resolve({users:[{id:'old-private-follower'}],total:1,page:1,limit:20});await settle();
-  assert.equal(h.find('data.relationships').length,1,'A signed-out account cannot receive a late private list');h.bridge.close();
+  assert.equal(h.find('data.relationships').length,delivered_count,'A signed-out account cannot receive a late list');h.bridge.close();
 });
 
 test('deactivation waits for a confirmed API result, deduplicates requests and preserves a newer login',async()=>{

@@ -1,11 +1,13 @@
 /* Android Back is delivered through the native bridge, not browser history.
    All accounts, media and outbound requests in these regressions stay local. */
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
 const root = path.resolve(__dirname, '..');
+const artifacts = path.join(require('node:os').tmpdir(), 'binzo-back-layout-qa');
 const member = {
   user: { id: '507f1f77bcf86cd799439001', name: 'Test Member', role: 'sender', serverRole: 'user', hostStatus: 'none', isVerifiedHost: false, isPhoneVerified: true },
   balance: 1250, verification: 'none', requiresOnboarding: false,
@@ -58,6 +60,89 @@ async function openThread(page) {
   await page.evaluate(id => zcOpen(id), creator.id);
   await receive(page, 'data.thread', { with: creator.id, canSend: true, messages });
   await page.locator('#ti').waitFor();
+}
+
+async function backLayoutChecks(browser, errors) {
+  const page = await open(browser, errors);
+  let icon;
+  fs.mkdirSync(artifacts, { recursive: true });
+  const check = async (label, selector = '.zb-back:visible') => {
+    const button = page.locator(selector);
+    assert.equal(await button.count(), 1, `${label}: one visible shared Back control`);
+    const actual = await button.evaluate(button => {
+      const rect = element => { const r = element.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height, right: r.right, bottom: r.bottom }; };
+      const bounds = rect(button), svg = button.querySelector('svg'), glyph = rect(svg), style = getComputedStyle(button);
+      const probe = document.createElement('span');
+      probe.style.cssText = 'position:fixed;visibility:hidden;background:var(--surface);color:var(--ink);border:1px solid var(--line)';
+      document.body.append(probe);
+      const theme = getComputedStyle(probe), expected = { background: theme.backgroundColor, color: theme.color, border: theme.borderTopColor };
+      probe.remove();
+      const clipped = [];
+      for (let parent = button.parentElement; parent; parent = parent.parentElement) {
+        const overflow = getComputedStyle(parent), box = rect(parent);
+        if ((/(hidden|clip|auto|scroll)/.test(overflow.overflowX) && (bounds.x < box.x - 1 || bounds.right > box.right + 1)) ||
+            (/(hidden|clip|auto|scroll)/.test(overflow.overflowY) && (bounds.y < box.y - 1 || bounds.bottom > box.bottom + 1))) clipped.push(parent.id || parent.className || parent.tagName);
+      }
+      return { bounds, glyph, expected, clipped, viewport: { width: innerWidth, height: innerHeight },
+        type: button.type, label: button.getAttribute('aria-label'), icon: svg.innerHTML,
+        background: style.backgroundColor, color: style.color, border: style.borderTopColor,
+        borders: ['Top', 'Right', 'Bottom', 'Left'].map(side => [style[`border${side}Width`], style[`border${side}Style`]]),
+        radii: ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].map(corner => style[`border${corner}Radius`]),
+        padding: style.padding, boxShadow: style.boxShadow,
+        hit: document.elementsFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2).some(node => node === button || button.contains(node)) };
+    });
+    const near = (a, b, detail) => assert.ok(Math.abs(a - b) <= 0.75, `${label}: ${detail}, ${a} vs ${b}`);
+    near(actual.bounds.width, 44, 'touch-target width'); near(actual.bounds.height, 44, 'touch-target height');
+    near(actual.glyph.width, 21, 'arrow width'); near(actual.glyph.height, 21, 'arrow height');
+    near(actual.glyph.x + actual.glyph.width / 2, actual.bounds.x + 22, 'chevron horizontal center');
+    near(actual.glyph.y + actual.glyph.height / 2, actual.bounds.y + 22, 'chevron vertical center');
+    assert.deepEqual(actual.borders, Array(4).fill(['1px', 'solid']), `${label}: shared hairline border`);
+    assert.ok(actual.radii.every(radius => radius === '50%' || parseFloat(radius) >= 22), `${label}: circular corners`);
+    assert.deepEqual({ background: actual.background, color: actual.color, border: actual.border }, actual.expected, `${label}: theme surface, ink and border match on every route`);
+    assert.equal(actual.padding, '0px', `${label}: no route-specific inset`);
+    assert.equal(actual.boxShadow, 'none', `${label}: no route-specific button shadow`);
+    assert.equal(actual.type, 'button'); assert.ok(actual.label, `${label}: accessible Back action`);
+    if (icon) assert.equal(actual.icon, icon, `${label}: identical chevron artwork`); else icon = actual.icon;
+    assert.deepEqual(actual.clipped, [], `${label}: the whole touch target fits clipping ancestors`);
+    assert.ok(actual.bounds.x >= 0 && actual.bounds.right <= actual.viewport.width && actual.bounds.y >= 0 && actual.bounds.bottom <= actual.viewport.height, `${label}: control fits the viewport`);
+    assert.equal(actual.hit, true, `${label}: the button remains reachable above the screen content`);
+  };
+  const snapshot = async (name, dark, width) => {
+    if (width === (dark ? 390 : 320)) await page.screenshot({ path: path.join(artifacts, `${name}-${dark ? 'dark' : 'light'}-${width}.png`) });
+  };
+  try {
+    for (const dark of [false, true]) for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.evaluate(dark => ZimiThemes.setDark(dark), dark);
+      const context = `${dark ? 'dark' : 'light'} ${width}px`;
+      await receive(page, 'session.none');
+      await page.evaluate(() => { S.auth.busy = false; S.auth.step = 'phone'; go('login'); });
+      await check(`onboarding ${context}`);
+      await seed(page);
+      for (const view of ['search', 'all-creators', 'notifications', 'coins', 'editprofile']) {
+        await navigate(page, view); await check(`${view} ${context}`);
+        if (view === 'search' || view === 'notifications') await snapshot(view, dark, width);
+      }
+      await navigate(page, 'settings'); await page.evaluate(() => zpOpen('account'));
+      await check(`settings detail ${context}`);
+      await openThread(page); await check(`chat ${context}`); await snapshot('chat', dark, width);
+      await page.evaluate(() => ZimiOfficialChat.open('chats')); await check(`official chat ${context}`);
+      for (const view of ['host', 'profile']) {
+        await navigate(page, view, view === 'host' ? creator.id : undefined);
+        await check(`${view} profile ${context}`);
+      }
+      await openThread(page);
+      await page.evaluate(id => { homeGifts(id); homeGiftTopup(); }, creator.id);
+      await check(`gift top-up ${context}`, '.zw-topup-heading .zb-back');
+      await page.evaluate(() => homeCloseGifts());
+      await navigate(page, 'precall', creator.id); await check(`call preparation ${context}`);
+      await seed(page, host); await navigate(page, 'setup'); await check(`host setup ${context}`);
+      await seed(page);
+      await page.evaluate(id => { S.callId = 'layout-call'; S.callRate = 0; go('call', id); }, creator.id);
+      await check(`media call ${context}`); await snapshot('call', dark, width);
+      await page.evaluate(() => { S.callId = null; go('home'); });
+    }
+  } finally { await page.close(); }
 }
 
 async function navigationChecks(page) {
@@ -352,6 +437,7 @@ async function onboardingChecks(page) {
   const browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } : {}) });
   const errors = [];
   try {
+    await backLayoutChecks(browser, errors);
     const page = await open(browser, errors);
     await navigationChecks(page);
     await profileInterruptionChecks(page);
@@ -361,5 +447,6 @@ async function onboardingChecks(page) {
     await onboardingChecks(page);
     assert.deepEqual(errors, [], 'Back handling has no browser runtime errors');
     console.log('PASS back navigation: native bridge routing, Settings pages and chat overlays, photo cleanup, recording protection, call minimizing and end confirmation, disabled streaming, preparation cancellation and minimized ringing calls, onboarding, and root-only exit requests.');
+    console.log('PASS Back layout: shared 44px bordered circle and centered 21px Android-style arrow, theme colors and unclipped targets across onboarding, search, chat, profiles, account details, coins, notifications, host setup and media at 320/390px in both themes.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

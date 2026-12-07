@@ -40,8 +40,11 @@ keeps it identical to the original Next.js version.
   keeps the three-column cards, gold coin artwork and rounded pills. It follows
   the active account theme and Dark Mode using shared color tokens, including
   the purchase button. Never force a black canvas, pink palette or glow on Coins.
-  Back buttons always use the shared bordered 44px circle and the same icon;
-  do not add a coin-specific size, color or border override.
+  All navigation Back buttons use `backButton`: the same bordered 44px circle,
+  centered 21px Android-style left arrow, and theme surface/ink colours, including Search, Chats,
+  Notifications, camera, beauty and media overlays. Screen slot classes only
+  position them; do not add size, colour, border or icon overrides. Keep their
+  full touch area inside the screen and safe-area bounds.
 - Posts: `web/post-create.js` is a separate New post page (`create-post`
   view) that keeps its draft for the session. Tapping a profile photo opens
   `web/post-view.js`, a vertical feed like other photo apps, starting at that
@@ -110,14 +113,14 @@ keeps it identical to the original Next.js version.
   colors. Filter hosts on the server before pagination.
 - Approved hosts use the same Following, Explore, For You and New Home feeds as
   members. Search is the shared, server-paginated public profile directory for
-  both account roles. Its reference layout uses a bare Back chevron, filled search
+  both account roles. Its reference layout uses the shared Back button, filled search
   field, All/Online pills, and unboxed avatar rows with name, actual account ID
   and presence. Recent contains only profiles this account opened from Search
   during the current session, is bounded to eight entries, and clears on logout
   or account change. Hide it while searching or filtering Online. Never seed
   recent identities or invent numeric public IDs. Include offline profiles in
   All; retain server privacy/block filtering and distinguish member and host
-  identities when opening profiles. Search field, pills and Back are scoped
+  identities when opening profiles. Search field and pills are scoped
   geometry exceptions: 36px painted field with 11px corners, 30px filter chips
   with 7px corners, and invisible 44px touch areas. Rows use 48px avatars,
   neutral person silhouettes for missing photos, and green online indicators.
@@ -162,7 +165,10 @@ keeps it identical to the original Next.js version.
   the current status; inaccessible omitted peers have an unknown/hidden badge.
   Update badge nodes without replacing chat history, composer or unread state.
 - Public profiles and private chat headers show saved city and country for both
-  members and hosts. `src/public-location-device.ts` asks once per account whether
+  members and hosts. The chat subtitle is one fixed-height line: Typing takes
+  priority, then saved city/country, then Online/Offline when location is absent.
+  Fade changed text briefly, respect reduced motion, and keep the chat viewport
+  and composer stable. `src/public-location-device.ts` asks once per account whether
   to share that public location, then uses foreground device permission and one
   bounded sample. Android requests coarse location only; iOS uses When In Use.
   Reverse geocoding stays on-device; send only city/country to authenticated

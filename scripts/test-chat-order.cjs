@@ -87,7 +87,53 @@ assert.equal(receiptRows.length,1);assert.equal(receiptRows[0].id,canonicalRecei
   await page.evaluate(()=>go('chats'));
   const activity=await page.evaluate(()=>__sent.filter(item=>item.type==='chat.activity').map(item=>item.data));
   assert.ok(activity.some(item=>item.with===peer&&item.active));assert.deepEqual(activity.at(-1),{with:peer,active:false});
+  const preview=()=>page.locator(`[data-conversation-peer="${peer}"] .zc-message`).innerText();
+  const summary=()=>page.evaluate(()=>({...Chats.rows[0],totalUnread:Chats.unreadCount}));
+  const snapshot=last=>receive('data.chats',{chats:[{id:'conversation',user:host,unread:0,...last}],page:1,total:1,unreadCount:0,unreadConversations:0});
+  for(const [sequence,kind,text,label] of [[43,'text','Newest text','Newest text'],[44,'image','','Photo'],[45,'voice','','Voice message'],[46,'gift','','Gift: Rose']]){
+   const message={from:peer,id:'latest-'+sequence,sequence,kind,text,createdAt:at(sequence),...(kind==='gift'?{gift:{name:'Rose',coins:20}}:{})};
+   await receive('chat.message',message);
+   assert.equal(await preview(),label,`The newest ${kind} message supplies the inbox preview`);
+   const unread=(await summary()).totalUnread;await receive('chat.message',message);
+   assert.equal((await summary()).totalUnread,unread,'A duplicate message does not add another unread');
+  }
+  await receive('chat.message',{from:peer,id:'newest-automated',sequence:47,kind:'text',text:'Latest accepted message',automated:true,createdAt:at(47)});
+  assert.equal(await preview(),'Latest accepted message','A newer accepted automated message follows the same committed order');
+  await receive('chat.message',{from:peer,id:'anchored-gift',kind:'gift',orderAfterSequence:47,gift:{name:'Crown',coins:100},createdAt:at(46)});
+  assert.equal(await preview(),'Gift: Crown','Legacy gifts honor their position after a sequenced message even with an earlier clock');
+  await receive('chat.message',{from:peer,id:'latest-48',sequence:48,kind:'text',text:'After the gift',createdAt:at(45)});
+  assert.equal(await preview(),'After the gift','A subsequent committed message takes over the gift preview');
+  const unreadBeforeEdit=(await summary()).totalUnread;
+  await receive('chat.updated',{with:peer,message:{id:'latest-48',sequence:48,mine:false,kind:'text',text:'Edited newest text',createdAt:at(45),edited:true,editedAt:at(100)}});
+  assert.equal(await preview(),'Edited newest text','The latest message can be edited while the inbox is open');
+  assert.equal((await summary()).totalUnread,unreadBeforeEdit,'Editing the preview does not add another unread');
+  await snapshot({lastId:'latest-48',lastSequence:48,lastKind:'text',last:'After the gift',lastAt:at(45),lastEdited:false});
+  assert.equal(await preview(),'Edited newest text','An unedited list snapshot cannot replace an edited preview');
+  await receive('chat.updated',{with:peer,message:{id:'latest-48',sequence:48,kind:'text',text:'Older edit',createdAt:at(45),edited:true,editedAt:at(99)}});
+  assert.equal(await preview(),'Edited newest text','An older edit cannot replace a newer revision of the same preview');
+  await receive('chat.updated',{with:peer,message:{id:'latest-43',sequence:43,kind:'text',text:'Edit an older message',createdAt:at(43),edited:true,editedAt:at(101)}});
+  assert.equal(await preview(),'Edited newest text','Editing an older message does not move it to the inbox preview');
+  await receive('chat.message',{from:peer,id:'latest-photo',sequence:49,kind:'image',text:'',createdAt:at(49)});
+  await receive('chat.updated',{with:peer,message:{id:'latest-photo',sequence:49,kind:'image',text:'',createdAt:at(49),deleted:true,deletedAt:at(102)}});
+  assert.equal(await preview(),'Message deleted');assert.equal((await summary()).lastKind,'image','Deleted media retains its declared message type');
+  await snapshot({lastId:'latest-photo',lastSequence:49,lastKind:'image',last:'Photo',lastAt:at(49)});
+  await receive('chat.message',{from:peer,id:'latest-photo',sequence:49,kind:'image',text:'',createdAt:at(49)});
+  assert.equal(await preview(),'Message deleted','Stale snapshots and duplicate deliveries cannot resurrect a tombstoned preview');
+  await receive('chat.removed',{id:'latest-photo'});
+  assert.notEqual(await preview(),'Message deleted','A message hidden for this account stops being the preview immediately');
+  await snapshot({lastId:'latest-48',lastSequence:48,lastKind:'text',last:'Edited newest text',lastAt:at(45),lastEdited:true,lastEditedAt:at(100)});
+  assert.equal(await preview(),'Edited newest text','Removing the latest message allows the server to select the previous visible message');
+  await snapshot({lastId:'latest-photo',lastSequence:49,lastKind:'image',last:'Photo',lastAt:at(49)});
+  assert.equal(await preview(),'Edited newest text','A stale list response cannot restore a locally hidden preview');
+  for(const [sequence,kind,label] of [[50,'voice','Voice message'],[51,'gift','Gift'],[52,'call','Call']]){
+   await snapshot({lastId:'empty-'+sequence,lastSequence:sequence,lastKind:kind,last:'',lastAt:at(sequence)});
+   assert.equal(await preview(),label,`A ${kind} without text has a meaningful preview`);
+  }
+  await snapshot({lastId:'read-preview',lastSequence:53,lastKind:'text',last:'Read message',lastAt:at(53),lastMine:true,lastStatus:'read'});
+  await receive('chat.updated',{with:peer,message:{id:'read-preview',sequence:53,mine:true,kind:'text',text:'Edited read message',createdAt:at(53),edited:true,editedAt:at(104),status:'sent'}});
+  assert.equal((await summary()).lastStatus,'read','Editing a sent preview preserves its confirmed read state');
   assert.deepEqual(errors,[]);
   console.log('PASS chat races: old welcome placement/deduplication, anchor/draft/focus, background refresh, stale history/list snapshots, identical-text sends with reversed acknowledgments, activity close');
+  console.log('PASS inbox previews: newest text/media/gifts, duplicate unreads, gift anchor ordering, edit revisions, tombstones, hidden latest fallback, typed empty text and monotonic read state');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});

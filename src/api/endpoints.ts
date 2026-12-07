@@ -155,8 +155,9 @@ export const api = {
     return request<void>("POST", "/auth/logout", undefined, token ? { auth: false, bearerToken: token, refresh: false } : undefined);
   },
   deactivateAccount: () => request("POST", "/account/deactivate", { confirmed: true }),
-  async relationships(kind: RelationshipKind, page = 1): Promise<Relationships> {
-    const version = getSessionVersion(), id = await selfId();
+  /** Followers or following of `ownerId` (default: the signed-in account). */
+  async relationships(kind: RelationshipKind, page = 1, ownerId?: string): Promise<Relationships> {
+    const version = getSessionVersion(), id = ownerId || await selfId();
     ensureSession(version);
     const result = await request("GET", `/users/${encodeURIComponent(id)}/${kind}?page=${page}&limit=20`);
     ensureSession(version);
