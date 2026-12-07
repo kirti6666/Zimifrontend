@@ -33,6 +33,13 @@ function zuPaint(){
   r();
   if(focused?.startsWith('zu-'))document.getElementById(focused)?.focus({preventScroll:true});
 }
+function zuPaintLocation(p){
+  const meta=document.querySelector('.zu-page .zu-meta'),page=document.querySelector('.zu-page');if(!meta)return;
+  const location=personLocation(p);let node=meta.querySelector('.zu-meta-city');
+  if(!location){node?.remove();page?.classList.remove('zu-has-city');return}
+  if(!node){node=document.createElement('span');node.className='zu-meta-city';node.innerHTML=zi('location',14)+'<span></span>';meta.prepend(node)}
+  node.querySelector('span').textContent=location;node.setAttribute('aria-label','Location: '+location);page?.classList.add('zu-has-city');
+}
 function zuDate(value,yearOnly=false){
   if(!value)return '';
   const date=new Date(value);
@@ -44,7 +51,7 @@ function zuPeer(){
   const h=zuKnown(zuId());
   if(!h)return null;
   // Cached discovery/conversation identity may enable messaging while details load.
-  return {id:h.id,name:h.n,avatarUrl:h.avatarUrl,coverUrl:h.coverUrl,gender:h.gender,city:h.c,
+  return {id:h.id,name:h.n,avatarUrl:h.avatarUrl,coverUrl:h.coverUrl,gender:h.gender,city:h.c,country:h.country,
     role:h.role,serverRole:h.serverRole,verified:h.verified===true,about:h.about||'',category:h.cat,
     online:!!h.on,availableForCall:!!h.available,ratePerMin:h.rate,stream:h.stream||null};
 }
@@ -250,7 +257,7 @@ function zuIdentity(p){
     ${owner?`<button type="button" id="zu-edit-self" class="zu-owner-edit" aria-label="Edit profile" onclick="go('editprofile')">${zi('edit',14)}<span>Edit profile</span></button>`:showFollow?`<button id="zu-follow" class="zu-follow ${p.following?'is-following':''}" onclick="zuFollow()" aria-pressed="${!!p.following}" ${Zu.followBusy||zuOffline()?'disabled':''}>${hi(p.following?'check':'plus',16)}${followLabel}</button>`:''}</div>
     ${Zu.loading?zuSkeleton():Zu.error?`<div class="zu-error" role="alert"><h1>Profile unavailable</h1><p>${esc(Zu.error)}</p><button class="zu-secondary" onclick="zuRetry()">Try again</button></div>`:`
     <div class="zu-identity"><h1>${esc(p.name)}</h1>${ready&&!owner&&p.followsYou?'<span class="zu-follows-you">Follows you</span>':''}
-    <div class="zu-meta">${p.city?`<span class="zu-meta-city">${zi('location',14)}${esc(p.city)}</span>`:''}${p.languages?.length?`<span class="zu-meta-language">${zi('language',14)}${esc(p.languages[0])}</span>`:''}${host&&p.category?`<span class="zu-category">${ci('sparkle',13)}${esc(p.category)}</span>`:''}</div>
+    <div class="zu-meta">${personLocation(p)?`<span class="zu-meta-city" aria-label="Location: ${esc(personLocation(p))}">${zi('location',14)}<span>${esc(personLocation(p))}</span></span>`:''}${p.languages?.length?`<span class="zu-meta-language">${zi('language',14)}${esc(p.languages[0])}</span>`:''}${host&&p.category?`<span class="zu-category">${ci('sparkle',13)}${esc(p.category)}</span>`:''}</div>
     ${Zu.followError?`<p class="zu-inline-error" role="alert">${esc(Zu.followError)}</p>`:''}
     ${bio}${stats}
     ${owner?`<button type="button" class="zu-agency-link" onclick="ZimiAgency.open('profile')">${zi('people',18)} ${memberOwner||isApprovedHost()?'My agency':'Become a Host'} ${hi('arrow',16)}</button>`:''}
@@ -316,7 +323,7 @@ function zuActions(p){
 }
 function zuScreen(){
   const p=zuPeer(),cover=imageSrc(p?.coverUrl),owner=zuSelf();
-  const pageClass=`zu-reference-page ${owner?'zu-own-page':'zu-public-page'} ${zuApproved(p)?'zu-host-page':'zu-user-page'}${owner&&!isHostWallet()?' zu-member-page':''}${p?.city?' zu-has-city':''}${p?.languages?.length?' zu-has-language':''}`;
+  const pageClass=`zu-reference-page ${owner?'zu-own-page':'zu-public-page'} ${zuApproved(p)?'zu-host-page':'zu-user-page'}${owner&&!isHostWallet()?' zu-member-page':''}${personLocation(p)?' zu-has-city':''}${p?.languages?.length?' zu-has-language':''}`;
   return `<section class="zu-page ${pageClass}" aria-label="${owner?'Your profile':'User profile'}"><div class="zu-cover ${cover?'has-photo':''}">${cover?`<img class="zu-cover-photo zh-photo-pending" src="${cover}" alt="${esc(p.name)}’s cover" onerror="this.hidden=true;this.parentElement.classList.remove('has-photo')">`:`<div class="zu-cover-art" aria-hidden="true"><i></i><i></i><i></i><span>${ci('image',22)}</span></div>`}<div class="zu-cover-shade"></div>
     <header class="zu-toolbar">${backButton('zuBack()',{media:true})}<span>Profile</span>${owner?`<button class="zu-toolbar-more" aria-label="Share profile" onclick="zuShare()" ${!p||Zu.error?'disabled':''}>${hi('share',20)}</button>`:`<button class="zu-toolbar-more" aria-label="More profile options" onclick="zuOpenOptions()" ${!p||Zu.error?'disabled':''}>${ci('more',21)}</button>`}</header>${owner?`<input id="zu-cover-input" type="file" accept="image/*" aria-label="Choose cover photo" onchange="zuPickCover(event)" hidden><button type="button" class="zu-cover-upload" aria-label="Change cover photo" onclick="zuEditMedia('cover')" ${zuOffline()||ZuCover.preparing||ZuCover.saving||Zu.loading||!Zu.profile?'disabled':''}>${ci('image',18)} ${ZuCover.preparing?'Preparing…':ZuCover.saving?'Saving…':'Change cover'}</button>`:''}${p?zuStatus(p):''}</div>
     <div class="zu-layout">${zuIdentity(p||{})}${zuContent(p)}</div>${zuActions(p)}${homeGiftSheet()}</section>`;

@@ -8,6 +8,9 @@ export type Gender = "female" | "male" | "undisclosed";
 export type ServerRole = "user" | "host" | "admin";
 export type Verification = "none" | "pending" | "verified" | "rejected";
 
+/** The only location details shared on profiles and in chats. */
+export interface PublicLocation { city: string; country: string; }
+
 export interface AutomaticCallInvitation {
   id: string; source: "automatic"; label: "Automatic call invitation";
   host: { id: string; name: string; avatarUrl?: string; city?: string };
@@ -350,6 +353,7 @@ export interface Person {
   avatarUrl?: string;
   coverUrl?: string;
   city?: string;
+  country?: string;
   level?: number;
   followers?: number;
   coinsSent?: number;

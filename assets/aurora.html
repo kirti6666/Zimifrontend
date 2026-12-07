@@ -897,6 +897,7 @@ textarea.editinput{height:82px;resize:none;font:inherit;color:var(--ink)}
 .edit-profile-page .editchoices>button.on{background:var(--accent);color:var(--cta-ink)}
 .edit-profile-page .editlocation-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 .edit-profile-page .editlocation-grid>.editgroup+.editgroup{border-left:1px solid var(--line)}
+.editdevice-location{display:flex;flex-direction:column;align-items:flex-start;gap:2px}.editdevice-location>button{display:inline-flex;align-items:center;gap:6px;min-height:44px;color:var(--accent-ink);font-size:13px;font-weight:600}.editdevice-location>small{color:var(--muted);font-size:11px;line-height:1.4}
 .edit-profile-page textarea.editinput{height:76px;padding-top:2px;resize:none;color:var(--ink);font:inherit;font-size:14px;line-height:1.45}
 .edit-profile-page .editpost-link{min-height:54px;margin-top:12px;padding:8px 10px;border:0;background:var(--raised);color:var(--ink)}
 .edit-profile-page .editpost-icon{display:grid;place-items:center;flex:none;width:32px;height:32px;background:var(--surface);color:var(--accent-ink)}
@@ -2895,6 +2896,11 @@ button.gpill[onclick]{cursor:pointer}
 .zc-thread-title .zh-verified{color:var(--accent-ink)}
 .zc-thread-title small{font-size:12.5px;color:var(--muted);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;transition:color 160ms ease}
 .zc-thread-title small.is-typing{color:var(--accent-ink);font-weight:600}
+/* Keep city/country out of the narrow name/status column beside the call actions. */
+.zc-thread-location-row{flex:none;display:flex;align-items:center;justify-content:center;gap:5px;min-width:0;padding:0 var(--zc-gutter) 8px;color:var(--muted)}
+.zc-thread-location-row[hidden]{display:none}
+.zc-thread-location-row>svg{flex:none;width:14px;height:14px}
+.zc-thread-location{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12px;line-height:18px}
 .zc-thread-actions{flex:none;display:flex;align-items:center;gap:2px}
 .zc-thread-actions>.zc-thread-video{color:var(--accent-ink)}
 .zc-thread-more{position:relative}
@@ -4701,6 +4707,7 @@ html:root .hs-goal-field>input{flex:1;min-width:0;width:100%;height:40px;min-hei
 .zu-identity{padding-top:16px}.zu-eyebrow{display:block;color:var(--accent-ink);font-size:9px;font-weight:700;letter-spacing:1.7px;margin-bottom:7px}
 .zu-identity h1{font-size:29px;line-height:1.2;letter-spacing:-1px;overflow-wrap:anywhere;font-weight:750}
 .zu-meta{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:10px;color:var(--muted);font-size:11px;line-height:1.5}.zu-meta>span{display:inline-flex;align-items:center;gap:4px}.zu-meta .zu-category{color:var(--accent-ink)}
+.zu-meta-city{min-width:0;max-width:100%}.zu-meta-city>svg{flex:none}.zu-meta-city>span{min-width:0;overflow-wrap:anywhere}
 .zu-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:22px 0 19px;padding:17px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
 .zu-stats>div{display:flex;flex-direction:column;align-items:center;gap:5px;min-width:0}.zu-stats>div+div{border-left:1px solid var(--line)}.zu-stats strong{font-size:20px;font-weight:700;line-height:1.15;letter-spacing:-.5px;max-width:100%;overflow-wrap:anywhere}.zu-stats span{font-size:10px;color:var(--muted)}
 .zu-bio{font-size:12px;color:var(--muted);line-height:1.8;white-space:pre-line;overflow-wrap:anywhere}
@@ -5856,7 +5863,6 @@ html:root :is(.zu-tabs>button,.zh-feed-tabs>button,.zh-nav>button,.zc-row)::afte
   .zu-reference-page .zu-identity {padding-top:7px}
   .zu-reference-page .zu-identity h1 {font-size:calc(20px * var(--theme-font-scale,1));line-height:1.2}
   .zu-reference-page .zu-meta {margin-top:3px;font-size:calc(10px * var(--theme-font-scale,1))}
-  .zu-reference-page.zu-public-page.zu-has-language .zu-meta-city {display:none}
   .zu-reference-page.zu-public-page.zu-has-language .zu-meta-language {display:inline-flex!important}
   :root[data-theme-id] .zu-reference-page .zu-bio {margin-top:5px;font-size:calc(12px * var(--theme-font-scale,1));line-height:1.4;color:var(--ink)}
   .zu-reference-page .zu-languages {display:none}
@@ -10482,6 +10488,7 @@ function vEditProfile(){const busy=S.profileSaving||S.mediaPreparing||S.postPubl
    <div class="editgroup editgender"><span class="editlabel" id="editgender">Gender</span><div class="editchoices" role="group" aria-labelledby="editgender">${GENDERS.map(([value,label])=>`<button type="button" class="${(S.editGender||me.gender)===value?"on":""}" aria-pressed="${(S.editGender||me.gender)===value}" onclick="S.editGender='${value}';r()" ${disabled}>${label}</button>`).join("")}</div></div>
    <div class="editlocation-grid"><div class="editgroup"><label class="editlabel" for="editcity">Location</label><input class="editinput" id="editcity" maxlength="40" autocomplete="address-level2" placeholder="City" value="${esc(S.editCity)}" oninput="S.editCity=this.value" ${disabled}></div>
     <div class="editgroup"><label class="editlabel" for="editcountry">Country</label><input class="editinput" id="editcountry" maxlength="100" autocomplete="country-name" placeholder="Country" value="${esc(S.editCountry)}" oninput="S.editCountry=this.value" ${disabled}></div></div>
+   <div class="editgroup editdevice-location"><button type="button" id="editdevice-location" onclick="profileLocationSync()" ${disabled}>${zi('location',16)}<span>Use device location</span></button><small>Only your city and country will be shown.</small></div>
    <div class="editgroup editabout"><div class="editlabel-row"><label class="editlabel" for="editabout">About</label><span class="editcount" id="editabout-count">${aboutLength}/180</span></div><textarea class="editinput" id="editabout" maxlength="180" aria-describedby="editabout-count" placeholder="Tell people about yourself" oninput="S.editAbout=this.value;document.getElementById('editabout-count').textContent=this.value.length+'/180'" ${disabled}>${esc(S.editAbout)}</textarea></div>
   </div>
  </section>
@@ -11382,8 +11389,15 @@ function hostFrom(p){const id=String(p.id);
   ...(Object.prototype.hasOwnProperty.call(p,'creatorCardUrl')?{creatorCardUrl:obPhotoUrl(p.creatorCardUrl||'')}:{}),
   age:p.age||0,rate:p.ratePerMin||0,fee:p.entryFee||0,on:hostShownOnline(p)?1:0,live:window.ZIMI_LIVE_STREAMING_ENABLED&&p.live?1:0,seed:seedOf(id),
   v:kfmt(p.followers||0),pk:0,top:p.top?1:0,fol:p.following?1:0,nw:p.isNew?1:0,fresh:p.isNew?1:0}}
+// Public location is limited to the supplied city and country; never infer an address.
+function personLocation(p){
+ const part=value=>typeof value==='string'&&value.trim().length<=100&&!/[\u0000-\u001f\u007f]/.test(value)?value.trim():'';
+ const city=part(p?.city??p?.c),country=part(p?.country);
+ return [city,country&&country.toLocaleLowerCase()!==city.toLocaleLowerCase()?country:''].filter(Boolean).join(', ');
+}
 function personFrom(p){const id=String(p.id);
  return PEOPLE[id]={id,n:p.name||"BinzoLive user",seed:seedOf(id),live:0,on:1,host:0,tag:"Supporter",c:p.city||"",
+  country:typeof p.country==='string'?p.country:'',
   avatarUrl:obPhotoUrl(p.avatarUrl||""),coverUrl:obPhotoUrl(p.coverUrl||""),gender:p.gender,
   lvl:p.level||1,sent:p.coinsSent||0,recv:p.coinsReceived||0,v:String(p.followers||0),hosts:0,joined:p.joined||"",callId:p.callId}}
 /* hosts can show up in chats or missed calls before the Home list arrives */
@@ -21615,7 +21629,7 @@ Native.on('data.chats',d=>{
  Chats.hasMore=!Chats.paginationStopped&&pagesRemain;
  Chats.unreadCount=d.unreadCount??Chats.rows.reduce((sum,c)=>sum+c.unread,0);Chats.unreadConversations=d.unreadConversations??Chats.rows.filter(c=>c.unread>0).length;
  Chats.loadingMore=false;Chats.requestPage=0;Chats.moreError='';
- const active=Chats.rows.find(c=>c.user.id===S.h);if(Chats.threadPermission?.with===S.h&&typeof active?.canSend==='boolean'){Chats.threadPermission.canSend=active.canSend;Chats.threadPermission.reason=active.sendDisabledReason;if(S.v==='thread')zcUpdateSendControls()}if(S.v==='chats')r();
+ const active=Chats.rows.find(c=>c.user.id===S.h);if(Chats.threadPermission?.with===S.h&&typeof active?.canSend==='boolean'){Chats.threadPermission.canSend=active.canSend;Chats.threadPermission.reason=active.sendDisabledReason;if(S.v==='thread')zcUpdateSendControls()}if(S.v==='thread')zcPaintPeerStatus();if(S.v==='chats')r();
 });
 Native.on('data.loading',d=>{
  if(d.resource!=='chats')return;const page=d.page||1;
@@ -21682,14 +21696,22 @@ function zcConfirmMessage(d,kind){
 }
 
 /* Inbox rows carry identity and presence; a known creator record adds rate and live status. */
-function zcThreadPerson(){const base=g(S.h)||{id:S.h||'',n:'BinzoLive user',seed:0,presenceKnown:false,...zcSenderCards.get(String(S.user?.id||'')+':'+String(S.h))},row=Chats.rows.find(c=>c.user.id===S.h);if(!row)return zcPresencePerson(base);const p=zcPerson(row);return {...p,rate:base.rate||p.rate,stream:base.stream||null,viewers:base.viewers||0}}
+function zcThreadPerson(){
+ const base=g(S.h)||(PEOPLE[S.h]?{...PEOPLE[S.h],presenceKnown:false}:null)||{id:S.h||'',n:'BinzoLive user',seed:0,presenceKnown:false,...zcSenderCards.get(String(S.user?.id||'')+':'+String(S.h))},row=Chats.rows.find(c=>c.user.id===S.h);
+ // Discovery may infer a country from a phone number. Chat location comes only
+ // from its participant payload, a loaded public profile or a saved member.
+ if(!row){const profile=typeof Zu!=='undefined'&&Zu.id===S.h&&Zu.profile?.id===S.h?Zu.profile:PEOPLE[S.h],city=profile?.city??profile?.c??'';return zcPresencePerson({...base,city,c:city,country:profile?.country??''})}
+ const p=zcPerson(row);return {...p,city:row.user.city||'',c:row.user.city||'',country:row.user.country||'',rate:base.rate||p.rate,stream:base.stream||null,viewers:base.viewers||0};
+}
 function zcThreadStatus(h){return [h.presenceKnown===false?'':h.stream?'In live room':h.on?'Online':'Offline',!isHostWallet()&&h.rate>0?n(h.rate)+' coins/min':''].filter(Boolean).join(' · ')}
 function zcPeerTypingActive(peer=S.h){return !!peer&&String(Chats.typingPeer)===String(peer)&&Chats.typingUntil>Date.now()}
 function zcThreadStatusText(h){return zcPeerTypingActive(h.id)?'Typing…':zcThreadStatus(h)}
 function zcTypingMarkup(h){return `<div id="zc-typing-indicator" class="zc-typing-row" role="status" aria-live="polite" aria-label="${esc(first(h.n))} is typing" ${!zcPeerTypingActive(h.id)?'hidden':''}><span class="zc-typing-avatar" aria-hidden="true">${zcPhoto(h)}</span><span class="zc-typing-bubble" aria-hidden="true"><i></i><i></i><i></i></span></div>`}
-function zcPaintPeerStatus(){const status=document.getElementById('zc-thread-status');if(!status||S.v!=='thread')return;const active=zcPeerTypingActive(),text=active?'Typing…':zcThreadStatus(zcThreadPerson());status.classList.toggle('is-typing',active);if(status.textContent!==text)status.textContent=text;const indicator=document.getElementById('zc-typing-indicator'),history=document.getElementById('tf');if(indicator&&indicator.hidden===active){const atEnd=history&&history.scrollHeight-history.scrollTop-history.clientHeight<80;indicator.hidden=!active;if(atEnd)history.scrollTop=history.scrollHeight}}
+function zcPaintPeerStatus(){const status=document.getElementById('zc-thread-status');if(!status||S.v!=='thread')return;const peer=zcThreadPerson();zcPaintPeerLocation(peer);const active=zcPeerTypingActive(),text=active?'Typing…':zcThreadStatus(peer);status.classList.toggle('is-typing',active);if(status.textContent!==text)status.textContent=text;const indicator=document.getElementById('zc-typing-indicator'),history=document.getElementById('tf');if(indicator&&indicator.hidden===active){const atEnd=history&&history.scrollHeight-history.scrollTop-history.clientHeight<80;indicator.hidden=!active;if(atEnd)history.scrollTop=history.scrollHeight}}
 function zcClearPeerTyping(peer='',repaint=true){if(peer&&String(Chats.typingPeer)!==String(peer))return;const changed=!!Chats.typingPeer;zcTypingInVersion++;clearTimeout(zcTypingInTimer);zcTypingInTimer=null;Chats.typingPeer='';Chats.typingUntil=0;if(changed&&repaint)zcPaintPeerStatus()}
 function zcReceivePeerTyping(d){const peer=String(d.from||'');if(DEMO||!zcViewingThread(peer))return;if(!d.typing){zcClearPeerTyping(peer);return}const until=Date.parse(d.expiresAt||'');if(!Number.isFinite(until)||until<=Date.now()){zcClearPeerTyping(peer);return}Chats.typingPeer=peer;Chats.typingUntil=until;const version=++zcTypingInVersion;clearTimeout(zcTypingInTimer);zcTypingInTimer=setTimeout(()=>{if(version===zcTypingInVersion&&Chats.typingPeer===peer){Chats.typingPeer='';Chats.typingUntil=0;zcPaintPeerStatus()}},Math.max(0,until-Date.now())+40);zcPaintPeerStatus()}
+function zcPaintPeerLocation(h=zcThreadPerson()){const node=document.getElementById('zc-thread-location');if(!node)return;const location=personLocation(h);if(node.textContent!==location)node.textContent=location;node.closest('.zc-thread-location-row').hidden=!location;node.title=location;node.setAttribute('aria-label',location?'Location: '+location:'')}
+function zcThreadLocation(h){const location=personLocation(h);return `<div class="zc-thread-location-row" ${location?'':'hidden'}>${zi('location',14)}<span id="zc-thread-location" class="zc-thread-location" title="${esc(location)}" aria-label="${location?'Location: '+esc(location):''}">${esc(location)}</span></div>`}
 function zcThreadHeader(h){const id=domId(h.id),member=!isHostWallet(),typing=zcPeerTypingActive(h.id);return `<header class="zc-thread-header">${backButton("go('chats')",{slot:"zc-thread-back"})}<button class="zc-thread-person" onclick="go('host','${id}')" aria-label="Open ${esc(h.n)} profile"><span class="zc-avatar-wrap">${zcPhoto(h)}<i class="zc-thread-presence ${h.on?'online':''}" aria-label="${h.on?'Online':'Offline'}" ${h.presenceKnown===false?'hidden':''}></i></span><span class="zc-thread-title"><b><span>${esc(h.n)}</span>${homeVerified(h)}</b><small id="zc-thread-status" class="${typing?'is-typing':''}" role="status" aria-live="polite" aria-atomic="true">${esc(zcThreadStatusText(h))}</small></span></button><div class="zc-thread-actions">${member?`<button aria-label="Voice call" onclick="homeCall('${id}',true)">${hi('ph',22)}</button><button class="zc-thread-video" aria-label="Video call" onclick="homeCall('${id}')">${hi('vid',22)}</button>`:isApprovedHost()&&zcPeerIsMember(h)?zcHostCallButtons(h):''}<div class="zc-thread-more"><button aria-label="More options" aria-haspopup="menu" aria-expanded="false" onclick="zcThreadMenu()">${ci('more',22)}</button><div class="zc-thread-menu" role="menu" hidden><button role="menuitem" onclick="go('host','${id}')">${hi('user',18)} View profile</button>${member?`<button role="menuitem" onclick="zcThreadMenu(false);homeGifts('${id}')">${hi('gift',18)} Send a gift</button>`:''}${h.stream?`<button role="menuitem" onclick="homeOpen('${id}')">${hi('broadcast',18)} Join live stream</button>`:''}</div></div></div></header>`}
 /* A host may call a member at any time, by voice or video. */
 function zcPeerIsMember(h){return h?.serverRole==='user'||(!!h&&!h.verified&&h.role!=='host'&&h.serverRole!=='host')}
@@ -21801,7 +21823,7 @@ function zcResizeComposer(){
 function zcUpdateComposer(){zcResizeComposer();const button=document.querySelector('.zc-composer-send');if(!button)return;const send=!!document.getElementById('ti')?.value.trim()||!!Chats.editing,label=send?'Send message':'Record voice message';if(button.getAttribute('aria-label')!==label){button.setAttribute('aria-label',label);button.innerHTML=ci(send?'send':'mic',22)}button.classList.toggle('is-mic',!send);button.disabled=!!zcThreadBlocked()}
 window.addEventListener('resize',()=>{if(S.v==='thread')zcResizeComposer()});
 function zcComposerAction(){if(document.getElementById('ti')?.value.trim()||Chats.editing)zcThreadSend();else{zcTypingStop();window.ZimiChatVoice?.start()}}
-function zcThread(){if(Chats.contextPeer!==S.h){Chats.reply=null;Chats.editing=null;Chats.menu='';Chats.contextPeer=S.h;zcNewMessages=0}const h=zcThreadPerson();return `<div class="zc-thread zc-thread-reference">${zcThreadHeader(h)}${zcThreadLive(h)}<div class="zc-history"><div class="zc-thread-scroll" id="tf" onscroll="zcHistoryScroll()"></div><button class="zc-jump-latest" type="button" hidden onclick="zcJumpLatest()">${ci('chev',16)}<span>New messages</span></button></div><div class="fx" id="fl"></div><div id="zc-thread-gifts" class="zc-thread-gifts">${zcThreadGifts(h)}</div>${zcThreadComposer(h)}<div id="zc-menu-root"></div></div>${homeGiftSheet()}`}
+function zcThread(){if(Chats.contextPeer!==S.h){Chats.reply=null;Chats.editing=null;Chats.menu='';Chats.contextPeer=S.h;zcNewMessages=0}const h=zcThreadPerson();return `<div class="zc-thread zc-thread-reference">${zcThreadHeader(h)}${zcThreadLocation(h)}${zcThreadLive(h)}<div class="zc-history"><div class="zc-thread-scroll" id="tf" onscroll="zcHistoryScroll()"></div><button class="zc-jump-latest" type="button" hidden onclick="zcJumpLatest()">${ci('chev',16)}<span>New messages</span></button></div><div class="fx" id="fl"></div><div id="zc-thread-gifts" class="zc-thread-gifts">${zcThreadGifts(h)}</div>${zcThreadComposer(h)}<div id="zc-menu-root"></div></div>${homeGiftSheet()}`}
 function zcUpdateSendControls(){const reason=zcThreadBlocked();document.querySelectorAll("[data-chat-send],.zc-gift-button").forEach(button=>{const browse=button.classList.contains('zc-gift-button')&&zcCanBrowseGifts(zcThreadPerson());button.disabled=!browse&&!!reason;button.title=browse?'':reason});document.querySelectorAll('.zc-gift-strip>button').forEach(button=>{const sending=!!Home.giftBusy&&Home.giftAttempt?.to===S.h&&Home.giftAttempt?.gift===button.dataset.quickGift;button.disabled=!!reason||Home.giftBusy;button.title=reason;button.classList.toggle('is-sending',sending);button.setAttribute('aria-busy',String(sending))});zcUpdateComposer();const status=document.getElementById("zc-send-status");if(status){status.hidden=!reason;status.textContent=reason}}
 function zcPaintJump(){const button=document.querySelector('.zc-jump-latest');if(!button)return;button.hidden=!zcNewMessages;button.querySelector('span').textContent=zcNewMessages===1?'New message':`${zcNewMessages} new messages`}
 function zcHistoryScroll(){const history=document.getElementById('tf');if(history&&history.scrollHeight-history.scrollTop-history.clientHeight<80){zcNewMessages=0;zcPaintJump()}zcScheduleRead()}
@@ -22934,11 +22956,33 @@ function zpApply(data){
   }
   ZProfile.error='';ZProfile.requested=true;Object.assign(ContentLoading.profileSettings,{loading:false,error:''});zpTheme()
 }
+let profileLocationOwner='';
+function profileLocationPaint(){const button=document.getElementById('editdevice-location');if(!button)return;const busy=profileLocationOwner===S.user?.id;button.disabled=busy||!!S.profileSaving;button.setAttribute('aria-busy',String(busy));button.querySelector('span').textContent=busy?'Finding your city…':'Use device location'}
+function profileLocationSync(){
+  if(DEMO)return appNotice('Device location is available in the app.');
+  if(!S.loggedIn||!S.user?.id||profileLocationOwner||S.profileSaving)return;
+  profileLocationOwner=S.user.id;profileLocationPaint();Native.send('profile.location.sync',{});
+}
+Native.on('data.profileLocation',d=>{
+  if(!S.loggedIn||d.userId!==S.user?.id)return;
+  if(d.requested){profileLocationOwner='';profileLocationPaint()}
+  if(d.status==='updated'&&typeof d.city==='string'&&typeof d.country==='string'){
+    const updateCity=d.requested||S.v!=='editprofile'||(S.editCity||'')===(S.user.city||''),updateCountry=d.requested||S.v!=='editprofile'||(S.editCountry||'')===(S.user.country||'');
+    Object.assign(S.user,{city:d.city,country:d.country});Object.assign(me,{c:d.city,country:d.country});
+    if(ZProfile.data?.profile.id===d.userId)Object.assign(ZProfile.data.profile,{city:d.city,country:d.country});
+    if(typeof Zu!=='undefined'&&Zu.id===d.userId&&Zu.profile)Object.assign(Zu.profile,{city:d.city,country:d.country});
+    for(const [update,key,id,value]of [[updateCity,'editCity','editcity',d.city],[updateCountry,'editCountry','editcountry',d.country]])if(update){S[key]=value;const input=document.getElementById(id);if(input)input.value=value}
+    if(typeof zuPaintLocation==='function'&&zuSelf())zuPaintLocation(zuPeer());
+    if(d.requested)appNotice('City and country updated.');
+  }else if(d.requested)appNotice(d.status==='denied'?'Allow location access in your device settings, then try again.':'Could not find your city. Please try again.');
+});
+for(const event of ['session.none','session.expired','session.restoring'])Native.on(event,()=>{profileLocationOwner=''});
+for(const event of ['session','auth.ok'])Native.on(event,()=>{if(profileLocationOwner!==S.user?.id)profileLocationOwner=''});
 function zpTheme(){if(window.ZimiThemes){window.ZimiThemes.apply();return}const mode=ZProfile.data?.preferences?.appearance||'dark',light=mode==='light'||(mode==='system'&&matchMedia('(prefers-color-scheme: light)').matches);document.documentElement.classList.toggle('zp-light',light);if(!['welcome','login'].includes(S.v)){document.documentElement.dataset.theme=light?'light':'dark';document.documentElement.dataset.canvas=light?'#fff5fa':'#210f1d'}}
 window.ZimiProfile={render:zpScreen,theme:zpTheme};
 window.ZimiHome.views.profile=zpScreen;window.ZimiHome.views.settings=zpScreen;window.ZimiHome.views['settings-detail']=zpDetailScreen;
 const zpPreviousAfterRender=window.ZimiHome.afterRender;
-window.ZimiHome.afterRender=()=>{zpPreviousAfterRender();if(zpActive()&&!ZProfile.requested&&!DEMO){ZProfile.requested=true;queueMicrotask(zpLoad)}};
+window.ZimiHome.afterRender=()=>{zpPreviousAfterRender();profileLocationPaint();if(zpActive()&&!ZProfile.requested&&!DEMO){ZProfile.requested=true;queueMicrotask(zpLoad)}};
 document.addEventListener('aurora:navigate',()=>{if(S.v!=='settings-detail')zpClose()});
 matchMedia('(prefers-color-scheme: light)').addEventListener?.('change',()=>{zpTheme()});
 Native.on('data.profileSettings',data=>{zpApply(data);if(['profile','settings'].includes(S.v))r();if(ZProfile.dialog&&ZProfile.dialogLoading&&!ZProfile.saving&&!ZProfile.privacyBusy){ZProfile.dialogLoading=false;ZProfile.draft=zpDraft(data);zpPaintDialog()}else if(S.v==='settings-detail'&&!ZProfile.saving&&!ZProfile.privacyBusy&&!['language','privacy'].includes(ZProfile.dialog))zpPaintDialog()});
@@ -24087,6 +24131,13 @@ function zuPaint(){
   r();
   if(focused?.startsWith('zu-'))document.getElementById(focused)?.focus({preventScroll:true});
 }
+function zuPaintLocation(p){
+  const meta=document.querySelector('.zu-page .zu-meta'),page=document.querySelector('.zu-page');if(!meta)return;
+  const location=personLocation(p);let node=meta.querySelector('.zu-meta-city');
+  if(!location){node?.remove();page?.classList.remove('zu-has-city');return}
+  if(!node){node=document.createElement('span');node.className='zu-meta-city';node.innerHTML=zi('location',14)+'<span></span>';meta.prepend(node)}
+  node.querySelector('span').textContent=location;node.setAttribute('aria-label','Location: '+location);page?.classList.add('zu-has-city');
+}
 function zuDate(value,yearOnly=false){
   if(!value)return '';
   const date=new Date(value);
@@ -24098,7 +24149,7 @@ function zuPeer(){
   const h=zuKnown(zuId());
   if(!h)return null;
   // Cached discovery/conversation identity may enable messaging while details load.
-  return {id:h.id,name:h.n,avatarUrl:h.avatarUrl,coverUrl:h.coverUrl,gender:h.gender,city:h.c,
+  return {id:h.id,name:h.n,avatarUrl:h.avatarUrl,coverUrl:h.coverUrl,gender:h.gender,city:h.c,country:h.country,
     role:h.role,serverRole:h.serverRole,verified:h.verified===true,about:h.about||'',category:h.cat,
     online:!!h.on,availableForCall:!!h.available,ratePerMin:h.rate,stream:h.stream||null};
 }
@@ -24304,7 +24355,7 @@ function zuIdentity(p){
     ${owner?`<button type="button" id="zu-edit-self" class="zu-owner-edit" aria-label="Edit profile" onclick="go('editprofile')">${zi('edit',14)}<span>Edit profile</span></button>`:showFollow?`<button id="zu-follow" class="zu-follow ${p.following?'is-following':''}" onclick="zuFollow()" aria-pressed="${!!p.following}" ${Zu.followBusy||zuOffline()?'disabled':''}>${hi(p.following?'check':'plus',16)}${followLabel}</button>`:''}</div>
     ${Zu.loading?zuSkeleton():Zu.error?`<div class="zu-error" role="alert"><h1>Profile unavailable</h1><p>${esc(Zu.error)}</p><button class="zu-secondary" onclick="zuRetry()">Try again</button></div>`:`
     <div class="zu-identity"><h1>${esc(p.name)}</h1>${ready&&!owner&&p.followsYou?'<span class="zu-follows-you">Follows you</span>':''}
-    <div class="zu-meta">${p.city?`<span class="zu-meta-city">${zi('location',14)}${esc(p.city)}</span>`:''}${p.languages?.length?`<span class="zu-meta-language">${zi('language',14)}${esc(p.languages[0])}</span>`:''}${host&&p.category?`<span class="zu-category">${ci('sparkle',13)}${esc(p.category)}</span>`:''}</div>
+    <div class="zu-meta">${personLocation(p)?`<span class="zu-meta-city" aria-label="Location: ${esc(personLocation(p))}">${zi('location',14)}<span>${esc(personLocation(p))}</span></span>`:''}${p.languages?.length?`<span class="zu-meta-language">${zi('language',14)}${esc(p.languages[0])}</span>`:''}${host&&p.category?`<span class="zu-category">${ci('sparkle',13)}${esc(p.category)}</span>`:''}</div>
     ${Zu.followError?`<p class="zu-inline-error" role="alert">${esc(Zu.followError)}</p>`:''}
     ${bio}${stats}
     ${owner?`<button type="button" class="zu-agency-link" onclick="ZimiAgency.open('profile')">${zi('people',18)} ${memberOwner||isApprovedHost()?'My agency':'Become a Host'} ${hi('arrow',16)}</button>`:''}
@@ -24370,7 +24421,7 @@ function zuActions(p){
 }
 function zuScreen(){
   const p=zuPeer(),cover=imageSrc(p?.coverUrl),owner=zuSelf();
-  const pageClass=`zu-reference-page ${owner?'zu-own-page':'zu-public-page'} ${zuApproved(p)?'zu-host-page':'zu-user-page'}${owner&&!isHostWallet()?' zu-member-page':''}${p?.city?' zu-has-city':''}${p?.languages?.length?' zu-has-language':''}`;
+  const pageClass=`zu-reference-page ${owner?'zu-own-page':'zu-public-page'} ${zuApproved(p)?'zu-host-page':'zu-user-page'}${owner&&!isHostWallet()?' zu-member-page':''}${personLocation(p)?' zu-has-city':''}${p?.languages?.length?' zu-has-language':''}`;
   return `<section class="zu-page ${pageClass}" aria-label="${owner?'Your profile':'User profile'}"><div class="zu-cover ${cover?'has-photo':''}">${cover?`<img class="zu-cover-photo zh-photo-pending" src="${cover}" alt="${esc(p.name)}’s cover" onerror="this.hidden=true;this.parentElement.classList.remove('has-photo')">`:`<div class="zu-cover-art" aria-hidden="true"><i></i><i></i><i></i><span>${ci('image',22)}</span></div>`}<div class="zu-cover-shade"></div>
     <header class="zu-toolbar">${backButton('zuBack()',{media:true})}<span>Profile</span>${owner?`<button class="zu-toolbar-more" aria-label="Share profile" onclick="zuShare()" ${!p||Zu.error?'disabled':''}>${hi('share',20)}</button>`:`<button class="zu-toolbar-more" aria-label="More profile options" onclick="zuOpenOptions()" ${!p||Zu.error?'disabled':''}>${ci('more',21)}</button>`}</header>${owner?`<input id="zu-cover-input" type="file" accept="image/*" aria-label="Choose cover photo" onchange="zuPickCover(event)" hidden><button type="button" class="zu-cover-upload" aria-label="Change cover photo" onclick="zuEditMedia('cover')" ${zuOffline()||ZuCover.preparing||ZuCover.saving||Zu.loading||!Zu.profile?'disabled':''}>${ci('image',18)} ${ZuCover.preparing?'Preparing…':ZuCover.saving?'Saving…':'Change cover'}</button>`:''}${p?zuStatus(p):''}</div>
     <div class="zu-layout">${zuIdentity(p||{})}${zuContent(p)}</div>${zuActions(p)}${homeGiftSheet()}</section>`;

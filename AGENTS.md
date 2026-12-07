@@ -161,6 +161,18 @@ keeps it identical to the original Next.js version.
   are scoped to the session, document and displayed peers. Failed reads retain
   the current status; inaccessible omitted peers have an unknown/hidden badge.
   Update badge nodes without replacing chat history, composer or unread state.
+- Public profiles and private chat headers show saved city and country for both
+  members and hosts. `src/public-location-device.ts` asks once per account whether
+  to share that public location, then uses foreground device permission and one
+  bounded sample. Android requests coarse location only; iOS uses When In Use.
+  Reverse geocoding stays on-device; send only city/country to authenticated
+  `PATCH /profile/location`, never coordinates, street, district or postcode.
+  `src/public-location.ts` scopes work to account/session/document and refreshes
+  after sign-in/onboarding and on foreground return, at most once per 30 minutes
+  after success. Denial never blocks access or prompts repeatedly. Edit profile's
+  Use device location is the explicit retry. Stop sampling on background; preserve
+  manual profile drafts and chat history, composer, typing and scroll on updates.
+  Never infer chat/profile location from a phone country or Home flag fallback.
 - The bottom tabs are Home, Chat, Profile and Settings (the chat route remains
   `chats`). Explore is removed; old Explore routes resolve to Home. `all-creators`
   (from the Home empty state) is a detail page with Back and no bottom tabs.

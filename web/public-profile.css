@@ -22,6 +22,7 @@
 .zu-identity{padding-top:16px}.zu-eyebrow{display:block;color:var(--accent-ink);font-size:9px;font-weight:700;letter-spacing:1.7px;margin-bottom:7px}
 .zu-identity h1{font-size:29px;line-height:1.2;letter-spacing:-1px;overflow-wrap:anywhere;font-weight:750}
 .zu-meta{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:10px;color:var(--muted);font-size:11px;line-height:1.5}.zu-meta>span{display:inline-flex;align-items:center;gap:4px}.zu-meta .zu-category{color:var(--accent-ink)}
+.zu-meta-city{min-width:0;max-width:100%}.zu-meta-city>svg{flex:none}.zu-meta-city>span{min-width:0;overflow-wrap:anywhere}
 .zu-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:22px 0 19px;padding:17px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
 .zu-stats>div{display:flex;flex-direction:column;align-items:center;gap:5px;min-width:0}.zu-stats>div+div{border-left:1px solid var(--line)}.zu-stats strong{font-size:20px;font-weight:700;line-height:1.15;letter-spacing:-.5px;max-width:100%;overflow-wrap:anywhere}.zu-stats span{font-size:10px;color:var(--muted)}
 .zu-bio{font-size:12px;color:var(--muted);line-height:1.8;white-space:pre-line;overflow-wrap:anywhere}

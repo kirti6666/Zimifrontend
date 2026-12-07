@@ -170,11 +170,33 @@ function zpApply(data){
   }
   ZProfile.error='';ZProfile.requested=true;Object.assign(ContentLoading.profileSettings,{loading:false,error:''});zpTheme()
 }
+let profileLocationOwner='';
+function profileLocationPaint(){const button=document.getElementById('editdevice-location');if(!button)return;const busy=profileLocationOwner===S.user?.id;button.disabled=busy||!!S.profileSaving;button.setAttribute('aria-busy',String(busy));button.querySelector('span').textContent=busy?'Finding your city…':'Use device location'}
+function profileLocationSync(){
+  if(DEMO)return appNotice('Device location is available in the app.');
+  if(!S.loggedIn||!S.user?.id||profileLocationOwner||S.profileSaving)return;
+  profileLocationOwner=S.user.id;profileLocationPaint();Native.send('profile.location.sync',{});
+}
+Native.on('data.profileLocation',d=>{
+  if(!S.loggedIn||d.userId!==S.user?.id)return;
+  if(d.requested){profileLocationOwner='';profileLocationPaint()}
+  if(d.status==='updated'&&typeof d.city==='string'&&typeof d.country==='string'){
+    const updateCity=d.requested||S.v!=='editprofile'||(S.editCity||'')===(S.user.city||''),updateCountry=d.requested||S.v!=='editprofile'||(S.editCountry||'')===(S.user.country||'');
+    Object.assign(S.user,{city:d.city,country:d.country});Object.assign(me,{c:d.city,country:d.country});
+    if(ZProfile.data?.profile.id===d.userId)Object.assign(ZProfile.data.profile,{city:d.city,country:d.country});
+    if(typeof Zu!=='undefined'&&Zu.id===d.userId&&Zu.profile)Object.assign(Zu.profile,{city:d.city,country:d.country});
+    for(const [update,key,id,value]of [[updateCity,'editCity','editcity',d.city],[updateCountry,'editCountry','editcountry',d.country]])if(update){S[key]=value;const input=document.getElementById(id);if(input)input.value=value}
+    if(typeof zuPaintLocation==='function'&&zuSelf())zuPaintLocation(zuPeer());
+    if(d.requested)appNotice('City and country updated.');
+  }else if(d.requested)appNotice(d.status==='denied'?'Allow location access in your device settings, then try again.':'Could not find your city. Please try again.');
+});
+for(const event of ['session.none','session.expired','session.restoring'])Native.on(event,()=>{profileLocationOwner=''});
+for(const event of ['session','auth.ok'])Native.on(event,()=>{if(profileLocationOwner!==S.user?.id)profileLocationOwner=''});
 function zpTheme(){if(window.ZimiThemes){window.ZimiThemes.apply();return}const mode=ZProfile.data?.preferences?.appearance||'dark',light=mode==='light'||(mode==='system'&&matchMedia('(prefers-color-scheme: light)').matches);document.documentElement.classList.toggle('zp-light',light);if(!['welcome','login'].includes(S.v)){document.documentElement.dataset.theme=light?'light':'dark';document.documentElement.dataset.canvas=light?'#fff5fa':'#210f1d'}}
 window.ZimiProfile={render:zpScreen,theme:zpTheme};
 window.ZimiHome.views.profile=zpScreen;window.ZimiHome.views.settings=zpScreen;window.ZimiHome.views['settings-detail']=zpDetailScreen;
 const zpPreviousAfterRender=window.ZimiHome.afterRender;
-window.ZimiHome.afterRender=()=>{zpPreviousAfterRender();if(zpActive()&&!ZProfile.requested&&!DEMO){ZProfile.requested=true;queueMicrotask(zpLoad)}};
+window.ZimiHome.afterRender=()=>{zpPreviousAfterRender();profileLocationPaint();if(zpActive()&&!ZProfile.requested&&!DEMO){ZProfile.requested=true;queueMicrotask(zpLoad)}};
 document.addEventListener('aurora:navigate',()=>{if(S.v!=='settings-detail')zpClose()});
 matchMedia('(prefers-color-scheme: light)').addEventListener?.('change',()=>{zpTheme()});
 Native.on('data.profileSettings',data=>{zpApply(data);if(['profile','settings'].includes(S.v))r();if(ZProfile.dialog&&ZProfile.dialogLoading&&!ZProfile.saving&&!ZProfile.privacyBusy){ZProfile.dialogLoading=false;ZProfile.draft=zpDraft(data);zpPaintDialog()}else if(S.v==='settings-detail'&&!ZProfile.saving&&!ZProfile.privacyBusy&&!['language','privacy'].includes(ZProfile.dialog))zpPaintDialog()});

@@ -137,6 +137,7 @@ export function parseWebMessage(raw: string): WebMessage | null {
     case "themes.premium.checkout": valid = idempotency(d.idempotencyKey) && paymentRoute(d.route) && Object.keys(d).every(key => ["idempotencyKey", "route"].includes(key)); break;
     case "payments.routes.load": valid = Number.isSafeInteger(d.requestId) && Number(d.requestId) > 0 && Object.keys(d).every(key => key === "requestId"); break;
     case "profile.settings.load": valid = true; break;
+    case "profile.location.sync": valid = Object.keys(d).length === 0; break;
     case "profile.load": valid = identifier(d.id) && Object.keys(d).every(key => ["id", "requestId"].includes(key)); break;
     case "profile.share": valid = typeof d.id === "string" && d.id.trim().length > 0 && d.id.length <= 128 &&
       typeof d.name === "string" && d.name.length <= 100 && Object.keys(d).every(key => ["id", "name"].includes(key)); break;

@@ -125,6 +125,10 @@ function harness(initialAppState = 'active', initialLink = null, liveStreaming =
       if (id === './push') return pushModule;
       if (id === './incoming-call-actions') return incomingModule;
       if (id === './device-permissions') return devicePermissionModule;
+      if (id === './public-location-device') return { readDeviceCity: async (...args) => {
+        calls.push({ name: 'readDeviceCity', args });
+        return overrides.readDeviceCity ? overrides.readDeviceCity(...args) : { status: 'unavailable' };
+      } };
       if (id === './features') return { LIVE_STREAMING_ENABLED: liveStreaming };
       if (id === './chat-photo-download') return { downloadChatPhoto: async (to, messageId, current) => { calls.push({ name: 'downloadChatPhoto', args: [to, messageId, current] }); if (overrides.downloadChatPhoto) return overrides.downloadChatPhoto(to, messageId, current); } };
       if (id === './api/realtime') return { VERIFY_PEER: 'zimi-team', connectRealtime: (token, onEvent, userId, initiallyActive) => {
@@ -176,6 +180,35 @@ function harness(initialAppState = 'active', initialLink = null, liveStreaming =
 const streamingHarness = (state = 'active', link = null) => harness(state, link, true);
 const findShellWeb = node => !node || typeof node !== 'object' ? null : node.type === 'WebView' ? node : [node.props?.children].flat().map(findShellWeb).find(Boolean) || null;
 
+test('public location sync starts after completed sign-in, supports retry, and validates native-only coordinates',async()=>{
+  const h=harness(),location={city:'Pune',country:'India'};
+  h.overrides.me=()=>({...account(),requiresOnboarding:false});
+  h.overrides.readDeviceCity=async()=>({status:'found',location});h.overrides.updateLocation=async value=>value;
+  try {
+    await h.session.setSessionTokens(tokenPair());h.bridge.handle({type:'ready',data:{demo:false}});await settle();
+    assert.equal(h.count('readDeviceCity'),1);assert.equal(h.count('updateLocation'),1);
+    assert.deepEqual(plain(h.find('data.profileLocation').at(-1).data),{userId:'alice',requested:false,status:'updated',...location});
+    h.activities.forEach(fn=>fn('background'));h.activities.forEach(fn=>fn('active'));await settle();
+    assert.equal(h.count('readDeviceCity'),1,'A quick resume is throttled');
+    h.bridge.handle({type:'profile.location.sync',data:{}});await settle();assert.equal(h.count('readDeviceCity'),2);
+    assert.equal(h.find('data.profileLocation').at(-1).data.requested,true);
+    for(const data of [{latitude:1,longitude:2},{userId:'bob'},{city:'Fake',country:'Fake'}])
+      assert.equal(h.webMessages.parseWebMessage(JSON.stringify({type:'profile.location.sync',data})),null);
+  } finally {h.bridge.close()}
+});
+test('public location sync waits for onboarding and discards retired device results',async()=>{
+  const h=harness(),pending=deferred();
+  try {
+    await h.session.setSessionTokens(tokenPair());h.bridge.handle({type:'ready',data:{demo:false}});await settle();
+    assert.equal(h.count('readDeviceCity'),0,'No location dialog during registration');
+    h.overrides.saveProfile=()=>({...account(),requiresOnboarding:false});h.overrides.readDeviceCity=()=>pending.promise;
+    h.bridge.handle({type:'profile.save',data:{onboarding:true,name:'Alice',requestId:1}});await settle();
+    assert.equal(h.count('readDeviceCity'),1,'Completed onboarding enables automatic location');
+    h.bridge.handle({type:'auth.logout',data:{}});await settle();
+    pending.resolve({status:'found',location:{city:'Pune',country:'India'}});await settle();
+    assert.equal(h.count('updateLocation'),0);assert.equal(h.find('data.profileLocation').length,0);
+  } finally {h.bridge.close()}
+});
 test('profile directory messages require bounded search, page and filter fields only', async () => {
   const h = harness(), parse = message => h.webMessages.parseWebMessage(JSON.stringify(message));
   for (const data of [{ q: '', filter: 'all' }, { q: '  Riya  ', page: 1, filter: 'online' }, { q: 'x'.repeat(100), page: 10000, filter: 'all' }])

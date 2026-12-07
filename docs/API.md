@@ -64,6 +64,36 @@ with backoff. Backgrounding/cleanup aborts pending requests. It never touches th
 existing financial installation ID or first-launch permission state. Run
 `npm run test:acquisition` for transport, lifecycle, OTP and permission regressions.
 
+## Device city and country
+
+The native app requests consent to display city/country on the account's profile
+and in private chats. After completed sign-in or onboarding it requests foreground
+location permission (Android approximate only, iOS When In Use). A single sample
+times out after 15 seconds and stops on background; reverse geocoding is bounded
+to 10 seconds. Only the resulting city and country are sent to the app's backend
+and WebView; coordinates and address details are not included.
+
+`PATCH /profile/location` accepts and returns `{city,country}` for the authenticated
+account. Both labels are required, trimmed, bounded to 100 characters, and cannot
+contain control characters. Failed or incomplete detection retains the saved
+location. Successful automatic updates are throttled to 30 minutes and checked
+again on foreground return; denied permission never automatically reopens a prompt.
+Edit profile sends `profile.location.sync {}` for an explicit retry. Native
+`data.profileLocation {userId,requested,status,city?,country?}` reports completion,
+with account/session/document guards. The UI patches city/country without clearing
+drafts, history, typing or scroll. Public profile and chat participant responses
+carry the saved fields for either role; no phone-country inference is used there.
+
+Run `npm run test:location` for device permission/cancellation, identity isolation,
+API payload and profile/chat UI checks. `expo-location` requires a rebuilt native
+binary; rebuilding the web bundle alone cannot add its device permissions/module.
+The native adapter checks for `ExpoLocation` before lazily loading its JavaScript
+API. Older development binaries remain usable and skip device location until the
+native app is rebuilt and installed; Metro reload alone cannot install the module.
+Use `npm run android:rebuild` after adding native modules or changing native
+permissions. It explicitly preserves the native folder with `--no-clean`, applies
+the Expo plugins, restores USB development connections and builds/installs Android.
+
 ## Public profile search
 
 Search uses `profiles.search {q,page,filter}` for both members and hosts, backed

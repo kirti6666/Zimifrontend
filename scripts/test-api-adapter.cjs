@@ -256,6 +256,22 @@ const voice = 'data:audio/webm;codecs=opus;base64,' + voiceBytes.toString('base6
   assert.equal(separateHostImages.coverUrl,'https://cdn.example.test/cover.jpg');
   assert.equal(separateHostImages.creatorCardUrl,'https://cdn.example.test/card.jpg','Discovery keeps the card separate from the profile cover');
   assert.equal('creatorCardUrl' in adapters.hostFrom({_id:'partial-host',coverUrl:'https://cdn.example.test/cover.jpg'}),false,'Partial profile updates cannot clear a known discovery card');
+  const publicLocation = { city: 'Pune', country: 'India' };
+  const privateLocation = { latitude: 18.5204, longitude: 73.8567, address: 'Private street address' };
+  assert.deepEqual(plain(adapters.publicLocationFrom({ city: ' Pune ', country: ' India ', ...privateLocation })), publicLocation, 'A location acknowledgement contains only the public city and country');
+  for (const invalid of [{ city: 'Pune' }, { country: 'India' }, { ...publicLocation, city: '' }, { ...publicLocation, country: ' ' }, { ...publicLocation, city: 42 }, { ...publicLocation, city: 'x'.repeat(101) }, { ...publicLocation, country: 'In\u0000dia' }]) {
+    assert.throws(() => adapters.publicLocationFrom(invalid), /location could not be confirmed/, 'Incomplete or malformed location acknowledgements cannot overwrite a saved location');
+  }
+  const publicParts = person => ({ city: person.city, country: person.country });
+  for (const role of ['host', 'user']) {
+    const peer = { _id: 'location-peer', name: 'Peer', role, city: ' Pune ', country: ' India ', ...privateLocation };
+    const chat = adapters.chatsFrom({ items: [{ participants: [{ _id: 'location-viewer' }, peer], lastMessage: null }] }, 'location-viewer').chats[0];
+    assert.deepEqual(publicParts(chat.user), publicLocation, `${role} chat peers retain the resolved city and country`);
+    for (const field of Object.keys(privateLocation)) assert.equal(field in chat.user, false, 'Private location details never reach a chat peer');
+  }
+  assert.deepEqual(publicParts(adapters.hostFrom({ _id: 'location-peer', city: 'x'.repeat(101), country: 'In\u0000dia' })), { city: '', country: '' }, 'Public locations are bounded and reject control characters');
+  assert.equal(adapters.hostFrom({ _id: 'location-peer', countryCode: '+91' }).country, undefined, 'A phone dialing prefix never invents a public location');
+  assert.deepEqual(publicParts(adapters.callerFrom({ callerId: 'location-peer', caller: { city: ' Pune ', country: ' India ', ...privateLocation } })), publicLocation, 'Caller identities preserve the same public location fields');
   const reacted = adapters.postFrom({ _id: 'p1', mediaUrl: 'https://media.example.test/p.jpg', kind: 'photo', caption: 'Hi', likes: 3.7, comments: -2, liked: true });
   assert.deepEqual([reacted.likes, reacted.comments, reacted.liked], [3, 0, true], 'Post reactions are whole, non-negative counts');
   assert.equal('likes' in adapters.postFrom({ _id: 'p2', mediaUrl: 'https://media.example.test/p.jpg', kind: 'photo' }), false, 'Posts without reactions stay without them');
@@ -449,6 +465,20 @@ const voice = 'data:audio/webm;codecs=opus;base64,' + voiceBytes.toString('base6
   reset();
   await assert.rejects(api.saveProfile({ name: 'Asha', country: 'x'.repeat(101) }), /country/);
   assert.equal(requests.length, 0);
+
+  reset();
+  expect('PATCH', '/profile/location', publicLocation, body => assert.deepEqual(plain(body), publicLocation, 'Location updates send only city and country, never coordinates or an address'));
+  assert.deepEqual(plain(await api.updateLocation({ city: ' Pune ', country: ' India ', ...privateLocation })), publicLocation);
+  assert.equal(requests.length, 1, 'Automatic location sharing does not overwrite other profile fields or require a profile read'); finished();
+  for (const location of [{ city: '', country: 'India' }, { city: 'Pune', country: '' }, { city: 'x'.repeat(101), country: 'India' }, { city: 'Pu\u0000ne', country: 'India' }]) {
+    reset(); await assert.rejects(api.updateLocation(location), error => error.status === 400); assert.equal(requests.length, 0, 'Invalid automatic location cannot reach the server');
+  }
+  reset();
+  expect('PATCH', '/profile/location', { city: 'Pune' });
+  await assert.rejects(api.updateLocation(publicLocation), /location could not be confirmed/, 'An incomplete server acknowledgement cannot replace the saved city and country'); finished();
+  reset();
+  expect('PATCH', '/profile/location', publicLocation, undefined, { run: () => version++ });
+  await assert.rejects(api.updateLocation(publicLocation), /sign-in changed/, 'A location save acknowledgement is retired after account changes'); finished();
 
   reset();
   let releaseProfileWrite;
@@ -932,12 +962,14 @@ const voice = 'data:audio/webm;codecs=opus;base64,' + voiceBytes.toString('base6
 
   const publicHost = { _id: 'host-id', name: 'Aster', role: 'host', hostStatus: 'approved', isPhoneVerified: true,
     bio: 'Live music and conversation', avatar: { url: 'https://cdn.example.test/avatar.jpg' }, coverUrl: 'https://cdn.example.test/cover.jpg',
-    city: 'Pune', followers: 42, following: 3, isFollowing: true, level: 4, crown: false, createdAt: '2026-01-01T00:00:00.000Z',
+    city: 'Pune', country: 'India', followers: 42, following: 3, isFollowing: true, level: 4, crown: false, createdAt: '2026-01-01T00:00:00.000Z',
     languages: ['English', 'Hindi'], interests: ['Music'], category: 'Music', callRateCoinsPerMinute: 35, isOnline: true, availableForCall: true, stream: null };
   expect('GET', '/users/host-id', { ...publicHost, lifetimeGiftDiamondUnits: 12_345_625_000 });
   const publicProfile = await api.publicProfile('host-id');
   assert.equal(publicProfile.id, 'host-id'); assert.equal(publicProfile.followingCount, 3); assert.equal(publicProfile.followers, 42); assert.equal(publicProfile.following, true);
   assert.equal(publicProfile.role, 'host'); assert.equal(publicProfile.serverRole, 'host'); assert.equal(publicProfile.verified, true);
+  assert.deepEqual(publicParts(publicProfile), publicLocation, 'Public creator profiles retain city and country');
+  assert.deepEqual(publicParts(adapters.publicProfileFrom({ ...publicHost, role: 'user', isVerifiedHost: false })), publicLocation, 'Public member profiles retain the same city and country');
   assert.equal(publicProfile.lifetimeGiftDiamondUnits, 12_345_625_000, 'Public gift Diamond units survive the native adapter exactly');
   assert.equal(publicProfile.joined, publicHost.createdAt); assert.equal(publicProfile.ratePerMin, 35); assert.equal(publicProfile.availableForCall, true);
   assert.deepEqual(plain(publicProfile.interests), ['Music']);
