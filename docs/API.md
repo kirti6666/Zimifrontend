@@ -64,6 +64,36 @@ with backoff. Backgrounding/cleanup aborts pending requests. It never touches th
 existing financial installation ID or first-launch permission state. Run
 `npm run test:acquisition` for transport, lifecycle, OTP and permission regressions.
 
+## Device city and country
+
+The native app requests consent to display city/country on the account's profile
+and in private chats. After completed sign-in or onboarding it requests foreground
+location permission (Android approximate only, iOS When In Use). A single sample
+times out after 15 seconds and stops on background; reverse geocoding is bounded
+to 10 seconds. Only the resulting city and country are sent to the app's backend
+and WebView; coordinates and address details are not included.
+
+`PATCH /profile/location` accepts and returns `{city,country}` for the authenticated
+account. Both labels are required, trimmed, bounded to 100 characters, and cannot
+contain control characters. Failed or incomplete detection retains the saved
+location. Successful automatic updates are throttled to 30 minutes and checked
+again on foreground return; denied permission never automatically reopens a prompt.
+Edit profile sends `profile.location.sync {}` for an explicit retry. Native
+`data.profileLocation {userId,requested,status,city?,country?}` reports completion,
+with account/session/document guards. The UI patches city/country without clearing
+drafts, history, typing or scroll. Public profile and chat participant responses
+carry the saved fields for either role; no phone-country inference is used there.
+
+Run `npm run test:location` for device permission/cancellation, identity isolation,
+API payload and profile/chat UI checks. `expo-location` requires a rebuilt native
+binary; rebuilding the web bundle alone cannot add its device permissions/module.
+The native adapter checks for `ExpoLocation` before lazily loading its JavaScript
+API. Older development binaries remain usable and skip device location until the
+native app is rebuilt and installed; Metro reload alone cannot install the module.
+Use `npm run android:rebuild` after adding native modules or changing native
+permissions. It explicitly preserves the native folder with `--no-clean`, applies
+the Expo plugins, restores USB development connections and builds/installs Android.
+
 ## Public profile search
 
 Search uses `profiles.search {q,page,filter}` for both members and hosts, backed
@@ -374,7 +404,7 @@ for it (login, call failed).
 | Enter the 6-digit code | `POST /auth/otp/verify` `{country_code, phone, otp}` | `Session` |
 | Log out | `POST /auth/logout` | – |
 | Deactivate account | `POST /account/deactivate` `{confirmed: true}` | `{deactivated: true}`; ends calls and revokes all sessions. A newly verified OTP reactivates the same account and preserves its wallet and posts. |
-| Your followers / following | `GET /users/:selfId/followers?page=1&limit=20` or `/following` | Paginated relationships with a public `user`, `total`, `page`, `limit`. Inactive, deleted and blocked peers are excluded before pagination. Only `canViewProfile` peers open a profile; list membership grants no extra access. |
+| Followers / following of any profile (tap the count) | `GET /users/:id/followers?page=1&limit=20` or `/following`; `:id` is your own or any profile you can open | Paginated relationships with a public `user`, `total`, `page`, `limit`. Inactive, deleted and blocked peers are excluded before pagination. Rows show Following / Follow back / Follow from `isFollowing`, `followsYou` and `canFollow` (no button without `canFollow`). Every row opens a profile page; a row without `canViewProfile` opens a private page with only the list's name and photo, and list membership grants no extra access. |
 | Share a profile photo post | `POST /media/upload-url` `{purpose: "post", contentType, contentLength}`, PUT to storage, then `POST /posts` `{mediaKey, kind: "photo", caption}` | A confirmed post; available to verified members and approved hosts. Video posts still require approved host access. |
 | Delete your post | `DELETE /posts/:id` | The deleted post. Only its owner may delete it; repeated deletion is safe. |
 | Set creator card image in call setup | Upload with `purpose: "creator-card"`, then `PATCH /profile` `{creatorCardKey}` | Saved separately as `creatorCardUrl` for discovery cards. Profile `coverUrl` and cover drafts stay unchanged; the setup stays open. |
@@ -386,7 +416,7 @@ for it (login, call failed).
 | Go online or offline | `PATCH /safety` `{onlineForCalls, allowRequests, showActivity, discoverable}` | Saved safety flags; `onlineForCalls` persists through backgrounding and socket loss and keeps the host callable, but the public Online badge also needs a live app connection |
 | Live Online/Offline for an open profile or chat | `GET /users/presence?ids=a,b` (1-50 ids) | `{items: [{_id, isOnline}]}`; `presence.watch {ids}` selects displayed peers, `presence.peers {ids, items: [{id, online}]}` delivers authenticated snapshots |
 | Show MVPs switch | `PUT /me/settings` | – |
-| Home header feeds | `GET /home?mode=following\|popular\|foryou\|new&page=1`, optional `country` (the India chip sends `country=India`) | Adapter returns `HomeData`. Following lists saved follows, Explore (`popular`) every host, For You the hosts not followed yet, New the latest hosts first; `country` matches the host's country (ignoring case) before pagination |
+| Home header feeds | `GET /home?mode=following\|popular\|foryou\|new&page=1`, optional `country` (the India chip sends `country=India`) | Adapter returns `HomeData`. Following lists saved follows, Explore (`popular`) every approved discoverable host, For You the hosts not followed yet. These feeds rank lifetime gift and paid-call Coins first, then newest hosts. New orders by host activation (account creation fallback). Country, privacy and block filters apply before pagination. Home cards always display Online without changing actual presence/call permission; more hosts load automatically on scroll |
 | Other discovery filters | `GET /home?mode=online` or `mode=instant`, optional `category` and `page` | Adapter returns `HomeData` for the selected discovery filters |
 | Refer a Friend (Settings, Home pop-up, call card) | `GET /referrals/me`, `POST /referrals/apply` `{code}` | `referral.load` → `data.referral` `{code, shareUrl, rewardCoins, friendBonusCoins, applyDays, friendsJoined, friendsRewarded, coinsEarned, appliedCode, canApplyCode}`; `referral.apply {code, requestId}` → `referral.applied` (same summary + `requestId`, then a wallet refresh) or `referral.error {message, requestId, status}`; `referral.share` opens the native share sheet with the code and link |
 | Leaderboard (Home trophy) | `GET /leaderboard/creators?period=daily\|weekly\|monthly&limit=50&includeSamples=true`, optional `page` from 1 to 1000 | `leaderboard.load {period, page?}` → `data.leaderboard {period, page, items, total, sampleItems, sampleTotal}`. `items` ranks eligible creators by confirmed gift Coins received during the UTC calendar period. Each row has `{id, name, avatarUrl, coins, rank}`. Sample rows include `sample: true` and use simulated scores. Both lists use the requested page, which defaults to 1. `data.loading` includes `period` and `page`. Older servers return only ranked creators, so the adapter supplies an empty sample list and zero sample total. |
@@ -470,9 +500,10 @@ bonus illustration; members receive no host earnings policy.
 New reward periods freeze `activityBasis: "paid_video"`: only paid video-call time
 counts toward targets. Existing periods retain their recorded activity basis.
 Initial week 1 begins on the Monday after Host approval; earlier pending call
-rewards carry into that first period. Explore excludes hosts whose explicit
-`onlineForCalls` setting is off. Their existing profile and chat call actions
-remain available, subject to the normal approval, privacy and availability checks.
+rewards carry into that first period. Explore includes approved discoverable hosts
+even when `onlineForCalls` is off or their app is disconnected. Home cards always
+display Online; profiles and chats retain actual presence. Call actions remain
+subject to the normal approval, privacy and availability checks.
 
 `wallet.hostReward.restart` supplies server-calculated eligibility, shortfall,
 threshold, current `periodId`, current-period `pendingDiamonds` and

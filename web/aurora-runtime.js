@@ -133,7 +133,7 @@ const P={home:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.4"/>'
  vid:'<rect x="3" y="6" width="12.5" height="12" rx="3"/><path d="M15.5 11l4.2-2.7a.8.8 0 011.3.7v6a.8.8 0 01-1.3.7L15.5 13z" stroke-linejoin="round"/>',
  ph:'<path d="M6.2 4h2.6l1.5 3.8-1.9 1.4a11 11 0 004.9 4.9l1.4-1.9L18.5 14v2.6a2 2 0 01-2.2 2A14.4 14.4 0 014 7.2 2 2 0 016.2 4z" stroke-linejoin="round"/>',
  vol:'<path d="M5 10h3l4-3.5v11L8 14H5z" stroke-linejoin="round"/><path d="M15 9a4 4 0 010 6M17.5 6.5a7.5 7.5 0 010 11" stroke-linecap="round"/>',
- back:'<path d="M14.5 5.5L8 12l6.5 6.5" stroke-linecap="round" stroke-linejoin="round"/>',
+ back:'<path d="M20 12H4m7-7-7 7 7 7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
  send:'<path d="M4.4 11.3l14.4-6.2a.7.7 0 01.9.9l-6.2 14.4a.7.7 0 01-1.3-.1l-1.7-5.4-5.4-1.7a.7.7 0 01-.7-1.9z" stroke-linejoin="round"/>',
  wal:'<rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18"/>',
  doc:'<rect x="4.5" y="3.5" width="15" height="17" rx="2.5"/><path d="M8 8h8M8 12h8M8 16h5"/>',
@@ -922,6 +922,7 @@ function vEditProfile(){const busy=S.profileSaving||S.mediaPreparing||S.postPubl
    <div class="editgroup editgender"><span class="editlabel" id="editgender">Gender</span><div class="editchoices" role="group" aria-labelledby="editgender">${GENDERS.map(([value,label])=>`<button type="button" class="${(S.editGender||me.gender)===value?"on":""}" aria-pressed="${(S.editGender||me.gender)===value}" onclick="S.editGender='${value}';r()" ${disabled}>${label}</button>`).join("")}</div></div>
    <div class="editlocation-grid"><div class="editgroup"><label class="editlabel" for="editcity">Location</label><input class="editinput" id="editcity" maxlength="40" autocomplete="address-level2" placeholder="City" value="${esc(S.editCity)}" oninput="S.editCity=this.value" ${disabled}></div>
     <div class="editgroup"><label class="editlabel" for="editcountry">Country</label><input class="editinput" id="editcountry" maxlength="100" autocomplete="country-name" placeholder="Country" value="${esc(S.editCountry)}" oninput="S.editCountry=this.value" ${disabled}></div></div>
+   <div class="editgroup editdevice-location"><button type="button" id="editdevice-location" onclick="profileLocationSync()" ${disabled}>${zi('location',16)}<span>Use device location</span></button><small>Only your city and country will be shown.</small></div>
    <div class="editgroup editabout"><div class="editlabel-row"><label class="editlabel" for="editabout">About</label><span class="editcount" id="editabout-count">${aboutLength}/180</span></div><textarea class="editinput" id="editabout" maxlength="180" aria-describedby="editabout-count" placeholder="Tell people about yourself" oninput="S.editAbout=this.value;document.getElementById('editabout-count').textContent=this.value.length+'/180'" ${disabled}>${esc(S.editAbout)}</textarea></div>
   </div>
  </section>
@@ -1822,8 +1823,15 @@ function hostFrom(p){const id=String(p.id);
   ...(Object.prototype.hasOwnProperty.call(p,'creatorCardUrl')?{creatorCardUrl:obPhotoUrl(p.creatorCardUrl||'')}:{}),
   age:p.age||0,rate:p.ratePerMin||0,fee:p.entryFee||0,on:hostShownOnline(p)?1:0,live:window.ZIMI_LIVE_STREAMING_ENABLED&&p.live?1:0,seed:seedOf(id),
   v:kfmt(p.followers||0),pk:0,top:p.top?1:0,fol:p.following?1:0,nw:p.isNew?1:0,fresh:p.isNew?1:0}}
+// Public location is limited to the supplied city and country; never infer an address.
+function personLocation(p){
+ const part=value=>typeof value==='string'&&value.trim().length<=100&&!/[\u0000-\u001f\u007f]/.test(value)?value.trim():'';
+ const city=part(p?.city??p?.c),country=part(p?.country);
+ return [city,country&&country.toLocaleLowerCase()!==city.toLocaleLowerCase()?country:''].filter(Boolean).join(', ');
+}
 function personFrom(p){const id=String(p.id);
  return PEOPLE[id]={id,n:p.name||"BinzoLive user",seed:seedOf(id),live:0,on:1,host:0,tag:"Supporter",c:p.city||"",
+  country:typeof p.country==='string'?p.country:'',
   avatarUrl:obPhotoUrl(p.avatarUrl||""),coverUrl:obPhotoUrl(p.coverUrl||""),gender:p.gender,
   lvl:p.level||1,sent:p.coinsSent||0,recv:p.coinsReceived||0,v:String(p.followers||0),hosts:0,joined:p.joined||"",callId:p.callId}}
 /* hosts can show up in chats or missed calls before the Home list arrives */
@@ -1979,9 +1987,9 @@ Native.on("gift.received",d=>{if(window.zrIsCall||S.v!=="hcall")return;
    and unread previews while preserving real messages from either participant. */
 function ignoreAutomatedCallMessage(d){return d.automated===true&&(d.inCall===true||["dial","dialback","ring","incoming","call","hcall","voice"].includes(S.v)||!!S.connecting||!!S.memberRing||!!S.inc||!!S.queuedInc)}
 Native.on("chat.message",d=>{if(ignoreAutomatedCallMessage(d))return;const t=new Date().toLocaleTimeString("en-IN",{hour:"numeric",minute:"2-digit"});
- if(d.kind==="gift"&&["call","hcall","voice"].includes(S.v)){window.zcAdvanceSummary?.(String(d.from),d,false);return}
- if(["call","hcall","voice"].includes(S.v)&&String(d.from)===String(S.v==="hcall"?S.caller?.id:S.h)){S.rmsgs.push(["host",first(d.name||(S.v==="hcall"?S.caller?.n:g(S.h)?.n)||"Them"),d.text]);if(S.rmsgs.length>100)S.rmsgs.splice(0,S.rmsgs.length-100);return paintFeed()}
  const advance=window.zcAdvanceSummary?zcAdvanceSummary(String(d.from),d,false):true;
+ if(d.kind==="gift"&&["call","hcall","voice"].includes(S.v))return;
+ if(["call","hcall","voice"].includes(S.v)&&String(d.from)===String(S.v==="hcall"?S.caller?.id:S.h)){S.rmsgs.push(["host",first(d.name||(S.v==="hcall"?S.caller?.n:g(S.h)?.n)||"Them"),d.text]);if(S.rmsgs.length>100)S.rmsgs.splice(0,S.rmsgs.length-100);return paintFeed()}
  if(window.zcIncomingMessage&&zcIncomingMessage(d))return;
  const c=CH.find(x=>x[0]===String(d.from));if(c&&advance){c[1]=d.text;c[2]=t;c[3]++}refresh()});
 

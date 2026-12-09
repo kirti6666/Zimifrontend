@@ -26,6 +26,8 @@ import type { CallTargetsInput } from "./types";
 import type { SupportCategory, SupportStatus } from "./types";
 import { supportConversationFrom, supportReceiptFrom, supportTicketFrom, supportTicketsFrom } from "./support";
 import { officialCursor, officialMessageId, officialReadFrom } from "./official";
+import { publicLocationFrom } from "./adapters";
+import type { PublicLocation } from "./types";
 
 let identity: { id: string; version: number } | undefined;
 let pendingProfile: { version: number; promise: Promise<Account> } | undefined;
@@ -153,8 +155,9 @@ export const api = {
     return request<void>("POST", "/auth/logout", undefined, token ? { auth: false, bearerToken: token, refresh: false } : undefined);
   },
   deactivateAccount: () => request("POST", "/account/deactivate", { confirmed: true }),
-  async relationships(kind: RelationshipKind, page = 1): Promise<Relationships> {
-    const version = getSessionVersion(), id = await selfId();
+  /** Followers or following of `ownerId` (default: the signed-in account). */
+  async relationships(kind: RelationshipKind, page = 1, ownerId?: string): Promise<Relationships> {
+    const version = getSessionVersion(), id = ownerId || await selfId();
     ensureSession(version);
     const result = await request("GET", `/users/${encodeURIComponent(id)}/${kind}?page=${page}&limit=20`);
     ensureSession(version);
@@ -242,6 +245,17 @@ export const api = {
     ensureSession(version);
     const response = await request("PATCH", "/profile", { name: profile.name.trim(), ...(typeof profile.city === "string" ? { city: profile.city.trim() } : {}), ...(typeof profile.country === "string" ? { country: profile.country.trim() } : {}), ...(typeof profile.about === "string" ? { bio: profile.about.trim() } : {}), ...genderOf(profile.gender), ...media });
     return savedProfileAccount(response, version);
+    });
+  },
+  async updateLocation(location: PublicLocation): Promise<PublicLocation> {
+    const version = getSessionVersion();
+    let value: PublicLocation;
+    try { value = publicLocationFrom(location); }
+    catch { throw new ApiError("Your city and country could not be detected. Please try again.", 400); }
+    return queueProfileWrite(version, async () => {
+      const response = await request("PATCH", "/profile/location", value);
+      ensureSession(version);
+      return publicLocationFrom(response);
     });
   },
   async myPosts() {

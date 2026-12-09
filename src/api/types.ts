@@ -8,6 +8,9 @@ export type Gender = "female" | "male" | "undisclosed";
 export type ServerRole = "user" | "host" | "admin";
 export type Verification = "none" | "pending" | "verified" | "rejected";
 
+/** The only location details shared on profiles and in chats. */
+export interface PublicLocation { city: string; country: string; }
+
 export interface AutomaticCallInvitation {
   id: string; source: "automatic"; label: "Automatic call invitation";
   host: { id: string; name: string; avatarUrl?: string; city?: string };
@@ -199,7 +202,8 @@ export interface ProfileMvps {
 
 export type RelationshipKind = "followers" | "following";
 export interface Relationships {
-  users: (Host & { canViewProfile: boolean })[];
+  /** following: you follow them; followsYou: they follow you; canFollow: Follow/Unfollow is allowed. */
+  users: (Host & { canViewProfile: boolean; canFollow: boolean; followsYou: boolean })[];
   total: number;
   page: number;
   limit: number;
@@ -350,6 +354,7 @@ export interface Person {
   avatarUrl?: string;
   coverUrl?: string;
   city?: string;
+  country?: string;
   level?: number;
   followers?: number;
   coinsSent?: number;
@@ -371,6 +376,9 @@ export interface ChatSummary {
   unread: number;
   lastKind: "text" | "image" | "voice" | "gift";
   lastDeleted?: boolean;
+  lastDeletedAt?: string;
+  lastEdited?: boolean;
+  lastEditedAt?: string;
   lastMine: boolean;
   lastAutomated: boolean;
   lastAt: string;

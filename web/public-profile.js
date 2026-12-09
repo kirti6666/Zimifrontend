@@ -7,7 +7,12 @@ const Zu = { id:'', profile:null, loading:false, error:'', requestId:0, sequence
   back:{view:'home'}, dialog:'', dialogFocus:null, gallery:0 };
 const zuPendingFollows=new Map(),zuPendingBlocks=new Map();
 let zuAvatarPressTimer=0,zuAvatarPressConsumed=false;
-const ZuRelationships={owner:'',kind:'followers',users:[],total:0,page:0,limit:20,loading:false,error:'',requestId:0,requestedPage:1};
+/* Followers/following of whichever profile is open: everyone's lists are public. */
+const ZuRelationships={owner:'',name:'',self:false,kind:'followers',users:[],total:0,page:0,limit:20,loading:false,error:'',followError:'',requestId:0,requestedPage:1};
+/* People opened from a list whose profile is private to you (they turned off
+   discovery). Their page shows only the name and photo the list already showed. */
+const zuPrivatePeople=new Set();
+const zuPrivateKey=id=>zuSelfId()+':'+id;
 const ZuCover={owner:'',photo:'',preparing:false,saving:false,error:'',run:0,requestId:0};
 const zuProfileView = view => ['host','user','profile'].includes(view);
 const zuOwnerDetail = view => ['editprofile','create-post','themes','settings-detail','agency'].includes(view);
@@ -33,6 +38,13 @@ function zuPaint(){
   r();
   if(focused?.startsWith('zu-'))document.getElementById(focused)?.focus({preventScroll:true});
 }
+function zuPaintLocation(p){
+  const meta=document.querySelector('.zu-page .zu-meta'),page=document.querySelector('.zu-page');if(!meta)return;
+  const location=personLocation(p);let node=meta.querySelector('.zu-meta-city');
+  if(!location){node?.remove();page?.classList.remove('zu-has-city');return}
+  if(!node){node=document.createElement('span');node.className='zu-meta-city';node.innerHTML=zi('location',14)+'<span></span>';meta.prepend(node)}
+  node.querySelector('span').textContent=location;node.setAttribute('aria-label','Location: '+location);page?.classList.add('zu-has-city');
+}
 function zuDate(value,yearOnly=false){
   if(!value)return '';
   const date=new Date(value);
@@ -44,7 +56,7 @@ function zuPeer(){
   const h=zuKnown(zuId());
   if(!h)return null;
   // Cached discovery/conversation identity may enable messaging while details load.
-  return {id:h.id,name:h.n,avatarUrl:h.avatarUrl,coverUrl:h.coverUrl,gender:h.gender,city:h.c,
+  return {id:h.id,name:h.n,avatarUrl:h.avatarUrl,coverUrl:h.coverUrl,gender:h.gender,city:h.c,country:h.country,
     role:h.role,serverRole:h.serverRole,verified:h.verified===true,about:h.about||'',category:h.cat,
     online:!!h.on,availableForCall:!!h.available,ratePerMin:h.rate,stream:h.stream||null};
 }
@@ -70,6 +82,12 @@ function zuLoad({tab='posts',mvpPeriod='week'}={}){
     mvpSupporters:[],mvpLoading:false,mvpLoaded:false,mvpError:'',mvpRequestId:++Zu.sequence,mvpRequestPeriod:'',
     followBusy:zuPendingFollows.has(id),followRequestId:zuPendingFollows.get(id)||0,followError:'',
     blockBusy:zuPendingBlocks.has(id),blockRequestId:zuPendingBlocks.get(id)||0});
+  if(!zuSelf()&&zuPrivatePeople.has(zuPrivateKey(id))){
+    // The server would refuse this profile; show the list's identity instead of an error.
+    const known=zuKnown(id);
+    Zu.profile={id,name:known?.n||'BinzoLive user',avatarUrl:known?.avatarUrl||'',serverRole:'user',role:'sender',verified:false,private:true};
+    Zu.loading=false;return;
+  }
   if(DEMO){
     if(zuSelf()){
       Zu.profile=zuOwnPeer();Zu.profile.joined||='2025-04-12T00:00:00Z';
@@ -122,6 +140,8 @@ function zuReturnRoute(){
   if(from==='search')origin.query=S.sq;
   if(zuActive()||zuOwnerDetail(from))origin.parent=Zu.back;
   if(zuActive())Object.assign(origin,{tab:Zu.tab,mvpPeriod:Zu.mvpPeriod});
+  // A profile opened from a followers/following list returns to that list.
+  if(zuActive()&&Zu.dialog==='relationships'&&ZuRelationships.owner===zuId())origin.relationships=ZuRelationships.kind;
   return origin;
 }
 function zuSaveReturn(view,id,returnRoute){
@@ -169,6 +189,7 @@ function zuFollowSaved(d){
   zuPendingFollows.delete(d.id);
   S.following[d.id]=!!d.on;
   const known=zuKnown(d.id);if(known)known.fol=d.on?1:0;
+  zuRelationshipFollowed(d);
   if(d.id!==Zu.id||d.requestId!==Zu.followRequestId)return;
   if(Zu.profile){const p=Zu.profile,changed=p.following!==!!d.on;p.following=!!d.on;if(changed)p.followers=Math.max(0,(p.followers||0)+(d.on?1:-1))}
   Zu.followBusy=false;Zu.followError='';zuPaint();
@@ -214,7 +235,7 @@ function zuSkeleton(kind='profile'){
   return `<div class="zu-profile-skeleton" role="status" aria-label="Loading profile details" aria-busy="true"><div aria-hidden="true"><div class="zu-skeleton-name">${shape('67%',28)}${shape('38%',13)}</div><div class="zu-skeleton-stats">${[1,2,3].map(()=>`<div>${shape('44px',24)}${shape('58px',10)}</div>`).join('')}</div>${shape('94%',13)}${shape('77%',13)}<div class="zu-skeleton-tags">${shape('85px',28)}${shape('95px',28)}</div></div></div>`;
 }
 function zuStatus(p){
-  if(Zu.loading||Zu.error)return '';
+  if(Zu.loading||Zu.error||p.private)return '';
   if(window.ZIMI_LIVE_STREAMING_ENABLED&&p.stream)return `<button id="zu-peer-presence" class="zu-presence is-live" onclick="zuWatch()"><i></i> Live now ${hi('arrow',13)}</button>`;
   const fallback=isHostPayload(p)?hostShownOnline(p):typeof p.online==='boolean'?p.online:null;
   const online=window.ZimiPeerPresence?window.ZimiPeerPresence.status(p.id,fallback):fallback;
@@ -243,14 +264,16 @@ function zuIdentity(p){
     :host
       ?`<div role="group" aria-label="Lifetime Diamonds earned from gifts" title="Lifetime Diamonds earned from gifts"><strong${publicDiamonds==='—'?' aria-label="Diamond total unavailable"':''}>${publicDiamonds}</strong><span>Diamonds</span></div>`
       :`<div><strong>${Zu.postsLoading&&!Zu.page?skeletonLine('25px',19):Zu.postsError&&!Zu.page?'—':n(Zu.total)}</strong><span>Posts</span></div>`;
-  const relationshipStats=['followers','following'].map(kind=>{const count=kind==='followers'?p.followers:p.followingCount,title=kind==='followers'?'Followers':'Following';return `<div>${owner?`<button type="button" class="zu-stat-button" aria-label="View your ${kind}" onclick="zuOpenRelationships('${kind}')"><strong>${n(count||0)}</strong><span>${title}</span></button>`:`<strong>${n(count||0)}</strong><span>${title}</span>`}</div>`}).join('');
+  const relationshipStats=['followers','following'].map(kind=>{const count=kind==='followers'?p.followers:p.followingCount,title=kind==='followers'?'Followers':'Following';return `<div><button type="button" class="zu-stat-button" aria-label="${owner?'View your '+kind:'View '+esc(p.name||'this user')+'’s '+kind}" onclick="zuOpenRelationships('${kind}')"><strong>${n(count||0)}</strong><span>${title}</span></button></div>`}).join('');
   const stats=`<div class="zu-stats" aria-label="Profile statistics">${leadStat}${relationshipStats}</div>`;
   const avatarEvents=`onpointerdown="zuAvatarPressStart(event)" onpointerup="zuAvatarPressEnd()" onpointercancel="zuAvatarPressEnd()" onpointerleave="zuAvatarPressEnd()" oncontextmenu="event.preventDefault()" onkeydown="zuAvatarKey(event)" onclick="zuAvatarTap(event)"`;
+  // A private profile shows its name and photo only: no stats, bio, Follow or calls.
+  if(p.private&&ready)return `<aside class="zu-overview"><div class="zu-identity-top"><button type="button" class="zu-avatar zu-avatar-previewable" ${avatarEvents} aria-label="View ${esc(p.name||'user')} profile photo" aria-description="Press and hold to view full screen">${zuAvatar(p)}</button></div><div class="zu-identity"><h1>${esc(p.name)}</h1></div></aside>`;
   return `<aside class="zu-overview"><div class="zu-identity-top">${owner?`<button type="button" class="zu-avatar zu-owner-avatar zu-avatar-previewable" ${avatarEvents} aria-label="Change profile photo" aria-description="Press and hold to view full screen">${zuAvatar(p)}<span class="zu-owner-camera">${zi('camera',14)}</span></button>`:`<button type="button" class="zu-avatar zu-avatar-previewable" ${avatarEvents} aria-label="View ${esc(p.name||'user')} profile photo" aria-description="Press and hold to view full screen">${zuAvatar(p)}${ready&&host?`<span class="zu-verified" aria-label="Verified creator">${hi('verified',19)}</span>`:''}</button>`}
     ${owner?`<button type="button" id="zu-edit-self" class="zu-owner-edit" aria-label="Edit profile" onclick="go('editprofile')">${zi('edit',14)}<span>Edit profile</span></button>`:showFollow?`<button id="zu-follow" class="zu-follow ${p.following?'is-following':''}" onclick="zuFollow()" aria-pressed="${!!p.following}" ${Zu.followBusy||zuOffline()?'disabled':''}>${hi(p.following?'check':'plus',16)}${followLabel}</button>`:''}</div>
     ${Zu.loading?zuSkeleton():Zu.error?`<div class="zu-error" role="alert"><h1>Profile unavailable</h1><p>${esc(Zu.error)}</p><button class="zu-secondary" onclick="zuRetry()">Try again</button></div>`:`
     <div class="zu-identity"><h1>${esc(p.name)}</h1>${ready&&!owner&&p.followsYou?'<span class="zu-follows-you">Follows you</span>':''}
-    <div class="zu-meta">${p.city?`<span class="zu-meta-city">${zi('location',14)}${esc(p.city)}</span>`:''}${p.languages?.length?`<span class="zu-meta-language">${zi('language',14)}${esc(p.languages[0])}</span>`:''}${host&&p.category?`<span class="zu-category">${ci('sparkle',13)}${esc(p.category)}</span>`:''}</div>
+    <div class="zu-meta">${personLocation(p)?`<span class="zu-meta-city" aria-label="Location: ${esc(personLocation(p))}">${zi('location',14)}<span>${esc(personLocation(p))}</span></span>`:''}${p.languages?.length?`<span class="zu-meta-language">${zi('language',14)}${esc(p.languages[0])}</span>`:''}${host&&p.category?`<span class="zu-category">${ci('sparkle',13)}${esc(p.category)}</span>`:''}</div>
     ${Zu.followError?`<p class="zu-inline-error" role="alert">${esc(Zu.followError)}</p>`:''}
     ${bio}${stats}
     ${owner?`<button type="button" class="zu-agency-link" onclick="ZimiAgency.open('profile')">${zi('people',18)} ${memberOwner||isApprovedHost()?'My agency':'Become a Host'} ${hi('arrow',16)}</button>`:''}
@@ -302,12 +325,13 @@ function zuPosts(p){
 function zuContent(p){
   if(Zu.loading)return `<div class="zu-content">${zuSkeleton('posts')}</div>`;
   if(Zu.error||!p)return '';
+  if(p.private)return `<div class="zu-content"><div class="zu-empty zu-private" role="status">${I('lock',28)}<h2>This profile is private</h2><p>${esc(first(p.name||'')||'This member')} keeps their profile private.</p></div></div>`;
   return `<div class="zu-content">${window.ZIMI_LIVE_STREAMING_ENABLED&&p.stream?`<section class="zu-live-card"><div class="zu-live-symbol">${hi('broadcast',24)}</div><div><span><i></i> LIVE RIGHT NOW</span><h2>${esc(p.stream.title||'Come join the conversation')}</h2><p>${n(p.stream.viewers||0)} watching · Drop in and say hello</p></div><button onclick="zuWatch()" ${zuOffline()?'disabled':''}>Join live ${hi('arrow',16)}</button></section>`:''}
     <div class="zu-content-header"><div class="zu-tabs" role="tablist" aria-label="Profile content" onkeydown="zuTabKeys(event)">${['posts','mvp'].map(tab=>`<button id="zu-tab-${tab}" role="tab" aria-selected="${Zu.tab===tab}" aria-controls="zu-panel" tabindex="${Zu.tab===tab?0:-1}" onclick="zuTab('${tab}')">${hi(tab==='posts'?'grid':'crown',17)}${tab==='posts'?'Posts':'MVP'}${tab==='posts'&&zuGalleryAllowed(p)?`<span>${Zu.postsLoading&&!Zu.page?'…':Zu.total}</span>`:''}</button>`).join('')}</div>${zuSelf()?`<button type="button" id="zu-upload-self" class="zu-add-photo" aria-label="Upload photos" onclick="zuEditMedia('photos')" ${zuOffline()?'disabled':''}>${hi('plus',18)}</button>`:''}</div>
     <div id="zu-panel" class="zu-panel" role="tabpanel" aria-labelledby="zu-tab-${Zu.tab}" tabindex="0">${Zu.tab==='mvp'?zuMvp():zuPosts(p)}</div></div>`;
 }
 function zuActions(p){
-  if(!p||Zu.error)return '';
+  if(!p||Zu.error||p.private)return '';
   if(zuSelf())return '';
   const ready=!!Zu.profile&&!Zu.loading,host=zuApproved(p),canCall=ready&&host&&zuMember()&&!zuOffline();
   const messageBlocked=zuOffline()||!zcCanChat(p.id),hostCalls=ready&&zuHostToMember(p);
@@ -316,7 +340,7 @@ function zuActions(p){
 }
 function zuScreen(){
   const p=zuPeer(),cover=imageSrc(p?.coverUrl),owner=zuSelf();
-  const pageClass=`zu-reference-page ${owner?'zu-own-page':'zu-public-page'} ${zuApproved(p)?'zu-host-page':'zu-user-page'}${owner&&!isHostWallet()?' zu-member-page':''}${p?.city?' zu-has-city':''}${p?.languages?.length?' zu-has-language':''}`;
+  const pageClass=`zu-reference-page ${owner?'zu-own-page':'zu-public-page'} ${zuApproved(p)?'zu-host-page':'zu-user-page'}${p?.private?' zu-private-page':''}${owner&&!isHostWallet()?' zu-member-page':''}${personLocation(p)?' zu-has-city':''}${p?.languages?.length?' zu-has-language':''}`;
   return `<section class="zu-page ${pageClass}" aria-label="${owner?'Your profile':'User profile'}"><div class="zu-cover ${cover?'has-photo':''}">${cover?`<img class="zu-cover-photo zh-photo-pending" src="${cover}" alt="${esc(p.name)}’s cover" onerror="this.hidden=true;this.parentElement.classList.remove('has-photo')">`:`<div class="zu-cover-art" aria-hidden="true"><i></i><i></i><i></i><span>${ci('image',22)}</span></div>`}<div class="zu-cover-shade"></div>
     <header class="zu-toolbar">${backButton('zuBack()',{media:true})}<span>Profile</span>${owner?`<button class="zu-toolbar-more" aria-label="Share profile" onclick="zuShare()" ${!p||Zu.error?'disabled':''}>${hi('share',20)}</button>`:`<button class="zu-toolbar-more" aria-label="More profile options" onclick="zuOpenOptions()" ${!p||Zu.error?'disabled':''}>${ci('more',21)}</button>`}</header>${owner?`<input id="zu-cover-input" type="file" accept="image/*" aria-label="Choose cover photo" onchange="zuPickCover(event)" hidden><button type="button" class="zu-cover-upload" aria-label="Change cover photo" onclick="zuEditMedia('cover')" ${zuOffline()||ZuCover.preparing||ZuCover.saving||Zu.loading||!Zu.profile?'disabled':''}>${ci('image',18)} ${ZuCover.preparing?'Preparing…':ZuCover.saving?'Saving…':'Change cover'}</button>`:''}${p?zuStatus(p):''}</div>
     <div class="zu-layout">${zuIdentity(p||{})}${zuContent(p)}</div>${zuActions(p)}${homeGiftSheet()}</section>`;
@@ -406,31 +430,59 @@ for(const type of ['session','auth.ok'])Native.on(type,data=>{
   Object.assign(ZuCover,{owner:'',photo:'',preparing:false,saving:false,error:'',run:ZuCover.run+1,requestId:++Zu.sequence});
 });
 
+/* Opens even while the profile reloads, so Back from a listed person lands on the list again. */
 function zuOpenRelationships(kind){
-  if(!zuSelf()||!Zu.profile||Zu.loading||!['followers','following'].includes(kind))return;
-  if(Zu.dialog!=='relationships')zuDialog('Your connections','<div id="zu-relationships"></div>','relationships');
-  Object.assign(ZuRelationships,{owner:zuSelfId(),kind,users:[],total:0,page:0,error:'',loading:false});
+  const owner=zuId();
+  if(!zuActive()||!owner||Zu.error||!['followers','following'].includes(kind))return;
+  const self=zuSelf(),name=(Zu.id===owner&&Zu.profile?.name)||zuPeer()?.name||'';
+  if(Zu.dialog!=='relationships'||ZuRelationships.owner!==owner)zuDialog(self?'Your connections':esc(name||'Connections'),'<div id="zu-relationships"></div>','relationships');
+  Object.assign(ZuRelationships,{owner,name,self,kind,users:[],total:0,page:0,error:'',followError:'',loading:false});
   zuLoadRelationships();
 }
 function zuLoadRelationships(more=false){
   const state=ZuRelationships;
-  if(Zu.dialog!=='relationships'||state.owner!==zuSelfId()||state.loading)return;
+  if(Zu.dialog!=='relationships'||!state.owner||state.owner!==zuId()||state.loading)return;
   state.loading=true;state.error='';state.requestedPage=more?state.page+1:1;state.requestId=++Zu.sequence;
   if(!more){state.users=[];state.page=0}
   zuPaintRelationships();
   if(DEMO){state.loading=false;state.total=0;state.page=1;zuPaintRelationships();return}
-  Native.send('relationships.load',{kind:state.kind,page:state.requestedPage,requestId:state.requestId});
+  Native.send('relationships.load',{id:state.owner,kind:state.kind,page:state.requestedPage,requestId:state.requestId});
 }
 function zuRelationshipKeys(event){
   if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
   event.preventDefault();const kind=event.key==='Home'?'followers':event.key==='End'?'following':ZuRelationships.kind==='followers'?'following':'followers';
   zuOpenRelationships(kind);document.getElementById('zu-relationships-'+kind)?.focus();
 }
+/* Every row opens that person's profile page; a private one shows name and photo only. */
 function zuRelationshipOpen(id){
   const peer=ZuRelationships.users.find(person=>person.id===id);
-  if(!peer?.canViewProfile)return;
+  if(!peer)return;
   if(peer.serverRole==='host')knowHost(peer);else personFrom(peer);
-  zuCloseDialog();go(peer.id===zuSelfId()?'profile':peer.serverRole==='host'?'host':'user',peer.id);
+  if(peer.canViewProfile)zuPrivatePeople.delete(zuPrivateKey(peer.id));else zuPrivatePeople.add(zuPrivateKey(peer.id));
+  // go() records this list in the return route before it closes the list.
+  go(peer.id===zuSelfId()?'profile':peer.serverRole==='host'?'host':'user',peer.id);
+}
+/* Follow / Follow back / Following, wherever the server allows this viewer to follow the row. */
+function zuRelationshipFollowButton(peer){
+  if(!peer.canFollow||peer.id===zuSelfId())return '';
+  const id=domId(peer.id),busy=zuPendingFollows.has(peer.id),following=!!peer.following;
+  const label=following?'Following':peer.followsYou?'Follow back':'Follow';
+  return `<button type="button" id="zu-person-follow-${id}" class="zu-relationship-follow${following?' is-following':''}" aria-label="${esc(label+' '+peer.name)}" aria-pressed="${following}" aria-disabled="${busy||zuOffline()}"${busy?' aria-busy="true"':''} onclick="zuRelationshipFollow('${id}')">${label}</button>`;
+}
+function zuRelationshipFollow(id){
+  const peer=ZuRelationships.users.find(person=>person.id===id);
+  if(!peer?.canFollow||peer.id===zuSelfId()||zuPendingFollows.has(id)||zuOffline())return;
+  const data={id,on:!peer.following,requestId:++Zu.sequence};
+  zuPendingFollows.set(id,data.requestId);ZuRelationships.followError='';zuPaintRelationships();
+  if(DEMO){zuFollowSaved(data);return}
+  Native.send('follow.set',data);
+}
+function zuRelationshipFollowed(d){
+  const peer=ZuRelationships.users.find(person=>person.id===d.id);if(!peer)return;
+  const changed=!!peer.following!==!!d.on;peer.following=!!d.on;
+  // Your own profile's Following count moves with every follow you make.
+  if(changed&&Zu.profile&&Zu.id===zuSelfId()){Zu.profile.followingCount=Math.max(0,(Zu.profile.followingCount||0)+(d.on?1:-1));zuPaint()}
+  zuPaintRelationships();
 }
 function zuRelationshipAvatar(peer,index){
   const words=String(peer.name||'').trim().split(/\s+/).filter(Boolean);
@@ -443,17 +495,25 @@ function zuPaintRelationships(){
   if(!target||Zu.dialog!=='relationships')return;
   const focusId=target.contains(document.activeElement)?document.activeElement?.id:'';
   const title=state.kind==='followers'?'followers':'following';
+  const whose=state.self?'Your':(state.name||'This user')+'’s',who=first(state.name)||'This user';
+  const empty=state.self
+    ?state.kind==='followers'?['No followers yet','People who follow you will appear here.']:['You’re not following anyone yet','Creators you follow will appear here.']
+    :state.kind==='followers'?['No followers yet',`People who follow ${who} will appear here.`]:[`${who} isn’t following anyone yet`,`Accounts ${who} follows will appear here.`];
   const rows=state.users.map((peer,index)=>{
-    const body=`${zuRelationshipAvatar(peer,index)}<span class="zu-relationship-name"><strong>${esc(peer.name)}</strong><small>${esc(peer.city||(peer.serverRole==='host'?'Creator':'User'))}</small></span>${peer.canViewProfile?hi('arrow',18):''}`;
-    return `<li>${peer.canViewProfile?`<button type="button" class="zu-relationship-row" aria-label="View ${esc(peer.name)}'s profile" onclick="zuRelationshipOpen('${domId(peer.id)}')">${body}</button>`:`<div class="zu-relationship-row">${body}</div>`}</li>`;
+    const id=domId(peer.id),follow=zuRelationshipFollowButton(peer);
+    const subtitle=peer.id===zuSelfId()?'You':!peer.canViewProfile?'Private profile':peer.city||(peer.serverRole==='host'?'Creator':'User');
+    // The row opens the profile; the Follow button sits beside it, never inside it.
+    const body=`${zuRelationshipAvatar(peer,index)}<span class="zu-relationship-name"><strong>${esc(peer.name)}</strong><small>${esc(subtitle)}</small></span>${follow?'':hi('arrow',18)}`;
+    return `<li class="zu-relationship-item"><button type="button" id="zu-person-${id}" class="zu-relationship-row" aria-label="View ${esc(peer.name)}'s profile" onclick="zuRelationshipOpen('${id}')">${body}</button>${follow}</li>`;
   }).join('');
-  target.innerHTML=`<div class="zu-relationship-tabs" role="tablist" aria-label="Your connections" onkeydown="zuRelationshipKeys(event)">${['followers','following'].map(kind=>`<button type="button" role="tab" id="zu-relationships-${kind}" aria-selected="${state.kind===kind}" aria-controls="zu-relationship-panel" tabindex="${state.kind===kind?0:-1}" onclick="zuOpenRelationships('${kind}')">${kind==='followers'?'Followers':'Following'}</button>`).join('')}</div><div id="zu-relationship-panel" role="tabpanel" aria-labelledby="zu-relationships-${state.kind}">${rows?`<ul class="zu-relationship-list" aria-label="Your ${title}">${rows}</ul>`:''}${state.loading?contentSkeleton('rows','Loading '+title,state.page?2:5):state.error?`<div class="zu-error" role="alert"><p>${esc(state.error)}</p><button type="button" class="zu-secondary" onclick="zuLoadRelationships(${state.requestedPage>1})">Try again</button></div>`:!state.users.length?`<div class="zu-empty"><h2>${state.kind==='followers'?'No followers yet':'You’re not following anyone yet'}</h2><p>${state.kind==='followers'?'People who follow you will appear here.':'Creators you follow will appear here.'}</p></div>`:state.page*state.limit<state.total?'<button type="button" class="zu-secondary zu-relationship-more" onclick="zuLoadRelationships(true)">Load more</button>':''}</div>`;
+  target.innerHTML=`<div class="zu-relationship-tabs" role="tablist" aria-label="${esc(whose)} connections" onkeydown="zuRelationshipKeys(event)">${['followers','following'].map(kind=>`<button type="button" role="tab" id="zu-relationships-${kind}" aria-selected="${state.kind===kind}" aria-controls="zu-relationship-panel" tabindex="${state.kind===kind?0:-1}" onclick="zuOpenRelationships('${kind}')">${kind==='followers'?'Followers':'Following'}</button>`).join('')}</div><div id="zu-relationship-panel" role="tabpanel" aria-labelledby="zu-relationships-${state.kind}">${state.followError?`<p class="zu-relationship-error" role="alert">${esc(state.followError)}</p>`:''}${rows?`<ul class="zu-relationship-list" aria-label="${esc(whose)} ${title}">${rows}</ul>`:''}${state.loading?contentSkeleton('rows','Loading '+title,state.page?2:5):state.error?`<div class="zu-error" role="alert"><p>${esc(state.error)}</p><button type="button" class="zu-secondary" onclick="zuLoadRelationships(${state.requestedPage>1})">Try again</button></div>`:!state.users.length?`<div class="zu-empty"><h2>${esc(empty[0])}</h2><p>${esc(empty[1])}</p></div>`:state.page*state.limit<state.total?'<button type="button" class="zu-secondary zu-relationship-more" onclick="zuLoadRelationships(true)">Load more</button>':''}</div>`;
   if(focusId)document.getElementById(focusId)?.focus({preventScroll:true});
 }
-function zuRelationshipsMatch(d){return Zu.dialog==='relationships'&&ZuRelationships.owner===zuSelfId()&&d.id===ZuRelationships.owner&&d.requestId===ZuRelationships.requestId}
+function zuRelationshipsMatch(d){return Zu.dialog==='relationships'&&!!ZuRelationships.owner&&ZuRelationships.owner===zuId()&&d.id===ZuRelationships.owner&&d.requestId===ZuRelationships.requestId}
 Native.on('data.relationships',d=>{
   if(!zuRelationshipsMatch(d)||d.kind!==ZuRelationships.kind)return;
   const state=ZuRelationships,rows=d.users||[];
+  for(const peer of rows)if(peer.canViewProfile)zuPrivatePeople.delete(zuPrivateKey(peer.id));
   state.users=d.page>1?[...state.users,...rows.filter(peer=>!state.users.some(old=>old.id===peer.id))]:rows;
   Object.assign(state,{page:d.page,total:d.total,limit:d.limit,loading:false,error:''});
   if(Zu.id===state.owner&&Zu.profile)Zu.profile[state.kind==='followers'?'followers':'followingCount']=state.total;
@@ -530,6 +590,10 @@ function zuShownPresence(p){if(p&&isHostPayload(p))Object.assign(p,{online:hostS
 Native.on('data.publicProfile',d=>{
   if(!zuMatches(d))return;
   Zu.profile=zuShownPresence(d.profile);Zu.loading=false;Zu.error='';zuRemember(d.profile);
+  // A list reopened on Back may have been titled before the name arrived.
+  if(Zu.dialog==='relationships'&&ZuRelationships.owner===d.id&&!ZuRelationships.self&&d.profile.name){
+    ZuRelationships.name=d.profile.name;const heading=document.getElementById('zu-dialog-title');if(heading)heading.textContent=d.profile.name;zuPaintRelationships();
+  }
   if(Zu.tab==='mvp')zuLoadMvps();
   if(zuGalleryAllowed(d.profile)&&!Zu.page&&!Zu.postsLoading)zuLoadPosts();
   zuPaint();
@@ -580,6 +644,8 @@ Native.on('follow.saved',zuFollowSaved);
 Native.on('follow.error',d=>{
   if(zuPendingFollows.get(d.id)!==d.requestId)return;
   zuPendingFollows.delete(d.id);
+  // A toast would sit under the full-page list, so the list shows its own alert.
+  if(ZuRelationships.users.some(person=>person.id===d.id)){ZuRelationships.followError=d.message||'Could not update your follow. Please try again.';zuPaintRelationships()}
   if(d.id!==Zu.id||d.requestId!==Zu.followRequestId)return;
   Zu.followBusy=false;Zu.followError=d.message||'Could not update your follow. Please try again.';zuPaint();
 });
@@ -599,17 +665,22 @@ Native.on('operation.error',d=>{if(zuActive()&&d.action==='gift.send')zuPaint()}
 Native.on('connection.status',d=>{if(!zuActive())return;if(d.connected&&!d.checking&&(Zu.error||Zu.postsError))zuRetry();else zuPaint()});
 Native.on('app.background',zuAvatarPressEnd);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)zuAvatarPressEnd()});
-for(const type of ['offline','online'])window.addEventListener(type,()=>{if(zuActive())zuPaint()});
-for(const type of ['session.none','session.expired'])Native.on(type,()=>{zuCloseDialog(true);Object.assign(ZuCover,{owner:'',photo:'',preparing:false,saving:false,error:'',run:ZuCover.run+1,requestId:++Zu.sequence});Object.assign(ZuRelationships,{owner:'',users:[],total:0,page:0,loading:false,error:'',requestId:++Zu.sequence});zuPendingFollows.clear();zuPendingBlocks.clear();Zu.deleting=null;Zu.deleteCandidate=null;Zu.id='';Zu.profile=null;Zu.posts=[];Zu.mvpSupporters=[];Zu.mvpLoading=false;Zu.mvpLoaded=false;Zu.mvpError='';Zu.requestId=++Zu.sequence;Zu.postsRequestId=++Zu.sequence;Zu.mvpRequestId=++Zu.sequence;Zu.mvpRequestPeriod='';Zu.back={view:'home'}});
+for(const type of ['offline','online'])window.addEventListener(type,()=>{if(zuActive()){zuPaint();zuPaintRelationships()}});
+for(const type of ['session.none','session.expired'])Native.on(type,()=>{zuCloseDialog(true);Object.assign(ZuCover,{owner:'',photo:'',preparing:false,saving:false,error:'',run:ZuCover.run+1,requestId:++Zu.sequence});Object.assign(ZuRelationships,{owner:'',users:[],total:0,page:0,loading:false,error:'',followError:'',requestId:++Zu.sequence});zuPrivatePeople.clear();zuPendingFollows.clear();zuPendingBlocks.clear();Zu.deleting=null;Zu.deleteCandidate=null;Zu.id='';Zu.profile=null;Zu.posts=[];Zu.mvpSupporters=[];Zu.mvpLoading=false;Zu.mvpLoaded=false;Zu.mvpError='';Zu.requestId=++Zu.sequence;Zu.postsRequestId=++Zu.sequence;Zu.mvpRequestId=++Zu.sequence;Zu.mvpRequestPeriod='';Zu.back={view:'home'}});
 window.ZimiPublicProfile={
   render:zuScreen,
   returnRoute:zuReturnRoute,
   beforeNavigate(view,id,returnRoute){
     if(ZuCover.preparing){ZuCover.run++;Object.assign(ZuCover,{photo:'',error:'',preparing:false})}
-    zuCloseDialog(true);
+    // Record the return route first: it remembers an open followers/following list.
     zuSaveReturn(view,id,returnRoute);
+    zuCloseDialog(true);
   },
-  afterNavigate(view,returnRoute){if(zuProfileView(view))zuLoad(returnRoute)},
+  afterNavigate(view,returnRoute){
+    if(!zuProfileView(view))return;
+    zuLoad(returnRoute);
+    if(['followers','following'].includes(returnRoute?.relationships))zuOpenRelationships(returnRoute.relationships);
+  },
 };
 ZimiHome.views.profile=zuScreen;
 if(DEMO&&previewMode==='profile'){S.v='host';S.h='aanya';S.loggedIn=1;zuLoad()}

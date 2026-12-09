@@ -6,7 +6,7 @@ const {chromium}=require('playwright');
 const root=path.resolve(__dirname,'..');
 const member={user:{id:'507f1f77bcf86cd799439099',name:'Member',role:'sender',serverRole:'user',hostStatus:'none',isPhoneVerified:true},requiresOnboarding:false};
 const hostSession={user:{id:'507f1f77bcf86cd799439098',name:'Host',role:'host',serverRole:'host',hostStatus:'approved',isPhoneVerified:true,isVerifiedHost:true},verification:'verified',requiresOnboarding:false};
-const hosts=Array.from({length:80},(_,index)=>({id:(1000+index).toString(16).padStart(24,'0'),name:`Creator ${index+1}`,role:'host',serverRole:'host',verified:true,online:true,availableForCall:true,country:'India',category:'Talk',ratePerMin:0,entryFee:0}));
+const hosts=Array.from({length:80},(_,index)=>({id:(1000+index).toString(16).padStart(24,'0'),name:`Creator ${index+1}`,role:'host',serverRole:'host',hostStatus:'approved',verified:true,online:index%2===0,availableForCall:index%3===0,country:'India',category:'Talk',ratePerMin:0,entryFee:0}));
 const feed=(rows,page=1,total=60,limit=20)=>({hosts:rows,stage:[],featured:null,total,page,limit,categories:['Talk'],unreadCount:0});
 const settle=page=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
 const scrollBottom=page=>page.evaluate(()=>{const root=document.getElementById('scroll-root');root.scrollTop=root.scrollHeight;root.dispatchEvent(new Event('scroll'))});
@@ -33,6 +33,7 @@ const waitRequest=(page,number,count=1,mode='popular')=>page.waitForFunction(({n
   {
    const {page,receive}=await open();
    await receive('data.home',feed(hosts.slice(0,20),1,50));
+   assert.deepEqual(await page.locator('article[data-host-id]').evaluateAll(cards=>cards.map(card=>card.dataset.hostId)),hosts.slice(0,20).map(host=>host.id),'Explore retains every approved host in server order, including offline and unavailable hosts');
    assert.equal(await page.getByRole('button',{name:/^Load more/}).count(),0,'Member Home has no manual pagination button');
    assert.equal(await requestsFor(page,2),0,'A long first page waits until the bottom approaches');
    await page.evaluate(()=>{window.__firstCard=document.querySelector('article[data-host-id]');window.__firstPhoto=__firstCard.querySelector('img')});
@@ -59,6 +60,7 @@ const waitRequest=(page,number,count=1,mode='popular')=>page.waitForFunction(({n
    await page.getByRole('button',{name:'Retry loading more hosts',exact:true}).click();await waitRequest(page,3,2);
    await receive('data.home',feed(hosts.slice(39,50),3,50));
    assert.equal(await page.locator('article[data-host-id]').count(),50);
+   assert.deepEqual(await page.locator('article[data-host-id]').evaluateAll(cards=>cards.map(card=>card.dataset.hostId)),hosts.slice(0,50).map(host=>host.id),'Automatic paging includes offline and unavailable hosts through the last page');
    await scrollBottom(page);await settle(page);
    assert.equal(await requestsFor(page,4),0,'The server total stops pagination');
    assert.equal(await page.getByRole('status',{name:'Loading more hosts',exact:true}).count(),0);

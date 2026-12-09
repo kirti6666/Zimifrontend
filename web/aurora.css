@@ -86,13 +86,11 @@ svg.art{position:absolute;inset:0;width:100%;height:100%;display:block}
 .zh-profile{position:relative}.zp-avatar>.zf-face{border-radius:50%}
 /* One back button for the whole app: a 44px surface circle with a hairline border.
    :root lifts it above each screen's own button rules; those classes only position it. */
-:root .zb-back{display:grid;place-items:center;flex:none;width:44px;height:44px;min-width:44px;min-height:44px;padding:0;border:1px solid var(--line);border-radius:50%;background:var(--surface);color:var(--ink);touch-action:manipulation;transition:transform .15s ease}
+:root .zb-back{display:grid;place-items:center;box-sizing:border-box;flex:none;width:44px;height:44px;min-width:44px;min-height:44px;max-width:44px;max-height:44px;padding:0;border:1px solid var(--line);border-radius:50%;background:var(--surface);color:var(--ink);line-height:1;touch-action:manipulation;transition:transform .15s ease}
 :root .zb-back:active:not(:disabled){transform:scale(.94)}
 :root .zb-back:focus-visible{outline:2px solid var(--accent-ink);outline-offset:3px}
 :root .zb-back:disabled{opacity:.45;cursor:default}
-:root .zb-back>svg{width:21px;height:21px}
-/* On photos and video the same button is frosted glass, so it stays legible. */
-:root .zb-back.on-media{border-color:rgb(255 255 255 / .24);background:rgb(12 4 9 / .36);color:#fff;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+:root .zb-back>svg{display:block;width:21px;height:21px;flex:none}
 @media(prefers-reduced-motion:reduce){:root .zb-back{transition:none}:root .zb-back:active:not(:disabled){transform:none}}
 .pres{position:absolute;right:1px;bottom:1px;width:11px;height:11px;border-radius:99px;
  border:2px solid var(--canvas);background:var(--muted)}
@@ -656,6 +654,7 @@ textarea.editinput{height:82px;resize:none;font:inherit;color:var(--ink)}
 .edit-profile-page .editchoices>button.on{background:var(--accent);color:var(--cta-ink)}
 .edit-profile-page .editlocation-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 .edit-profile-page .editlocation-grid>.editgroup+.editgroup{border-left:1px solid var(--line)}
+.editdevice-location{display:flex;flex-direction:column;align-items:flex-start;gap:2px}.editdevice-location>button{display:inline-flex;align-items:center;gap:6px;min-height:44px;color:var(--accent-ink);font-size:13px;font-weight:600}.editdevice-location>small{color:var(--muted);font-size:11px;line-height:1.4}
 .edit-profile-page textarea.editinput{height:76px;padding-top:2px;resize:none;color:var(--ink);font:inherit;font-size:14px;line-height:1.45}
 .edit-profile-page .editpost-link{min-height:54px;margin-top:12px;padding:8px 10px;border:0;background:var(--raised);color:var(--ink)}
 .edit-profile-page .editpost-icon{display:grid;place-items:center;flex:none;width:32px;height:32px;background:var(--surface);color:var(--accent-ink)}

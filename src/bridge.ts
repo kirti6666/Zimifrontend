@@ -7,6 +7,8 @@ import { api } from "./api/endpoints";
 import { createCallRecovery } from "./call-recovery";
 import { createIncomingCallRecovery } from "./incoming-call-recovery";
 import { createPeerPresence, type PeerPresence } from "./peer-presence";
+import { createPublicLocation, type LocationResult } from "./public-location";
+import { readDeviceCity } from "./public-location-device";
 import { createCallRinging } from "./call-ringing";
 import { clearIncomingCallAction, getVerifiedIncomingCall, onIncomingCallAction, resolveIncomingCall, type NativeCallAction } from "./incoming-call-actions";
 import { messageFrom } from "./api/adapters";
@@ -105,6 +107,7 @@ export type WebMessage =
   | { type: "creator.card.save"; data: { photo: string; requestId: number } }
   | { type: "profile.cover.save"; data: { photo: string; requestId: number } }
   | { type: "profile.save"; data: Record<string, unknown> }
+  | { type: "profile.location.sync"; data: Record<string, never> }
   | { type: "media.post.create"; data: { photo: string; caption: string; requestId?: number } }
   | { type: "media.post.delete"; data: { id: string; requestId: number } }
   | { type: "post.like"; data: { id: string; liked: boolean; requestId?: number } }
@@ -124,7 +127,7 @@ export type WebMessage =
   | { type: "profile.load"; data: { id: string; requestId?: number } }
   | { type: "profile.posts.load"; data: { id: string; page?: number; requestId?: number } }
   | { type: "profile.mvps.load"; data: { id: string; period: ProfileMvpPeriod; requestId: number } }
-  | { type: "relationships.load"; data: { kind: RelationshipKind; page?: number; requestId: number } }
+  | { type: "relationships.load"; data: { id?: string; kind: RelationshipKind; page?: number; requestId: number } }
   | { type: "profile.settings.save" | "settings.set"; data: ProfileSettingsPatch & { requestId?: number } }
   | { type: "privacy.save"; data: Partial<Pick<PrivacySettings, "discoverable" | "showActivity">> & { requestId?: number } }
   | { type: "blocked.load"; data: { page?: number } }
@@ -231,6 +234,7 @@ export type AppMessage =
   | { type: "themes.error"; data: { action: string; message: string; code?: string; requestId?: number } }
   | { type: "themes.premium.checkout" | "themes.premium.purchase"; data: Purchase }
   | { type: "data.profileSettings"; data: ProfileSettings }
+  | { type: "data.profileLocation"; data: LocationResult }
   | { type: "data.publicProfile"; data: { id: string; profile: PublicProfile; requestId?: number } }
   | { type: "data.publicPosts"; data: PublicPosts & { id: string; requestId?: number } }
   | { type: "data.profileMvps"; data: ProfileMvps & { requestId: number } }
@@ -609,6 +613,21 @@ export function createBridge(post: (msg: AppMessage) => void) {
     available: !closed && sessionAvailable && !!accountId && !!getCachedToken() && webReady && !restoring,
     foreground: appActive,
   }), changed: () => { quietly(loadChats(), "chats.reload");quietly(loadHome({ ...homeQuery, page: 1 }, true), "home.reload"); } });
+  const publicLocation = createPublicLocation({
+    scope: () => !closed && sessionAvailable && accountId && getCachedToken() ? {
+      userId: accountId, session: getSessionVersion(), document: documentRevision,
+      eligible: appActive && webReady && !hostAccount?.requiresOnboarding && !liveOnboarding &&
+        !activeCall && !pendingOutgoing && !verifyCall && !activeStream && updateActivities.size === 0,
+    } : null,
+    read: readDeviceCity,
+    save: location => api.updateLocation(location),
+    publish: data => {
+      if (data.status === "updated" && hostAccount?.user.id === data.userId) {
+        hostAccount = { ...hostAccount, user: { ...hostAccount.user, city: data.city, country: data.country } };
+      }
+      emit({ type: "data.profileLocation", data });
+    },
+  });
   const stopConnection = onConnectionChanged(data => {
     if (webReady) emit({ type: "connection.status", data });
     if (data.connected) { callRecovery?.sync(true); incomingRecovery?.sync(true); peerPresence?.sync(true); }
@@ -1194,10 +1213,11 @@ export function createBridge(post: (msg: AppMessage) => void) {
   };
   const loadPublicPosts = (id: string, page = 1, requestId?: number) => readResource("publicPosts", () => api.publicPosts(id, page), data => emit({ type: "data.publicPosts", data: { ...data, id, requestId } }), { id, page, requestId });
   const loadProfileMvps = (id: string, period: ProfileMvpPeriod, requestId: number) => readResource("profileMvps", () => api.profileMvps(id, period), data => emit({ type: "data.profileMvps", data: { ...data, requestId } }), { id, period, requestId });
-  const loadRelationships = (kind: RelationshipKind, page: number, requestId: number) => {
-    const id = accountId;
-    if (!id) return Promise.reject(new ApiError("Sign in to view your connections.", 401));
-    return readResource("relationships", () => api.relationships(kind, page), data => emit({ type: "data.relationships", data: { ...data, id, kind, requestId } }), { id, page, requestId });
+  // Any profile's lists may be read; the owner defaults to the signed-in account.
+  const loadRelationships = (kind: RelationshipKind, page: number, requestId: number, ownerId?: string) => {
+    if (!accountId) return Promise.reject(new ApiError("Sign in to view connections.", 401));
+    const id = ownerId || accountId;
+    return readResource("relationships", () => api.relationships(kind, page, id === accountId ? undefined : id), data => emit({ type: "data.relationships", data: { ...data, id, kind, requestId } }), { id, page, requestId });
   };
   const loadBlocked = (page = 1) => readResource("blocked", () => api.blockedUsers(page), data => emit({ type: "data.blocked", data }), { page });
   const deliverProfileSettings = (settings: ProfileSettings) => {
@@ -1325,6 +1345,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
   const activity = AppState?.addEventListener("change", state => {
     if (closed) return;
     appActive = state === "active";
+    if (appActive) void publicLocation.sync();
     incomingRecovery?.sync(appActive);
     peerPresence?.sync(appActive);
     if (!appActive) { chatReadState = undefined; stopChatTyping(); }
@@ -1532,10 +1553,11 @@ export function createBridge(post: (msg: AppMessage) => void) {
       }
       emit(event as AppMessage);
     }, accountId, appActive && !liveOnboarding);
-    if (!onboarding) { void loadLists(); void restorePendingPurchases();  }
+    if (!onboarding) { void loadLists(); void restorePendingPurchases(); void publicLocation.sync(); }
     void flushStreamLink(); flushPushOpen(); void flushNativeIncoming();
   };
   const unsubscribe = onSessionExpired(() => {
+    publicLocation.reset();
     resetPushRegistration();
     support.reset(); official.reset();
     void syncNativePush(null).catch(() => {});
@@ -1770,10 +1792,11 @@ export function createBridge(post: (msg: AppMessage) => void) {
         return;
       }
       case "profile.settings.load": return loadProfileSettings();
+      case "profile.location.sync": return publicLocation.sync(true);
       case "profile.load": return loadPublicProfile(msg.data.id, msg.data.requestId);
       case "profile.posts.load": return loadPublicPosts(msg.data.id, msg.data.page, msg.data.requestId);
       case "profile.mvps.load": return loadProfileMvps(msg.data.id, msg.data.period, msg.data.requestId);
-      case "relationships.load": return loadRelationships(msg.data.kind, msg.data.page ?? 1, msg.data.requestId);
+      case "relationships.load": return loadRelationships(msg.data.kind, msg.data.page ?? 1, msg.data.requestId, msg.data.id);
       case "blocked.load": return loadBlocked(msg.data.page);
       case "rtc.config": { const data = await api.rtcConfig(); if (current(version)) emit({ type: "rtc.config", data }); return; }
       case "beauty.auth": {
@@ -2065,6 +2088,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
         return;
       }
       case "auth.logout": {
+        publicLocation.reset();
         resetPushRegistration();
         ringing.reset();
         support.reset(); official.reset();
@@ -2204,6 +2228,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
           }
         } finally {
           finishProfileWrite();
+          if (onboarding && applicable()) void publicLocation.sync();
         }
         return;
       }
@@ -2933,6 +2958,6 @@ export function createBridge(post: (msg: AppMessage) => void) {
       if (verification) void api.endVerificationCall(verification.callId).catch(() => {});
       if (stream) void (stream.hosting ? api.endStream(stream.id) : api.leaveStream(stream.id)).catch(() => {});
     },
-    close: () => { resetPushRegistration(); setChatActivity(); void syncPushConversation(null, null).catch(() => {}); ringing.reset(); support.reset(); official.reset(); callRecovery?.close(); incomingRecovery?.close(); peerPresence?.close(); closed = true; resetUpdateActivities(); epoch++; callGeneration++; resetHomeReads(); unsubscribe(); stopConnection(); activity?.remove(); linkSubscription.remove(); stopPush(); stopIncomingActions(); stopPushToken(); stopLive(); },
+    close: () => { publicLocation.close(); resetPushRegistration(); setChatActivity(); void syncPushConversation(null, null).catch(() => {}); ringing.reset(); support.reset(); official.reset(); callRecovery?.close(); incomingRecovery?.close(); peerPresence?.close(); closed = true; resetUpdateActivities(); epoch++; callGeneration++; resetHomeReads(); unsubscribe(); stopConnection(); activity?.remove(); linkSubscription.remove(); stopPush(); stopIncomingActions(); stopPushToken(); stopLive(); },
   };
 }

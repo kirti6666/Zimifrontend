@@ -327,13 +327,11 @@ svg.art{position:absolute;inset:0;width:100%;height:100%;display:block}
 .zh-profile{position:relative}.zp-avatar>.zf-face{border-radius:50%}
 /* One back button for the whole app: a 44px surface circle with a hairline border.
    :root lifts it above each screen's own button rules; those classes only position it. */
-:root .zb-back{display:grid;place-items:center;flex:none;width:44px;height:44px;min-width:44px;min-height:44px;padding:0;border:1px solid var(--line);border-radius:50%;background:var(--surface);color:var(--ink);touch-action:manipulation;transition:transform .15s ease}
+:root .zb-back{display:grid;place-items:center;box-sizing:border-box;flex:none;width:44px;height:44px;min-width:44px;min-height:44px;max-width:44px;max-height:44px;padding:0;border:1px solid var(--line);border-radius:50%;background:var(--surface);color:var(--ink);line-height:1;touch-action:manipulation;transition:transform .15s ease}
 :root .zb-back:active:not(:disabled){transform:scale(.94)}
 :root .zb-back:focus-visible{outline:2px solid var(--accent-ink);outline-offset:3px}
 :root .zb-back:disabled{opacity:.45;cursor:default}
-:root .zb-back>svg{width:21px;height:21px}
-/* On photos and video the same button is frosted glass, so it stays legible. */
-:root .zb-back.on-media{border-color:rgb(255 255 255 / .24);background:rgb(12 4 9 / .36);color:#fff;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+:root .zb-back>svg{display:block;width:21px;height:21px;flex:none}
 @media(prefers-reduced-motion:reduce){:root .zb-back{transition:none}:root .zb-back:active:not(:disabled){transform:none}}
 .pres{position:absolute;right:1px;bottom:1px;width:11px;height:11px;border-radius:99px;
  border:2px solid var(--canvas);background:var(--muted)}
@@ -897,6 +895,7 @@ textarea.editinput{height:82px;resize:none;font:inherit;color:var(--ink)}
 .edit-profile-page .editchoices>button.on{background:var(--accent);color:var(--cta-ink)}
 .edit-profile-page .editlocation-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 .edit-profile-page .editlocation-grid>.editgroup+.editgroup{border-left:1px solid var(--line)}
+.editdevice-location{display:flex;flex-direction:column;align-items:flex-start;gap:2px}.editdevice-location>button{display:inline-flex;align-items:center;gap:6px;min-height:44px;color:var(--accent-ink);font-size:13px;font-weight:600}.editdevice-location>small{color:var(--muted);font-size:11px;line-height:1.4}
 .edit-profile-page textarea.editinput{height:76px;padding-top:2px;resize:none;color:var(--ink);font:inherit;font-size:14px;line-height:1.45}
 .edit-profile-page .editpost-link{min-height:54px;margin-top:12px;padding:8px 10px;border:0;background:var(--raised);color:var(--ink)}
 .edit-profile-page .editpost-icon{display:grid;place-items:center;flex:none;width:32px;height:32px;background:var(--surface);color:var(--accent-ink)}
@@ -2734,7 +2733,7 @@ button.gpill[onclick]{cursor:pointer}
 .zh-sheet-heading{display:flex;align-items:center;gap:12px;justify-content:space-between;margin-bottom:22px}.zh-sheet-heading h2{font-size:18px;letter-spacing:-.4px}.zh-sheet-heading p{font-size:12px;color:#caa6bd;margin-top:6px}.zh-sheet-heading>button{font-size:26px;width:32px;height:32px;background:#492d40;border-radius:50%;flex:none;display:grid;place-items:center;line-height:1}
 .zh-gifts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 8px;margin:0 0 22px}.zh-gifts>button{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0;border-radius:12px;padding:10px 2px;background:#402136}.zh-gifts>button>img{width:45px;height:45px;object-fit:contain}.zh-gifts>button>span{font-size:32px;height:45px}.zh-gifts b{font-size:10px;max-width:100%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}.zh-gifts small{display:flex;align-items:center;gap:2px;font-size:10px;color:#ffc7e1}
 .zh-empty-small{font-size:13px;color:#c7a7bd;text-align:center;padding:30px 12px;line-height:1.8}.zh-full{width:100%}
-.zh-search-header{display:flex;align-items:center;gap:0;width:100%;max-width:720px;margin:0 auto;padding:12px 16px 3px}.zh-search-header>.zb-back{flex:none;margin-left:-16px}.zh-search-header>.zh-search-field{position:relative;isolation:isolate;display:flex;align-items:center;gap:8px;min-width:0;min-height:44px;padding:0 12px;flex:1;border:0;color:var(--muted)}
+.zh-search-header{display:flex;align-items:center;gap:8px;width:100%;max-width:720px;margin:0 auto;padding:12px 16px 3px}.zh-search-header>.zh-search-field{position:relative;isolation:isolate;display:flex;align-items:center;gap:8px;min-width:0;min-height:44px;padding:0 12px;flex:1;border:0;color:var(--muted)}
 /* A 36px filled field keeps a 44px input hit area and consumes no extra safe inset. */
 :root[data-theme-id] .zh-search-header>.zh-search-field{background:transparent}
 .zh-search-header .zh-search-field::before{content:"";position:absolute;inset:4px 0;z-index:-1;border-radius:11px!important;background:var(--raised)}
@@ -2895,6 +2894,9 @@ button.gpill[onclick]{cursor:pointer}
 .zc-thread-title .zh-verified{color:var(--accent-ink)}
 .zc-thread-title small{font-size:12.5px;color:var(--muted);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;transition:color 160ms ease}
 .zc-thread-title small.is-typing{color:var(--accent-ink);font-weight:600}
+/* Typing, location and presence share one stable line; updates never resize the history. */
+#zc-thread-status{height:18px;line-height:18px;flex:none}
+@media(prefers-reduced-motion:reduce){#zc-thread-status{transition:none}}
 .zc-thread-actions{flex:none;display:flex;align-items:center;gap:2px}
 .zc-thread-actions>.zc-thread-video{color:var(--accent-ink)}
 .zc-thread-more{position:relative}
@@ -3113,7 +3115,6 @@ html:root[data-theme] .zc-thread{background:var(--canvas)}
 :root[data-theme="dark"] .zc-thread.zc-thread-reference{--zc-chat-canvas:color-mix(in srgb,var(--surface) 35%,var(--canvas));--zc-chat-received:color-mix(in srgb,var(--ink) 5%,var(--raised));--zc-chat-pattern-opacity:.08}
 html:root[data-theme] .zc-thread.zc-thread-reference{background:var(--zc-chat-canvas)}
 .zc-thread-reference .zc-thread-header{gap:2px;padding:8px max(6px,calc(50% - 390px)) 8px max(4px,calc(50% - 400px));background:var(--zc-chat-canvas)}
-:root[data-theme-id] .zc-thread-reference button.zb-back{background:transparent;border-color:transparent}
 .zc-thread-reference .zc-thread-person{gap:9px;padding:3px 0}
 .zc-thread-reference .zc-thread-person .zc-avatar{width:36px;height:36px}
 .zc-thread-reference .zc-thread-presence{border-color:var(--zc-chat-canvas)}
@@ -3641,7 +3642,7 @@ html:root[data-theme] .zc-thread.zc-thread-reference{background:var(--zc-chat-ca
 .zr-call .hs-target-card{background:transparent;border-color:transparent}
 /* Panels may dim the camera, but never blur it or the controls behind them. */
 .zr-call,.zr-call *,.zr-call::before,.zr-call::after,.zr-call *::before,.zr-call *::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
-.zr-call:not(.zr-voice-call) .zr-call-toolbar :is(.zr-call-back,.zr-round){background:var(--room-glass);color:var(--room-ink);border-color:var(--call-line)}
+.zr-call:not(.zr-voice-call) .zr-call-toolbar .zr-round{background:var(--room-glass);color:var(--room-ink);border-color:var(--call-line)}
 .zr-call:not(.zr-voice-call) .zr-call-dock>.zr-round{background:var(--room-glass);color:var(--room-ink)}
 .zr-call:not(.zr-voice-call) .zr-call-dock>.zr-call-chat-toggle.is-active{background:var(--accent);color:var(--cta-ink)}
 .zr-call:not(.zr-voice-call) .zr-hangup>svg{color:var(--call-ink)}
@@ -3653,7 +3654,7 @@ html:root[data-theme] .zc-thread.zc-thread-reference{background:var(--zc-chat-ca
 .zr-call .zr-top{padding:0 10px}
 .zr-call:not(.zr-voice-call)>.zr-top{padding-top:var(--safe-top);padding-left:calc(10px + var(--safe-left));padding-right:calc(10px + var(--safe-right))}
 .zr-call-toolbar{display:flex;align-items:center;gap:8px;padding:9px 0}
-.zr-call-toolbar .zr-round,.zr-call-toolbar .zr-call-back{width:36px;height:36px;min-height:36px;flex:0 0 36px;border:1px solid var(--line);border-radius:50%;background:var(--room-glass);color:var(--room-ink)}
+.zr-call-toolbar .zr-round{width:36px;height:36px;min-height:36px;flex:0 0 36px;border:1px solid var(--line);border-radius:50%;background:var(--room-glass);color:var(--room-ink)}
 .zr-call-toolbar .zr-timer{min-height:30px;padding:6px 10px;font-size:12px;gap:6px}
 .zr-timer>i{width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 9px color-mix(in srgb,var(--accent) 35%,transparent)}
 .zr-call-private{margin-left:auto;display:flex;align-items:center;gap:4px;font-size:10px;color:var(--room-muted)}
@@ -3981,7 +3982,7 @@ html:root[data-theme] .zc-thread.zc-thread-reference{background:var(--zc-chat-ca
 .hc-preview.is-off .hc-stage>video{display:none}
 .hc-stage-shade{display:none}
 .hc-setup-header{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:58px;padding:9px 2px 8px}
-.hc-setup-header .zb-back,.hc-preview-tools>button{width:36px;height:36px;min-height:36px;border-radius:50%;display:grid;place-items:center;background:var(--surface);background:color-mix(in srgb,var(--surface) 86%,transparent);color:var(--ink);border:1px solid var(--line);backdrop-filter:blur(10px)}
+.hc-preview-tools>button{width:36px;height:36px;min-height:36px;border-radius:50%;display:grid;place-items:center;background:var(--surface);background:color-mix(in srgb,var(--surface) 86%,transparent);color:var(--ink);border:1px solid var(--line);backdrop-filter:blur(10px)}
 .hc-preview-tools{display:flex;gap:8px}
 .hc-preview-tools>button[aria-pressed="true"]{background:var(--ink);color:var(--canvas);border-color:var(--ink)}
 .hc-setup-panels{position:relative;z-index:1;border-radius:16px;background:var(--surface);background:color-mix(in srgb,var(--surface) 88%,transparent);backdrop-filter:blur(14px);border:1px solid var(--line);padding:11px 13px 0}
@@ -4036,7 +4037,6 @@ html:root[data-theme] .zc-thread.zc-thread-reference{background:var(--zc-chat-ca
 .hc-reference .hc-setup-scroll::-webkit-scrollbar{display:none}
 .hc-reference .hc-setup-header{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;gap:8px;height:44px;min-height:44px;padding:0;flex:none}
 .hc-reference .hc-setup-header h1{margin:0;color:var(--ink);font-size:17px;font-weight:600;line-height:1.25;letter-spacing:-.2px;text-align:center}
-.hc-reference .hc-setup-header>.zb-back{width:44px;height:44px;min-height:44px;background:var(--surface);border-color:var(--line);backdrop-filter:none}
 
 .hc-reference .hc-rate-card{position:relative;display:flex;flex:none;flex-direction:column;gap:0;min-height:104px;padding:12px 14px 10px;background:var(--surface);border:0;color:var(--ink);overflow:hidden;border-radius:18px!important}
 .hc-reference .hc-rate-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
@@ -4320,7 +4320,6 @@ html:root[data-theme] .zc-thread.zc-thread-reference{background:var(--zc-chat-ca
 .zb-reference-experience{position:absolute;z-index:92;inset:0;overflow:hidden;pointer-events:none;color:#fff}
 .zb-reference-top{position:absolute;z-index:3;left:16px;right:16px;top:calc(var(--safe-top) + 12px);display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;pointer-events:none}
 .zb-reference-top>*{pointer-events:auto}
-.zb-reference-back{display:grid;place-items:center;width:44px;height:44px;min-height:44px;padding:0;border:0;background:rgb(0 0 0 / .45);color:#fff;backdrop-filter:blur(12px);border-radius:999px!important}
 .zb-camera-label{justify-self:center;display:flex;align-items:center;gap:6px;height:32px;padding:0 12px;background:rgb(0 0 0 / .45);color:#fff;font-size:13px;font-weight:600;backdrop-filter:blur(12px);border-radius:999px!important}
 .zb-camera-label>i{width:7px;height:7px;background:var(--online);border-radius:999px!important}
 .zb-compare{position:absolute;z-index:3;right:16px;bottom:calc(var(--zb-reference-height) + 18px);display:flex;align-items:center;gap:6px;height:36px;min-height:36px;padding:0 12px;border:0;background:rgb(0 0 0 / .5);color:#fff;font-size:13px;font-weight:600;backdrop-filter:blur(12px);pointer-events:auto;user-select:none;touch-action:none;border-radius:999px!important}
@@ -4701,6 +4700,7 @@ html:root .hs-goal-field>input{flex:1;min-width:0;width:100%;height:40px;min-hei
 .zu-identity{padding-top:16px}.zu-eyebrow{display:block;color:var(--accent-ink);font-size:9px;font-weight:700;letter-spacing:1.7px;margin-bottom:7px}
 .zu-identity h1{font-size:29px;line-height:1.2;letter-spacing:-1px;overflow-wrap:anywhere;font-weight:750}
 .zu-meta{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:10px;color:var(--muted);font-size:11px;line-height:1.5}.zu-meta>span{display:inline-flex;align-items:center;gap:4px}.zu-meta .zu-category{color:var(--accent-ink)}
+.zu-meta-city{min-width:0;max-width:100%}.zu-meta-city>svg{flex:none}.zu-meta-city>span{min-width:0;overflow-wrap:anywhere}
 .zu-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:22px 0 19px;padding:17px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
 .zu-stats>div{display:flex;flex-direction:column;align-items:center;gap:5px;min-width:0}.zu-stats>div+div{border-left:1px solid var(--line)}.zu-stats strong{font-size:20px;font-weight:700;line-height:1.15;letter-spacing:-.5px;max-width:100%;overflow-wrap:anywhere}.zu-stats span{font-size:10px;color:var(--muted)}
 .zu-bio{font-size:12px;color:var(--muted);line-height:1.8;white-space:pre-line;overflow-wrap:anywhere}
@@ -4751,6 +4751,12 @@ html:root .zu-avatar-preview-media>img,.zu-avatar-preview-media>.zu-avatar-fallb
 .zu-relationship-tabs>button{flex:1;min-width:0;min-height:40px;padding:8px 12px;background:transparent;color:var(--muted);font-size:calc(14px * var(--theme-font-scale,1));font-weight:600}
 .zu-relationship-tabs>button[aria-selected=true]{background:var(--accent);color:var(--cta-ink)}
 .zu-relationship-list{list-style:none;margin:0;padding:0}
+.zu-relationship-item{display:flex;align-items:center;gap:12px}
+.zu-relationship-item>.zu-relationship-row{flex:1 1 0;min-width:0}
+.zu-relationship-follow{flex:none;min-width:96px;min-height:36px;padding:0 14px;background:var(--accent);color:var(--cta-ink);font-size:calc(13px * var(--theme-font-scale,1));font-weight:600;line-height:18px;white-space:nowrap}
+.zu-relationship-follow.is-following{background:var(--raised);color:var(--ink)}
+.zu-relationship-follow[aria-disabled=true]{opacity:.6;cursor:default}
+.zu-relationship-error{margin:0 0 12px;color:var(--theme-danger,#db5269);font-size:calc(14px * var(--theme-font-scale,1));line-height:20px}
 .zu-relationship-row{display:flex;align-items:center;gap:14px;min-height:72px;width:100%;padding:12px 0;text-align:left;background:transparent;color:var(--ink)}
 .zu-relationship-avatar{--zu-avatar-color:var(--muted);--zu-avatar-text:var(--ink);width:48px;height:48px;background:color-mix(in srgb,var(--zu-avatar-color) 14%,var(--canvas));color:color-mix(in srgb,var(--zu-avatar-text) 80%,var(--ink));font-size:calc(16px * var(--theme-font-scale,1));font-weight:600}
 .zu-relationship-color-0{--zu-avatar-color:#d9368b;--zu-avatar-text:#9d174d}
@@ -5711,7 +5717,7 @@ html,body,.app,#top,#scroll-root,#screen {
 .zu-cover:not(.has-photo) .zu-cover-art {background:var(--raised)}
 .zu-cover:not(.has-photo) .zu-cover-shade {display:none}
 .zu-cover:not(.has-photo) .zu-toolbar {color:var(--ink)}
-.zu-cover:not(.has-photo) .zu-toolbar :is(.zb-back,.zu-toolbar-more) {background:var(--surface);border:1px solid var(--line);color:var(--ink);backdrop-filter:none}
+.zu-cover:not(.has-photo) .zu-toolbar .zu-toolbar-more {background:var(--surface);border:1px solid var(--line);color:var(--ink);backdrop-filter:none}
 .zu-cover:not(.has-photo) .zu-presence {background:var(--surface);border:1px solid var(--line);color:var(--muted);backdrop-filter:none;font-size:calc(11px * var(--theme-font-scale,1));font-weight:400}
 .zu-toolbar>span {font-size:calc(14px * var(--theme-font-scale,1));font-weight:500;letter-spacing:0}
 .zu-avatar {width:88px;height:88px;border-width:4px}
@@ -5790,13 +5796,15 @@ html,body,.app,#top,#scroll-root,#screen {
   .zh-home.zh-dashboard {padding-left:10px;padding-right:10px}
 }
 
-/* Every page uses the same Back geometry and glyph; screen classes only position it. */
-:root[data-theme-id] button.zb-back {
-  width:44px;height:44px;min-width:44px;min-height:44px;
-  padding:0;border:1px solid var(--line);flex:none;background:var(--surface);color:var(--ink);
+/* Every page and media overlay uses the same Back control. Slot classes only
+   position it; they never change its size, glyph or theme colours. */
+html:root[data-theme-id] button.zb-back {
+  display:grid;place-items:center;box-sizing:border-box;
+  width:44px;height:44px;min-width:44px;min-height:44px;max-width:44px;max-height:44px;
+  padding:0;border:1px solid var(--line);flex:none;background:var(--surface);color:var(--ink);line-height:1;
+  -webkit-backdrop-filter:none;backdrop-filter:none;
 }
-:root[data-theme-id] button.zb-back>svg {width:21px;height:21px}
-:root[data-theme-id] button.zb-back.on-media {border-color:rgb(255 255 255 / .55);background:rgb(12 4 9 / .36);color:#fff}
+html:root[data-theme-id] button.zb-back>svg {display:block;flex:none;width:21px;height:21px;min-width:21px;min-height:21px;max-width:21px;max-height:21px}
 
 /* Every element keeps the shared 10px corner except where a circle reads
    better: Back and the close/more buttons beside it, every call action,
@@ -5813,8 +5821,6 @@ html:root :is(
   .zh-story-ring,.zh-live-ring,.pcav,.editavatar,.editavatar .pic,.editavatar .mediaedit,.zu-owner-camera,.zh-verified,.zu-verified,
   .zp-switch,.zp-switch>i,.hc-switch,.themeswitch,.themeswitch i,.switch,.zc-call-badge,.zc-call-back,.zlb-avatar
 ) {border-radius:999px!important}
-/* Search's reference uses a bare chevron, retaining the shared 44px tap area. */
-:root[data-theme-id] .zh-search-header>button.zb-back{border:0;background:transparent}
 html:root :is(.av,.ringorb,.zc-avatar,.zu-avatar,.zp-avatar,.zp-summary-avatar,.zh-creator-face,.zpc-avatar,.hc-identity-avatar,.zc-photo-avatar,.zh-precall-avatar,.zh-story-ring,.zh-live-ring,.pcav,.editavatar .pic,.zh-user-avatar)>:is(img,video,svg,.zh-photo,.zh-fallback,.zf-face),
 html:root :is(.ringorb,.zpc-orbit,.hc-identity-avatar,.hc-switch,.switch,.ringact .accept)::before,
 html:root :is(.ringorb,.zpc-orbit,.hc-identity-avatar,.hc-switch,.switch,.ringact .accept)::after {border-radius:999px!important}
@@ -5856,7 +5862,6 @@ html:root :is(.zu-tabs>button,.zh-feed-tabs>button,.zh-nav>button,.zc-row)::afte
   .zu-reference-page .zu-identity {padding-top:7px}
   .zu-reference-page .zu-identity h1 {font-size:calc(20px * var(--theme-font-scale,1));line-height:1.2}
   .zu-reference-page .zu-meta {margin-top:3px;font-size:calc(10px * var(--theme-font-scale,1))}
-  .zu-reference-page.zu-public-page.zu-has-language .zu-meta-city {display:none}
   .zu-reference-page.zu-public-page.zu-has-language .zu-meta-language {display:inline-flex!important}
   :root[data-theme-id] .zu-reference-page .zu-bio {margin-top:5px;font-size:calc(12px * var(--theme-font-scale,1));line-height:1.4;color:var(--ink)}
   .zu-reference-page .zu-languages {display:none}
@@ -5903,7 +5908,6 @@ html:root :is(.zu-tabs>button,.zh-feed-tabs>button,.zh-nav>button,.zc-row)::afte
 /* Reference inbox: compact category pills and circular person/system avatars. */
 html:root .zn-avatar,html:root .zn-avatar>img,html:root .zn-unread-dot,html:root .zn-header .zn-filter-toggle{border-radius:999px!important}
 html:root[data-theme-id] .zn-header h1{font-size:calc(16px * var(--theme-font-scale,1));line-height:1.3;letter-spacing:0}
-html:root[data-theme-id] .zn-header>button.zb-back{border:0;background:transparent}
 /* Search and inbox use the compact corners in the supplied reference. */
 html:root .zh-search-header>.zh-search-field{border-radius:11px!important}
 html:root .zh-search .zh-profile-filters>button>span,
@@ -5921,7 +5925,6 @@ html:root .zp-simple-settings .zp-topup>span{border-radius:999px!important}
 .zh-home.zh-dashboard .zh-featured-host .zh-person-profile{min-height:0;pointer-events:none}
 .zac-page{width:100%;max-width:1040px;margin:0 auto;padding:12px 20px 28px;color:var(--ink)}
 .zac-heading{display:flex;align-items:center;gap:12px;min-height:48px;margin:0 0 14px}
-.zac-heading .zb-back{flex:none;width:44px;height:44px;background:transparent;border:0}
 :root[data-theme-id] .zac-heading h1{flex:1;min-width:0;margin:0;font-size:24px;line-height:1.3;font-weight:600;letter-spacing:-.4px}
 .zac-intro{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:22px;color:var(--muted);font-size:12px;line-height:1.6}
 .zac-intro p{font-size:14px;flex:1;min-width:0}
@@ -6409,7 +6412,7 @@ html video[data-zimi-native-video] { color: transparent; object-fit: contain !im
 <!-- Loaded as a classic script so its inline onclick handlers keep resolving globals. -->
 <script>
 window.ZIMI_DEMO = false;
-window.ZIMI_APP_VERSION = "1.3.4";
+window.ZIMI_APP_VERSION = "1.3.5";
 //---------------------------------------------------------------------
 //
 // QR Code Generator for JavaScript
@@ -9693,7 +9696,7 @@ const P={home:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.4"/>'
  vid:'<rect x="3" y="6" width="12.5" height="12" rx="3"/><path d="M15.5 11l4.2-2.7a.8.8 0 011.3.7v6a.8.8 0 01-1.3.7L15.5 13z" stroke-linejoin="round"/>',
  ph:'<path d="M6.2 4h2.6l1.5 3.8-1.9 1.4a11 11 0 004.9 4.9l1.4-1.9L18.5 14v2.6a2 2 0 01-2.2 2A14.4 14.4 0 014 7.2 2 2 0 016.2 4z" stroke-linejoin="round"/>',
  vol:'<path d="M5 10h3l4-3.5v11L8 14H5z" stroke-linejoin="round"/><path d="M15 9a4 4 0 010 6M17.5 6.5a7.5 7.5 0 010 11" stroke-linecap="round"/>',
- back:'<path d="M14.5 5.5L8 12l6.5 6.5" stroke-linecap="round" stroke-linejoin="round"/>',
+ back:'<path d="M20 12H4m7-7-7 7 7 7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
  send:'<path d="M4.4 11.3l14.4-6.2a.7.7 0 01.9.9l-6.2 14.4a.7.7 0 01-1.3-.1l-1.7-5.4-5.4-1.7a.7.7 0 01-.7-1.9z" stroke-linejoin="round"/>',
  wal:'<rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18"/>',
  doc:'<rect x="4.5" y="3.5" width="15" height="17" rx="2.5"/><path d="M8 8h8M8 12h8M8 16h5"/>',
@@ -10482,6 +10485,7 @@ function vEditProfile(){const busy=S.profileSaving||S.mediaPreparing||S.postPubl
    <div class="editgroup editgender"><span class="editlabel" id="editgender">Gender</span><div class="editchoices" role="group" aria-labelledby="editgender">${GENDERS.map(([value,label])=>`<button type="button" class="${(S.editGender||me.gender)===value?"on":""}" aria-pressed="${(S.editGender||me.gender)===value}" onclick="S.editGender='${value}';r()" ${disabled}>${label}</button>`).join("")}</div></div>
    <div class="editlocation-grid"><div class="editgroup"><label class="editlabel" for="editcity">Location</label><input class="editinput" id="editcity" maxlength="40" autocomplete="address-level2" placeholder="City" value="${esc(S.editCity)}" oninput="S.editCity=this.value" ${disabled}></div>
     <div class="editgroup"><label class="editlabel" for="editcountry">Country</label><input class="editinput" id="editcountry" maxlength="100" autocomplete="country-name" placeholder="Country" value="${esc(S.editCountry)}" oninput="S.editCountry=this.value" ${disabled}></div></div>
+   <div class="editgroup editdevice-location"><button type="button" id="editdevice-location" onclick="profileLocationSync()" ${disabled}>${zi('location',16)}<span>Use device location</span></button><small>Only your city and country will be shown.</small></div>
    <div class="editgroup editabout"><div class="editlabel-row"><label class="editlabel" for="editabout">About</label><span class="editcount" id="editabout-count">${aboutLength}/180</span></div><textarea class="editinput" id="editabout" maxlength="180" aria-describedby="editabout-count" placeholder="Tell people about yourself" oninput="S.editAbout=this.value;document.getElementById('editabout-count').textContent=this.value.length+'/180'" ${disabled}>${esc(S.editAbout)}</textarea></div>
   </div>
  </section>
@@ -11382,8 +11386,15 @@ function hostFrom(p){const id=String(p.id);
   ...(Object.prototype.hasOwnProperty.call(p,'creatorCardUrl')?{creatorCardUrl:obPhotoUrl(p.creatorCardUrl||'')}:{}),
   age:p.age||0,rate:p.ratePerMin||0,fee:p.entryFee||0,on:hostShownOnline(p)?1:0,live:window.ZIMI_LIVE_STREAMING_ENABLED&&p.live?1:0,seed:seedOf(id),
   v:kfmt(p.followers||0),pk:0,top:p.top?1:0,fol:p.following?1:0,nw:p.isNew?1:0,fresh:p.isNew?1:0}}
+// Public location is limited to the supplied city and country; never infer an address.
+function personLocation(p){
+ const part=value=>typeof value==='string'&&value.trim().length<=100&&!/[\u0000-\u001f\u007f]/.test(value)?value.trim():'';
+ const city=part(p?.city??p?.c),country=part(p?.country);
+ return [city,country&&country.toLocaleLowerCase()!==city.toLocaleLowerCase()?country:''].filter(Boolean).join(', ');
+}
 function personFrom(p){const id=String(p.id);
  return PEOPLE[id]={id,n:p.name||"BinzoLive user",seed:seedOf(id),live:0,on:1,host:0,tag:"Supporter",c:p.city||"",
+  country:typeof p.country==='string'?p.country:'',
   avatarUrl:obPhotoUrl(p.avatarUrl||""),coverUrl:obPhotoUrl(p.coverUrl||""),gender:p.gender,
   lvl:p.level||1,sent:p.coinsSent||0,recv:p.coinsReceived||0,v:String(p.followers||0),hosts:0,joined:p.joined||"",callId:p.callId}}
 /* hosts can show up in chats or missed calls before the Home list arrives */
@@ -11539,9 +11550,9 @@ Native.on("gift.received",d=>{if(window.zrIsCall||S.v!=="hcall")return;
    and unread previews while preserving real messages from either participant. */
 function ignoreAutomatedCallMessage(d){return d.automated===true&&(d.inCall===true||["dial","dialback","ring","incoming","call","hcall","voice"].includes(S.v)||!!S.connecting||!!S.memberRing||!!S.inc||!!S.queuedInc)}
 Native.on("chat.message",d=>{if(ignoreAutomatedCallMessage(d))return;const t=new Date().toLocaleTimeString("en-IN",{hour:"numeric",minute:"2-digit"});
- if(d.kind==="gift"&&["call","hcall","voice"].includes(S.v)){window.zcAdvanceSummary?.(String(d.from),d,false);return}
- if(["call","hcall","voice"].includes(S.v)&&String(d.from)===String(S.v==="hcall"?S.caller?.id:S.h)){S.rmsgs.push(["host",first(d.name||(S.v==="hcall"?S.caller?.n:g(S.h)?.n)||"Them"),d.text]);if(S.rmsgs.length>100)S.rmsgs.splice(0,S.rmsgs.length-100);return paintFeed()}
  const advance=window.zcAdvanceSummary?zcAdvanceSummary(String(d.from),d,false):true;
+ if(d.kind==="gift"&&["call","hcall","voice"].includes(S.v))return;
+ if(["call","hcall","voice"].includes(S.v)&&String(d.from)===String(S.v==="hcall"?S.caller?.id:S.h)){S.rmsgs.push(["host",first(d.name||(S.v==="hcall"?S.caller?.n:g(S.h)?.n)||"Them"),d.text]);if(S.rmsgs.length>100)S.rmsgs.splice(0,S.rmsgs.length-100);return paintFeed()}
  if(window.zcIncomingMessage&&zcIncomingMessage(d))return;
  const c=CH.find(x=>x[0]===String(d.from));if(c&&advance){c[1]=d.text;c[2]=t;c[3]++}refresh()});
 
@@ -12887,8 +12898,10 @@ function homeMatch(){if(homeContentPending())return `<div class="zh-match">${con
    tag over the photo, then name and country flag, with the round video call button that is
    always active. Tapping the photo opens the profile; chat belongs on the profile. */
 function homeTile(h){
-  const id=domId(h.id),live=!!h.stream;
-  return `<article class="zh-creator-card" data-host-id="${esc(h.id)}">${homeCardCover(h)}${homeCardVideo(h)}<div class="zh-creator-shade"></div><button type="button" class="zh-creator-hit" aria-label="View ${esc(h.n)} profile" onclick="go('host','${id}')"></button><span class="zh-creator-status ${live?'is-live':''}">${live?'<i></i>LIVE':h.on?'<i></i>Online':'Offline'}</span><div class="zh-creator-bottom"><h3 class="zh-creator-name"><span>${esc(h.n)}</span>${homeCountryLabel(h)}</h3><button type="button" class="zh-creator-call" aria-label="Video call ${esc(h.n)}" onclick="homeCall('${id}')">${hi('vid',17)}</button></div></article>`;
+  // Home always labels listed hosts Online. Keep presence and call permission
+  // intact for profiles, chats and the call flow that share these host objects.
+  const id=domId(h.id),live=S.v!=='home'&&!!h.stream,online=S.v==='home'||h.on;
+  return `<article class="zh-creator-card" data-host-id="${esc(h.id)}">${homeCardCover(h)}${homeCardVideo(h)}<div class="zh-creator-shade"></div><button type="button" class="zh-creator-hit" aria-label="View ${esc(h.n)} profile" onclick="go('host','${id}')"></button><span class="zh-creator-status ${live?'is-live':''}">${live?'<i></i>LIVE':online?'<i></i>Online':'Offline'}</span><div class="zh-creator-bottom"><h3 class="zh-creator-name"><span>${esc(h.n)}</span>${homeCountryLabel(h)}</h3><button type="button" class="zh-creator-call" aria-label="Video call ${esc(h.n)}" onclick="homeCall('${id}')">${hi('vid',17)}</button></div></article>`;
 }
 function homeBonus(){if(!isApprovedHost())return '';if(homeContentPending())return contentSkeleton('rows','Loading creator rewards',1);if(homeContentError())return '';const b=Home.bonus;if(!b)return '';return `<aside class="zh-bonus"><span class="zh-bonus-icon">${hi('gift',20)}</span><div><h3>${esc(b.title)}</h3><p>${b.claimed?'Reward claimed':`+${n(b.rewardCoins)} coins · ${esc(b.description||`${Math.min(b.progress,b.target)} / ${b.target} completed`)}`}</p></div><button onclick="homeClaim()" ${b.claimed||Home.claiming?'disabled':''}>${b.claimed?'Claimed':Home.claiming?'…':b.progress>=b.target?'Claim':'View'}</button></aside>`}
 // Like the reference, campaign banners rotate after the first two rows of hosts; a sponsored
@@ -18131,7 +18144,6 @@ window.ZimiBeautyCatalog = { BG_PRESETS, FILTER_IDS, STICKERS, STICKER_GROUPS, s
   const filled='fill="currentColor" stroke="none"';
   const ICONS={
     star:'<path d="M12 3.8l2.5 5.1 5.6.8-4 3.9 1 5.6-5.1-2.7-5.1 2.7 1-5.6-4-3.9 5.6-.8z"/>',
-    back:'<path d="M15 18l-6-6 6-6"/>',
     compare:'<path d="M12 3v18M5 5h4v14H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM15 5h4a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-4"/>',
     check:'<path d="M6.8 12.3l3.2 3.2 7.2-7.2"/>',
     reset:'<path d="M5 12a7 7 0 1 0 2.05-4.95L5 9"/><path d="M5 5v4h4"/>',
@@ -18257,7 +18269,7 @@ window.ZimiBeautyCatalog = { BG_PRESETS, FILTER_IDS, STICKERS, STICKER_GROUPS, s
     const action=escape(closeAction);
     if(mode==='reference'){
       const camera=window.ZimiMedia?.getState?.().facingMode==='environment'?'Back camera':'Front camera';
-      return `<div class="zb-reference-experience"><div class="zb-reference-top"><button type="button" class="zb-reference-back" aria-label="Back to Go live" onclick="${action}">${icon('back',20)}</button><span class="zb-camera-label"><i aria-hidden="true"></i>${camera}</span><span aria-hidden="true"></span></div><button type="button" class="zb-compare" aria-label="Hold to see without filters" onpointerdown="this.setPointerCapture?.(event.pointerId);ZimiBeauty.compare(true)" onpointerup="ZimiBeauty.compare(false)" onpointercancel="ZimiBeauty.compare(false)" onlostpointercapture="ZimiBeauty.compare(false)" onkeydown="if(event.key===' '||event.key==='Enter'){event.preventDefault();ZimiBeauty.compare(true)}" onkeyup="if(event.key===' '||event.key==='Enter'){event.preventDefault();ZimiBeauty.compare(false)}" onblur="ZimiBeauty.compare(false)">${icon('compare',16)}<span>Hold to compare</span></button><section class="zb-camera-panel zb-reference-panel" data-zimi-beauty-panel aria-label="Beauty and filters" data-lenis-prevent><span class="zb-reference-grip" aria-hidden="true"></span><header class="zb-panel-header"><div><h2>Beauty &amp; filters</h2></div><span class="zb-reference-actions"><button type="button" class="zb-reset" aria-label="Reset all" onclick="ZimiBeauty.reset();ZimiBeauty.paintPicker()">${icon('reset',15)}<span>Reset</span></button><button type="button" class="zb-done" data-zimi-beauty-close aria-label="${escape(closeLabel)}" onclick="${action}">Done</button></span></header>${beauty.picker()}</section></div>`;
+      return `<div class="zb-reference-experience"><div class="zb-reference-top">${backButton(action,{label:'Back to Go live',slot:'zb-reference-back',media:true})}<span class="zb-camera-label"><i aria-hidden="true"></i>${camera}</span><span aria-hidden="true"></span></div><button type="button" class="zb-compare" aria-label="Hold to see without filters" onpointerdown="this.setPointerCapture?.(event.pointerId);ZimiBeauty.compare(true)" onpointerup="ZimiBeauty.compare(false)" onpointercancel="ZimiBeauty.compare(false)" onlostpointercapture="ZimiBeauty.compare(false)" onkeydown="if(event.key===' '||event.key==='Enter'){event.preventDefault();ZimiBeauty.compare(true)}" onkeyup="if(event.key===' '||event.key==='Enter'){event.preventDefault();ZimiBeauty.compare(false)}" onblur="ZimiBeauty.compare(false)">${icon('compare',16)}<span>Hold to compare</span></button><section class="zb-camera-panel zb-reference-panel" data-zimi-beauty-panel aria-label="Beauty and filters" data-lenis-prevent><span class="zb-reference-grip" aria-hidden="true"></span><header class="zb-panel-header"><div><h2>Beauty &amp; filters</h2></div><span class="zb-reference-actions"><button type="button" class="zb-reset" aria-label="Reset all" onclick="ZimiBeauty.reset();ZimiBeauty.paintPicker()">${icon('reset',15)}<span>Reset</span></button><button type="button" class="zb-done" data-zimi-beauty-close aria-label="${escape(closeLabel)}" onclick="${action}">Done</button></span></header>${beauty.picker()}</section></div>`;
     }
     return `<section class="zb-camera-panel" data-zimi-beauty-panel aria-label="Beauty and filters" data-lenis-prevent><header class="zb-panel-header"><span class="zb-panel-mark" aria-hidden="true">${icon('star',19)}</span><div><h2>Beauty &amp; filters</h2><p>Changes show live on your camera</p></div><button type="button" class="zb-done" data-zimi-beauty-close aria-label="${escape(closeLabel)}" onclick="${action}">${icon('check',24)}</button></header>${beauty.picker()}</section>`;
   };
@@ -21506,7 +21518,7 @@ function zcRows(){const q=Chats.query.trim().toLowerCase();let rows=Chats.rows.f
 });return rows.sort((a,b)=>Chats.sort==='name'?a.user.name.localeCompare(b.user.name):Chats.sort==='unread'&&(a.unread||b.unread)?b.unread-a.unread:(Date.parse(b.lastAt)||0)-(Date.parse(a.lastAt)||0))}
 function zcTabs(){const tabs=[['all','All'],['unread','Unread'],['calls','Calls'],['missed','Missed calls']];return `<div class="zc-tabs" role="tablist" aria-label="Conversation categories">${tabs.map(([key,label])=>`<button role="tab" aria-selected="${Chats.filter===key}" class="${Chats.filter===key?'selected':''}" onclick="zcSetFilter('${key}')">${label}</button>`).join('')}</div>`}
 function zcSetFilter(value){Chats.filter=value;r()}
-function zcRow(c){const h=zcPerson(c),bot=DEMO&&c.bot;return `<button data-conversation-peer="${domId(h.id)}" class="zc-row rowlink ${c.unread?'zc-unread':''}" onclick="${bot?'homeNotifications()':`zcOpen('${domId(h.id)}')`}" aria-label="${esc(h.n)}${c.unread?', '+c.unread+' unread messages':''}"><span class="zc-avatar-wrap">${bot?`<span class="zc-avatar zc-bot">${ci('robot',30)}</span><span class="zc-bot-label">BOT</span>`:zcPhoto(h)+`<i data-presence-peer="${domId(h.id)}" class="zc-presence ${h.on?'online':''}" aria-label="${h.on?'Online':'Offline'}" ${h.presenceKnown===false?'hidden':''}></i>`}</span><span class="zc-row-body"><span class="zc-row-heading"><span class="zc-name">${esc(h.n)}${bot?' '+hi('shield',17):''}</span><time datetime="${esc(c.lastAt||'')}">${esc(zcTime(c))}</time></span><span class="zc-row-preview"><span class="zc-message ${c.lastKind==='gift'?'zc-gift-message':''}">${c.lastKind==='gift'?hi('gift',17):c.lastKind==='voice'?hi('mic',17):c.lastKind==='image'?ci('image',17):c.lastKind==='call'?hi('ph',17):c.lastMine?ci(c.lastStatus==='read'?'checks':'check',17):''}<span>${c.lastDeleted?'Message deleted':escChat(c.last||(c.lastKind==='image'?'Photo':c.lastKind==='voice'?'Voice message':'Start a conversation'))}</span></span>${c.unread?`<span class="zc-unread-count">${c.unread>99?'99+':n(c.unread)}</span>`:''}</span></span></button>`}
+function zcRow(c){const h=zcPerson(c),bot=DEMO&&c.bot;return `<button data-conversation-peer="${domId(h.id)}" class="zc-row rowlink ${c.unread?'zc-unread':''}" onclick="${bot?'homeNotifications()':`zcOpen('${domId(h.id)}')`}" aria-label="${esc(h.n)}${c.unread?', '+c.unread+' unread messages':''}"><span class="zc-avatar-wrap">${bot?`<span class="zc-avatar zc-bot">${ci('robot',30)}</span><span class="zc-bot-label">BOT</span>`:zcPhoto(h)+`<i data-presence-peer="${domId(h.id)}" class="zc-presence ${h.on?'online':''}" aria-label="${h.on?'Online':'Offline'}" ${h.presenceKnown===false?'hidden':''}></i>`}</span><span class="zc-row-body"><span class="zc-row-heading"><span class="zc-name">${esc(h.n)}${bot?' '+hi('shield',17):''}</span><time datetime="${esc(c.lastAt||'')}">${esc(zcTime(c))}</time></span><span class="zc-row-preview"><span class="zc-message ${c.lastKind==='gift'?'zc-gift-message':''}">${c.lastKind==='gift'?hi('gift',17):c.lastKind==='voice'?hi('mic',17):c.lastKind==='image'?ci('image',17):c.lastKind==='call'?hi('ph',17):c.lastMine?ci(c.lastStatus==='read'?'checks':'check',17):''}<span>${c.lastDeleted?'Message deleted':escChat(c.last||({image:'Photo',voice:'Voice message',gift:'Gift',call:'Call',system:'Message'})[c.lastKind]||(c.lastId?'Message':'Start a conversation'))}</span></span>${c.unread?`<span class="zc-unread-count">${c.unread>99?'99+':n(c.unread)}</span>`:''}</span></span></button>`}
 function zcSkeleton(more=false){return `<div class="zc-inbox-skeleton" role="status" aria-label="${more?'Loading more conversations':'Loading conversations'}" aria-busy="true"><div aria-hidden="true">${Array.from({length:more?3:6},()=>`<div class="zc-row zc-skeleton-row"><span class="zh-skeleton-shape zc-avatar"></span><span class="zc-row-body"><span class="zc-row-heading">${skeletonLine('60%',17)}${skeletonLine('36px',10)}</span>${skeletonLine('90%',12)}</span></div>`).join('')}</div></div>`}
 /* Calls and Missed calls are call history, not conversations. Their rows share the chat
    row geometry: a row opens the other person's profile; a missed call adds Call back. */
@@ -21588,15 +21600,33 @@ const chatsAfterRender=window.ZimiHome.afterRender;
 window.ZimiHome.afterRender=()=>{chatsAfterRender();zcRefreshSeenClock();ZcInboxInfinite.attach();const dialog=document.querySelector('.zc-dialog');if(dialog&&!dialog.contains(document.activeElement))(dialog.querySelector('input[type="text"],input:not([type]),button'))?.focus({preventScroll:true})};
 document.addEventListener('keydown',event=>{if(!Chats.composeOpen&&!Chats.filtersOpen)return;if(event.key==='Escape'){event.preventDefault();zcCloseDialogs();return}if(event.key==='Tab'){const nodes=[...document.querySelectorAll('.zc-dialog button:not(:disabled),.zc-dialog input,.zc-dialog select')],first=nodes[0],last=nodes.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus()}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus()}}});
 function zcLastCompare(a,b){return ZimiChatOrder.compare({id:a.lastId,sequence:a.lastSequence,orderAfterSequence:a.lastOrderAfterSequence,kind:a.lastKind,at:a.lastAt},{id:b.lastId,sequence:b.lastSequence,orderAfterSequence:b.lastOrderAfterSequence,kind:b.lastKind,at:b.lastAt})}
-function zcAdvanceSummary(peer,message,mine=false){
- const row=Chats.rows.find(c=>String(c.user.id)===String(peer));if(!row)return true;
- if(message.id&&Chats.messageIds.has(String(message.id)))return false;
- if(message.id){Chats.messageIds.add(String(message.id));if(Chats.messageIds.size>1000)Chats.messageIds.delete(Chats.messageIds.values().next().value)}
- const next={lastId:message.id,lastSequence:message.sequence,lastOrderAfterSequence:message.orderAfterSequence,lastAt:message.createdAt||message.at||''};
- if(zcLastCompare(next,row)<0)return false;
- Object.assign(row,next,{last:message.kind==='gift'?'Gift: '+(message.gift?.name||'Gift'):message.text||'',lastKind:message.kind||'text',lastMine:mine,lastAutomated:message.automated===true,lastDeleted:!!message.deleted,lastStatus:message.status||'sent'});
- if(!mine&&!zcViewingThread(peer)){if(!row.unread)Chats.unreadConversations++;row.unread++;Chats.unreadCount++}
- return true;
+const zcSummaryKeys=['last','lastKind','lastId','lastSequence','lastOrderAfterSequence','lastAt','time','lastMine','lastAutomated','lastDeleted','lastDeletedAt','lastEdited','lastEditedAt','lastStatus'];
+function zcCopySummary(target,source){for(const key of zcSummaryKeys){if(source[key]!==undefined)target[key]=source[key];else delete target[key]}return target}
+function zcMergeSummary(old,next){
+ if(Chats.hidden.has(String(next.lastId)))return zcCopySummary(next,old&&!Chats.hidden.has(String(old.lastId))?old:{});
+ if(!old||Chats.hidden.has(String(old.lastId)))return next;
+ const same=old.lastId&&String(old.lastId)===String(next.lastId);
+ // Message identity and content revisions are separate: an edit/delete changes
+ // the preview without moving it or counting another unread message.
+ if(same){
+  const stale=!next.lastDeleted&&(old.lastDeleted||old.lastEdited&&!next.lastEdited||old.lastEditedAt&&next.lastEditedAt&&Date.parse(old.lastEditedAt)>Date.parse(next.lastEditedAt));
+  if(stale)zcCopySummary(next,old);else for(const key of zcSummaryKeys)if(next[key]===undefined&&old[key]!==undefined)next[key]=old[key];
+  if(old.lastStatus==='read')next.lastStatus='read';
+ }else if(zcLastCompare(old,next)>0)zcCopySummary(next,old);
+ return next;
+}
+function zcAdvanceSummary(peer,message,mine=false,countUnread=true){
+ const id=message.id&&String(message.id);if(id&&Chats.hidden.has(id))return false;
+ const seen=id&&Chats.messageIds.has(id);
+ if(id){Chats.messageIds.add(id);if(Chats.messageIds.size>1000)Chats.messageIds.delete(Chats.messageIds.values().next().value)}
+ const row=Chats.rows.find(c=>String(c.user.id)===String(peer));if(!row)return !seen&&countUnread;
+ const same=id&&id===String(row.lastId),kind=message.kind||(message.gift?'gift':message.imageUrl?'image':message.audioUrl?'voice':same?row.lastKind:'text')||'text';
+ const next={lastId:message.id,lastSequence:message.sequence,lastOrderAfterSequence:message.orderAfterSequence,lastAt:message.createdAt||message.at||undefined,last:kind==='gift'&&message.gift?.name?'Gift: '+message.gift.name:message.text||'',lastKind:kind,lastMine:mine,lastAutomated:message.automated===true,lastDeleted:message.deleted===true||!!message.deletedAt,lastDeletedAt:message.deletedAt,lastEdited:message.edited===true||!!message.editedAt,lastEditedAt:message.editedAt,lastStatus:message.status||'sent'};
+ if(!same&&!Chats.hidden.has(String(row.lastId))&&zcLastCompare(next,row)<0)return false;
+ zcCopySummary(row,zcMergeSummary(row,next));
+ const fresh=!seen&&!same&&countUnread;
+ if(fresh&&!mine&&!zcViewingThread(peer)){if(!row.unread)Chats.unreadConversations++;row.unread=(row.unread||0)+1;Chats.unreadCount++}
+ return !!fresh;
 }
 Native.on('data.chats',d=>{
  const page=d.page||1;
@@ -21605,7 +21635,7 @@ Native.on('data.chats',d=>{
  if(page>1&&(page!==Chats.page+1||Chats.requestPage&&Chats.requestPage!==page))return;
  if(d.official)window.ZimiOfficialChat?.updateSummary(d.official);
  const previous=new Map(Chats.rows.map(row=>[row.user.id,row])),incoming=new Map();
- for(const c of d.chats||[]){if(!c.user?.id)continue;const next={...c,user:{...c.user},unread:Math.max(0,Number(c.unread)||0)},old=previous.get(c.user.id);if(old&&zcLastCompare(old,next)>0){for(const key of ['last','lastKind','lastId','lastSequence','lastOrderAfterSequence','lastAt','time','lastMine','lastAutomated','lastDeleted','lastStatus'])if(old[key]!==undefined)next[key]=old[key]}incoming.set(c.user.id,next)}
+ for(const c of d.chats||[]){if(!c.user?.id)continue;const next={...c,user:{...c.user},unread:Math.max(0,Number(c.unread)||0)};zcMergeSummary(previous.get(c.user.id),next);incoming.set(c.user.id,next)}
  const merged=page>1?new Map([...previous,...incoming]):incoming,growing=page===1?incoming.size>0:merged.size>previous.size;
  Chats.rows=[...merged.values()];Chats.page=page;Chats.total=d.total??Chats.rows.length;
  Chats.paginationStopped=page===1?!incoming.size:Chats.paginationStopped||!growing;
@@ -21613,7 +21643,7 @@ Native.on('data.chats',d=>{
  Chats.hasMore=!Chats.paginationStopped&&pagesRemain;
  Chats.unreadCount=d.unreadCount??Chats.rows.reduce((sum,c)=>sum+c.unread,0);Chats.unreadConversations=d.unreadConversations??Chats.rows.filter(c=>c.unread>0).length;
  Chats.loadingMore=false;Chats.requestPage=0;Chats.moreError='';
- const active=Chats.rows.find(c=>c.user.id===S.h);if(Chats.threadPermission?.with===S.h&&typeof active?.canSend==='boolean'){Chats.threadPermission.canSend=active.canSend;Chats.threadPermission.reason=active.sendDisabledReason;if(S.v==='thread')zcUpdateSendControls()}if(S.v==='chats')r();
+ const active=Chats.rows.find(c=>c.user.id===S.h);if(Chats.threadPermission?.with===S.h&&typeof active?.canSend==='boolean'){Chats.threadPermission.canSend=active.canSend;Chats.threadPermission.reason=active.sendDisabledReason;if(S.v==='thread')zcUpdateSendControls()}if(S.v==='thread')zcPaintPeerStatus();if(S.v==='chats')r();
 });
 Native.on('data.loading',d=>{
  if(d.resource!=='chats')return;const page=d.page||1;
@@ -21660,7 +21690,7 @@ function zcTimelineStamp(message,previous,dayChanged){
  const day=dayChanged?zcDay(value):'',label=[day,clock].filter(Boolean).join(' \u00b7 '),classes=`zc-thread-time${dayChanged?' zc-thread-day':''}`;
  return `<div class="${classes}"><time${value?` datetime="${esc(value)}"`:''}>${esc(label)}</time></div>`;
 }
-function zcServerMessage(m){return {id:m.id,mine:!!m.mine,text:String(m.text??''),time:m.time||'',at:m.createdAt||m.at||'',status:m.mine&&zcSeenIds.has(String(m.id))?'read':m.status,readAt:zcReadMoment(m.readAt,m.mine&&zcSeenIds.get(String(m.id))),inCall:m.inCall===true,sequence:m.sequence,clientId:m.clientId,automated:m.automated===true,edited:m.edited===true,editedAt:m.editedAt,deleted:m.deleted===true,deletedAt:m.deletedAt,reply:m.reply||null,local:false,...(m.kind==='gift'&&m.gift?{kind:'gift',legacyGift:false,gift:{...m.gift},orderAfterSequence:m.orderAfterSequence}:{}),...(m.kind==='image'&&m.imageUrl?{kind:'image',imageUrl:String(m.imageUrl)}:{}),...(m.kind==='voice'&&m.audioUrl?{kind:'voice',audioUrl:String(m.audioUrl),durationMs:m.durationMs}:{})}}
+function zcServerMessage(m){return {id:m.id,mine:!!m.mine,text:String(m.text??''),time:m.time||'',at:m.createdAt||m.at||'',status:m.mine&&zcSeenIds.has(String(m.id))?'read':m.status,readAt:zcReadMoment(m.readAt,m.mine&&zcSeenIds.get(String(m.id))),inCall:m.inCall===true,sequence:m.sequence,clientId:m.clientId,automated:m.automated===true,edited:m.edited===true,editedAt:m.editedAt,deleted:m.deleted===true,deletedAt:m.deletedAt,reply:m.reply||null,local:false,...(m.kind?{kind:m.kind}:{}),...(m.kind==='gift'&&m.gift?{kind:'gift',legacyGift:false,gift:{...m.gift},orderAfterSequence:m.orderAfterSequence}:{}),...(m.kind==='image'&&m.imageUrl?{kind:'image',imageUrl:String(m.imageUrl)}:{}),...(m.kind==='voice'&&m.audioUrl?{kind:'voice',audioUrl:String(m.audioUrl),durationMs:m.durationMs}:{})}}
 function zcThreadMessages(d){for(const id of d.hiddenIds||[])Chats.hidden.add(String(id));const rows=(d.messages||[]).map(zcServerMessage),gifts=Chats.gifts[String(d.with)]||[];for(const gift of gifts)if(!Number.isSafeInteger(gift.sequence)&&!Number.isSafeInteger(gift.orderAfterSequence)){const before=rows.filter(row=>Number.isSafeInteger(row.sequence)&&(Date.parse(row.at)||0)<=(Date.parse(gift.at)||0));if(before.length)gift.orderAfterSequence=Math.max(...before.map(row=>row.sequence))}return ZimiChatOrder.merge((S.msgs||[]).filter(row=>row.id||row.local||row.kind==='gift'),[...rows,...gifts],Chats.hidden)}
 function zcIncomingMessage(d){
  if(S.v!=='thread'||S.h!==String(d.from))return false;
@@ -21670,6 +21700,7 @@ function zcIncomingMessage(d){
  S.msgs=ZimiChatOrder.merge(S.msgs,[zcServerMessage({...d,mine:false})],Chats.hidden);paint();return true;
 }
 function zcConfirmMessage(d,kind){
+ if(d.id){zcAdvanceSummary(d.to,{...d,kind,status:zcSeenIds.has(String(d.id))?'read':'sent'},true);if(S.v==='chats')zcPaintList()}
  if(S.v!=='thread'||S.h!==String(d.to))return;
  const local=S.msgs.find(m=>m.local&&(d.clientId?m.clientId===d.clientId:kind==='image'?m.kind==='image'&&m.status==='sending':m.mine&&m.kind!=='image'&&m.kind!=='voice'&&m.text===d.sent&&m.status!=='failed'));
  const existing=d.id&&S.msgs.find(m=>!m.local&&String(m.id)===String(d.id));
@@ -21680,15 +21711,31 @@ function zcConfirmMessage(d,kind){
 }
 
 /* Inbox rows carry identity and presence; a known creator record adds rate and live status. */
-function zcThreadPerson(){const base=g(S.h)||{id:S.h||'',n:'BinzoLive user',seed:0,presenceKnown:false,...zcSenderCards.get(String(S.user?.id||'')+':'+String(S.h))},row=Chats.rows.find(c=>c.user.id===S.h);if(!row)return zcPresencePerson(base);const p=zcPerson(row);return {...p,rate:base.rate||p.rate,stream:base.stream||null,viewers:base.viewers||0}}
-function zcThreadStatus(h){return [h.presenceKnown===false?'':h.stream?'In live room':h.on?'Online':'Offline',!isHostWallet()&&h.rate>0?n(h.rate)+' coins/min':''].filter(Boolean).join(' · ')}
+function zcThreadPerson(){
+ const base=g(S.h)||(PEOPLE[S.h]?{...PEOPLE[S.h],presenceKnown:false}:null)||{id:S.h||'',n:'BinzoLive user',seed:0,presenceKnown:false,...zcSenderCards.get(String(S.user?.id||'')+':'+String(S.h))},row=Chats.rows.find(c=>c.user.id===S.h);
+ // Discovery may infer a country from a phone number. Chat location comes only
+ // from its participant payload, a loaded public profile or a saved member.
+ if(!row){const profile=typeof Zu!=='undefined'&&Zu.id===S.h&&Zu.profile?.id===S.h?Zu.profile:PEOPLE[S.h],city=profile?.city??profile?.c??'';return zcPresencePerson({...base,city,c:city,country:profile?.country??''})}
+ const p=zcPerson(row);return {...p,city:row.user.city||'',c:row.user.city||'',country:row.user.country||'',rate:base.rate||p.rate,stream:base.stream||null,viewers:base.viewers||0};
+}
+function zcThreadStatus(h){return personLocation(h)||[h.presenceKnown===false?'':h.stream?'In live room':h.on?'Online':'Offline',!isHostWallet()&&h.rate>0?n(h.rate)+' coins/min':''].filter(Boolean).join(' · ')}
 function zcPeerTypingActive(peer=S.h){return !!peer&&String(Chats.typingPeer)===String(peer)&&Chats.typingUntil>Date.now()}
 function zcThreadStatusText(h){return zcPeerTypingActive(h.id)?'Typing…':zcThreadStatus(h)}
 function zcTypingMarkup(h){return `<div id="zc-typing-indicator" class="zc-typing-row" role="status" aria-live="polite" aria-label="${esc(first(h.n))} is typing" ${!zcPeerTypingActive(h.id)?'hidden':''}><span class="zc-typing-avatar" aria-hidden="true">${zcPhoto(h)}</span><span class="zc-typing-bubble" aria-hidden="true"><i></i><i></i><i></i></span></div>`}
-function zcPaintPeerStatus(){const status=document.getElementById('zc-thread-status');if(!status||S.v!=='thread')return;const active=zcPeerTypingActive(),text=active?'Typing…':zcThreadStatus(zcThreadPerson());status.classList.toggle('is-typing',active);if(status.textContent!==text)status.textContent=text;const indicator=document.getElementById('zc-typing-indicator'),history=document.getElementById('tf');if(indicator&&indicator.hidden===active){const atEnd=history&&history.scrollHeight-history.scrollTop-history.clientHeight<80;indicator.hidden=!active;if(atEnd)history.scrollTop=history.scrollHeight}}
+function zcPaintPeerStatus(){
+ const status=document.getElementById('zc-thread-status');if(!status||S.v!=='thread')return;
+ const peer=zcThreadPerson(),active=zcPeerTypingActive(peer.id),text=zcThreadStatusText(peer);
+ status.classList.toggle('is-typing',active);status.title=text;
+ if(status.textContent!==text){
+  status.getAnimations?.().forEach(animation=>animation.cancel());status.textContent=text;
+  if(!matchMedia('(prefers-reduced-motion: reduce)').matches)status.animate?.([{opacity:.2},{opacity:1}],{duration:160,easing:'ease-out'});
+ }
+ const indicator=document.getElementById('zc-typing-indicator'),history=document.getElementById('tf');
+ if(indicator&&indicator.hidden===active){const atEnd=history&&history.scrollHeight-history.scrollTop-history.clientHeight<80;indicator.hidden=!active;if(atEnd)history.scrollTop=history.scrollHeight}
+}
 function zcClearPeerTyping(peer='',repaint=true){if(peer&&String(Chats.typingPeer)!==String(peer))return;const changed=!!Chats.typingPeer;zcTypingInVersion++;clearTimeout(zcTypingInTimer);zcTypingInTimer=null;Chats.typingPeer='';Chats.typingUntil=0;if(changed&&repaint)zcPaintPeerStatus()}
 function zcReceivePeerTyping(d){const peer=String(d.from||'');if(DEMO||!zcViewingThread(peer))return;if(!d.typing){zcClearPeerTyping(peer);return}const until=Date.parse(d.expiresAt||'');if(!Number.isFinite(until)||until<=Date.now()){zcClearPeerTyping(peer);return}Chats.typingPeer=peer;Chats.typingUntil=until;const version=++zcTypingInVersion;clearTimeout(zcTypingInTimer);zcTypingInTimer=setTimeout(()=>{if(version===zcTypingInVersion&&Chats.typingPeer===peer){Chats.typingPeer='';Chats.typingUntil=0;zcPaintPeerStatus()}},Math.max(0,until-Date.now())+40);zcPaintPeerStatus()}
-function zcThreadHeader(h){const id=domId(h.id),member=!isHostWallet(),typing=zcPeerTypingActive(h.id);return `<header class="zc-thread-header">${backButton("go('chats')",{slot:"zc-thread-back"})}<button class="zc-thread-person" onclick="go('host','${id}')" aria-label="Open ${esc(h.n)} profile"><span class="zc-avatar-wrap">${zcPhoto(h)}<i class="zc-thread-presence ${h.on?'online':''}" aria-label="${h.on?'Online':'Offline'}" ${h.presenceKnown===false?'hidden':''}></i></span><span class="zc-thread-title"><b><span>${esc(h.n)}</span>${homeVerified(h)}</b><small id="zc-thread-status" class="${typing?'is-typing':''}" role="status" aria-live="polite" aria-atomic="true">${esc(zcThreadStatusText(h))}</small></span></button><div class="zc-thread-actions">${member?`<button aria-label="Voice call" onclick="homeCall('${id}',true)">${hi('ph',22)}</button><button class="zc-thread-video" aria-label="Video call" onclick="homeCall('${id}')">${hi('vid',22)}</button>`:isApprovedHost()&&zcPeerIsMember(h)?zcHostCallButtons(h):''}<div class="zc-thread-more"><button aria-label="More options" aria-haspopup="menu" aria-expanded="false" onclick="zcThreadMenu()">${ci('more',22)}</button><div class="zc-thread-menu" role="menu" hidden><button role="menuitem" onclick="go('host','${id}')">${hi('user',18)} View profile</button>${member?`<button role="menuitem" onclick="zcThreadMenu(false);homeGifts('${id}')">${hi('gift',18)} Send a gift</button>`:''}${h.stream?`<button role="menuitem" onclick="homeOpen('${id}')">${hi('broadcast',18)} Join live stream</button>`:''}</div></div></div></header>`}
+function zcThreadHeader(h){const id=domId(h.id),member=!isHostWallet(),typing=zcPeerTypingActive(h.id);return `<header class="zc-thread-header">${backButton("go('chats')",{slot:"zc-thread-back"})}<button class="zc-thread-person" onclick="go('host','${id}')" aria-label="Open ${esc(h.n)} profile"><span class="zc-avatar-wrap">${zcPhoto(h)}<i class="zc-thread-presence ${h.on?'online':''}" aria-label="${h.on?'Online':'Offline'}" ${h.presenceKnown===false?'hidden':''}></i></span><span class="zc-thread-title"><b><span>${esc(h.n)}</span>${homeVerified(h)}</b><small id="zc-thread-status" class="${typing?'is-typing':''}" title="${esc(zcThreadStatusText(h))}" role="status" aria-live="polite" aria-atomic="true">${esc(zcThreadStatusText(h))}</small></span></button><div class="zc-thread-actions">${member?`<button aria-label="Voice call" onclick="homeCall('${id}',true)">${hi('ph',22)}</button><button class="zc-thread-video" aria-label="Video call" onclick="homeCall('${id}')">${hi('vid',22)}</button>`:isApprovedHost()&&zcPeerIsMember(h)?zcHostCallButtons(h):''}<div class="zc-thread-more"><button aria-label="More options" aria-haspopup="menu" aria-expanded="false" onclick="zcThreadMenu()">${ci('more',22)}</button><div class="zc-thread-menu" role="menu" hidden><button role="menuitem" onclick="go('host','${id}')">${hi('user',18)} View profile</button>${member?`<button role="menuitem" onclick="zcThreadMenu(false);homeGifts('${id}')">${hi('gift',18)} Send a gift</button>`:''}${h.stream?`<button role="menuitem" onclick="homeOpen('${id}')">${hi('broadcast',18)} Join live stream</button>`:''}</div></div></div></header>`}
 /* A host may call a member at any time, by voice or video. */
 function zcPeerIsMember(h){return h?.serverRole==='user'||(!!h&&!h.verified&&h.role!=='host'&&h.serverRole!=='host')}
 function zcHostCallButtons(h){const id=domId(h.id);return `<button id="zc-host-voice" aria-label="Voice call" onclick="zcHostCall('${id}',true)">${hi('ph',22)}</button><button id="zc-host-video" class="zc-thread-video" aria-label="Video call" onclick="zcHostCall('${id}',false)">${hi('vid',22)}</button>`}
@@ -21853,7 +21900,8 @@ function zcThreadGift(to,gift,receipt={}){
  if(receipt.message?.kind==='gift'&&receipt.message.gift){
   const m=zcServerMessage({...receipt.message,mine:true});
   Chats.gifts[target]=ZimiChatOrder.merge(rows,[m],Chats.hidden);
-  if(S.v==='thread'&&S.h===target){S.msgs=ZimiChatOrder.merge(S.msgs,[m],Chats.hidden);zcAdvanceSummary(target,m,true);paint()}
+  zcAdvanceSummary(target,m,true);if(S.v==='chats')zcPaintList();
+  if(S.v==='thread'&&S.h===target){S.msgs=ZimiChatOrder.merge(S.msgs,[m],Chats.hidden);paint()}
   window.ZimiChatGifts?.accept(target,m,receipt);
   return;
  }
@@ -21862,6 +21910,8 @@ function zcThreadGift(to,gift,receipt={}){
  const m={id:'gift-'+(identity||crypto.randomUUID()),giftReceipt:identity?String(identity):'',kind:'gift',legacyGift:true,mine:true,at:receipt.createdAt||new Date().toISOString(),status:'sent',gift:{giftId:gift.id,name:gift.name,emoji:gift.emoji||'',mediaUrl:gift.mediaUrl||'',...(gift.coverUrl?{coverUrl:gift.coverUrl}:{}),durationMs:gift.durationMs,transferId:receipt.id||receipt.transactionId||'',coins:Number.isSafeInteger(receipt.coins)?receipt.coins:gift.coins,quantity:1}};
  rows.push(m);
  if(S.v==='thread'&&S.h===target){const sequences=S.msgs.filter(row=>Number.isSafeInteger(row.sequence)).map(row=>row.sequence);if(sequences.length)m.orderAfterSequence=Math.max(...sequences);S.msgs=ZimiChatOrder.merge(S.msgs,[m],Chats.hidden);paint()}
+ const last=Chats.rows.find(row=>String(row.user.id)===target);if(m.orderAfterSequence===undefined&&last&&(Date.parse(m.at)||0)>=(Date.parse(last.lastAt)||0))m.orderAfterSequence=last.lastSequence??last.lastOrderAfterSequence;
+ zcAdvanceSummary(target,m,true);if(S.v==='chats')zcPaintList();
  window.ZimiChatGifts?.accept(target,m,receipt);
 }
 function zcThreadMenu(open){const menu=document.querySelector('.zc-thread-menu'),button=document.querySelector('.zc-thread-more>button');if(!menu||!button)return;const show=open??menu.hidden;menu.hidden=!show;button.setAttribute('aria-expanded',String(show));if(show)menu.querySelector('button')?.focus()}
@@ -21936,9 +21986,10 @@ async function zcSendPhoto(input){
  }catch(error){if(current())appNotice(error.message)}
 }
 Native.on('chat.photoSent',d=>zcConfirmMessage(d,'image'));
+Native.on('chat.voiceSent',d=>{if(d.message){zcAdvanceSummary(d.to,d.message,true);if(S.v==='chats')zcPaintList()}});
 /* An edit or a delete for everyone, from either person or another device. */
-Native.on('chat.updated',d=>{const u=d.message;if(!u||S.v!=='thread'||S.h!==String(d.with))return;S.msgs=ZimiChatOrder.merge(S.msgs,[zcServerMessage(u)],Chats.hidden);zcAdvanceSummary(d.with,u,!!u.mine);zcRefreshReplies(zcFind(u.id)||u);if(u.deleted&&String(Chats.menu)===String(u.id)){Chats.menu='';zcPaintMenu()}paint()});
-Native.on('chat.removed',d=>{Chats.hidden.add(String(d.id));const before=S.msgs.length;S.msgs=S.msgs.filter(x=>String(x.id)!==String(d.id));if(String(Chats.reply?.id)===String(d.id)||String(Chats.editing?.id)===String(d.id))zcClearContext();if(String(Chats.menu)===String(d.id)){Chats.menu='';zcPaintMenu()}if(S.msgs.length!==before)paint()});
+Native.on('chat.updated',d=>{const u=d.message;if(!u)return;zcAdvanceSummary(d.with,u,!!u.mine,false);if(S.v==='chats')zcPaintList();if(S.v!=='thread'||S.h!==String(d.with))return;S.msgs=ZimiChatOrder.merge(S.msgs,[zcServerMessage(u)],Chats.hidden);zcRefreshReplies(zcFind(u.id)||u);if(u.deleted&&String(Chats.menu)===String(u.id)){Chats.menu='';zcPaintMenu()}paint()});
+Native.on('chat.removed',d=>{Chats.hidden.add(String(d.id));const before=S.msgs.length;S.msgs=S.msgs.filter(x=>String(x.id)!==String(d.id));for(const row of Chats.rows)if(String(row.lastId)===String(d.id)){const previous=S.v==='thread'&&String(S.h)===String(row.user.id)?[...S.msgs].filter(m=>!m.local&&!Chats.hidden.has(String(m.id))).sort(ZimiChatOrder.compare).at(-1):null;zcCopySummary(row,{});if(previous)zcAdvanceSummary(row.user.id,previous,!!previous.mine,false)}if(S.v==='chats')zcPaintList();if(String(Chats.reply?.id)===String(d.id)||String(Chats.editing?.id)===String(d.id))zcClearContext();if(String(Chats.menu)===String(d.id)){Chats.menu='';zcPaintMenu()}if(S.msgs.length!==before)paint()});
 Native.on('chat.typing',zcReceivePeerTyping);
 Native.on('chat.read',d=>{
  if(DEMO)return;
@@ -21955,7 +22006,7 @@ Native.on('chat.read',d=>{
  if(changed)zcPaintSeen();
 });
 /* The server hid a phone number or abusive word: show the sender exactly what was delivered. */
-Native.on('chat.sent',d=>{const changed=d.text!==d.sent;if(d.inCall){const m=changed&&[...S.rmsgs].reverse().find(x=>x[0]==='me'&&x[2]===d.sent);if(m){m[2]=d.text;paintFeed()}}else zcConfirmMessage(d,'text');if(changed)appNotice('Phone numbers and abusive words are hidden in chat.')});
+Native.on('chat.sent',d=>{const changed=d.text!==d.sent;if(d.inCall){zcAdvanceSummary(d.to,{...d,kind:'text'},true);if(S.v==='chats')zcPaintList();const m=changed&&[...S.rmsgs].reverse().find(x=>x[0]==='me'&&x[2]===d.sent);if(m){m[2]=d.text;paintFeed()}}else zcConfirmMessage(d,'text');if(changed)appNotice('Phone numbers and abusive words are hidden in chat.')});
 Native.on('operation.error',d=>{if(S.v!=='thread'||(d.to&&String(d.to)!==S.h)||!['chat.photo','chat.send'].includes(d.action))return;const m=d.clientId?S.msgs.find(x=>x.local&&x.clientId===d.clientId):[...S.msgs].reverse().find(x=>x.local&&(x.status==='sending'||x.status==='sent')&&(d.action==='chat.photo'?x.kind==='image':x.kind!=='image'&&x.kind!=='voice'));if(m){m.status='failed';paint()}});
 /* Swipe own messages left and incoming messages right; vertical intent remains native scrolling.
    Event delegation survives history redraws without attaching one listener per message. */
@@ -22932,11 +22983,33 @@ function zpApply(data){
   }
   ZProfile.error='';ZProfile.requested=true;Object.assign(ContentLoading.profileSettings,{loading:false,error:''});zpTheme()
 }
+let profileLocationOwner='';
+function profileLocationPaint(){const button=document.getElementById('editdevice-location');if(!button)return;const busy=profileLocationOwner===S.user?.id;button.disabled=busy||!!S.profileSaving;button.setAttribute('aria-busy',String(busy));button.querySelector('span').textContent=busy?'Finding your city…':'Use device location'}
+function profileLocationSync(){
+  if(DEMO)return appNotice('Device location is available in the app.');
+  if(!S.loggedIn||!S.user?.id||profileLocationOwner||S.profileSaving)return;
+  profileLocationOwner=S.user.id;profileLocationPaint();Native.send('profile.location.sync',{});
+}
+Native.on('data.profileLocation',d=>{
+  if(!S.loggedIn||d.userId!==S.user?.id)return;
+  if(d.requested){profileLocationOwner='';profileLocationPaint()}
+  if(d.status==='updated'&&typeof d.city==='string'&&typeof d.country==='string'){
+    const updateCity=d.requested||S.v!=='editprofile'||(S.editCity||'')===(S.user.city||''),updateCountry=d.requested||S.v!=='editprofile'||(S.editCountry||'')===(S.user.country||'');
+    Object.assign(S.user,{city:d.city,country:d.country});Object.assign(me,{c:d.city,country:d.country});
+    if(ZProfile.data?.profile.id===d.userId)Object.assign(ZProfile.data.profile,{city:d.city,country:d.country});
+    if(typeof Zu!=='undefined'&&Zu.id===d.userId&&Zu.profile)Object.assign(Zu.profile,{city:d.city,country:d.country});
+    for(const [update,key,id,value]of [[updateCity,'editCity','editcity',d.city],[updateCountry,'editCountry','editcountry',d.country]])if(update){S[key]=value;const input=document.getElementById(id);if(input)input.value=value}
+    if(typeof zuPaintLocation==='function'&&zuSelf())zuPaintLocation(zuPeer());
+    if(d.requested)appNotice('City and country updated.');
+  }else if(d.requested)appNotice(d.status==='denied'?'Allow location access in your device settings, then try again.':'Could not find your city. Please try again.');
+});
+for(const event of ['session.none','session.expired','session.restoring'])Native.on(event,()=>{profileLocationOwner=''});
+for(const event of ['session','auth.ok'])Native.on(event,()=>{if(profileLocationOwner!==S.user?.id)profileLocationOwner=''});
 function zpTheme(){if(window.ZimiThemes){window.ZimiThemes.apply();return}const mode=ZProfile.data?.preferences?.appearance||'dark',light=mode==='light'||(mode==='system'&&matchMedia('(prefers-color-scheme: light)').matches);document.documentElement.classList.toggle('zp-light',light);if(!['welcome','login'].includes(S.v)){document.documentElement.dataset.theme=light?'light':'dark';document.documentElement.dataset.canvas=light?'#fff5fa':'#210f1d'}}
 window.ZimiProfile={render:zpScreen,theme:zpTheme};
 window.ZimiHome.views.profile=zpScreen;window.ZimiHome.views.settings=zpScreen;window.ZimiHome.views['settings-detail']=zpDetailScreen;
 const zpPreviousAfterRender=window.ZimiHome.afterRender;
-window.ZimiHome.afterRender=()=>{zpPreviousAfterRender();if(zpActive()&&!ZProfile.requested&&!DEMO){ZProfile.requested=true;queueMicrotask(zpLoad)}};
+window.ZimiHome.afterRender=()=>{zpPreviousAfterRender();profileLocationPaint();if(zpActive()&&!ZProfile.requested&&!DEMO){ZProfile.requested=true;queueMicrotask(zpLoad)}};
 document.addEventListener('aurora:navigate',()=>{if(S.v!=='settings-detail')zpClose()});
 matchMedia('(prefers-color-scheme: light)').addEventListener?.('change',()=>{zpTheme()});
 Native.on('data.profileSettings',data=>{zpApply(data);if(['profile','settings'].includes(S.v))r();if(ZProfile.dialog&&ZProfile.dialogLoading&&!ZProfile.saving&&!ZProfile.privacyBusy){ZProfile.dialogLoading=false;ZProfile.draft=zpDraft(data);zpPaintDialog()}else if(S.v==='settings-detail'&&!ZProfile.saving&&!ZProfile.privacyBusy&&!['language','privacy'].includes(ZProfile.dialog))zpPaintDialog()});
@@ -24059,7 +24132,12 @@ const Zu = { id:'', profile:null, loading:false, error:'', requestId:0, sequence
   back:{view:'home'}, dialog:'', dialogFocus:null, gallery:0 };
 const zuPendingFollows=new Map(),zuPendingBlocks=new Map();
 let zuAvatarPressTimer=0,zuAvatarPressConsumed=false;
-const ZuRelationships={owner:'',kind:'followers',users:[],total:0,page:0,limit:20,loading:false,error:'',requestId:0,requestedPage:1};
+/* Followers/following of whichever profile is open: everyone's lists are public. */
+const ZuRelationships={owner:'',name:'',self:false,kind:'followers',users:[],total:0,page:0,limit:20,loading:false,error:'',followError:'',requestId:0,requestedPage:1};
+/* People opened from a list whose profile is private to you (they turned off
+   discovery). Their page shows only the name and photo the list already showed. */
+const zuPrivatePeople=new Set();
+const zuPrivateKey=id=>zuSelfId()+':'+id;
 const ZuCover={owner:'',photo:'',preparing:false,saving:false,error:'',run:0,requestId:0};
 const zuProfileView = view => ['host','user','profile'].includes(view);
 const zuOwnerDetail = view => ['editprofile','create-post','themes','settings-detail','agency'].includes(view);
@@ -24085,6 +24163,13 @@ function zuPaint(){
   r();
   if(focused?.startsWith('zu-'))document.getElementById(focused)?.focus({preventScroll:true});
 }
+function zuPaintLocation(p){
+  const meta=document.querySelector('.zu-page .zu-meta'),page=document.querySelector('.zu-page');if(!meta)return;
+  const location=personLocation(p);let node=meta.querySelector('.zu-meta-city');
+  if(!location){node?.remove();page?.classList.remove('zu-has-city');return}
+  if(!node){node=document.createElement('span');node.className='zu-meta-city';node.innerHTML=zi('location',14)+'<span></span>';meta.prepend(node)}
+  node.querySelector('span').textContent=location;node.setAttribute('aria-label','Location: '+location);page?.classList.add('zu-has-city');
+}
 function zuDate(value,yearOnly=false){
   if(!value)return '';
   const date=new Date(value);
@@ -24096,7 +24181,7 @@ function zuPeer(){
   const h=zuKnown(zuId());
   if(!h)return null;
   // Cached discovery/conversation identity may enable messaging while details load.
-  return {id:h.id,name:h.n,avatarUrl:h.avatarUrl,coverUrl:h.coverUrl,gender:h.gender,city:h.c,
+  return {id:h.id,name:h.n,avatarUrl:h.avatarUrl,coverUrl:h.coverUrl,gender:h.gender,city:h.c,country:h.country,
     role:h.role,serverRole:h.serverRole,verified:h.verified===true,about:h.about||'',category:h.cat,
     online:!!h.on,availableForCall:!!h.available,ratePerMin:h.rate,stream:h.stream||null};
 }
@@ -24122,6 +24207,12 @@ function zuLoad({tab='posts',mvpPeriod='week'}={}){
     mvpSupporters:[],mvpLoading:false,mvpLoaded:false,mvpError:'',mvpRequestId:++Zu.sequence,mvpRequestPeriod:'',
     followBusy:zuPendingFollows.has(id),followRequestId:zuPendingFollows.get(id)||0,followError:'',
     blockBusy:zuPendingBlocks.has(id),blockRequestId:zuPendingBlocks.get(id)||0});
+  if(!zuSelf()&&zuPrivatePeople.has(zuPrivateKey(id))){
+    // The server would refuse this profile; show the list's identity instead of an error.
+    const known=zuKnown(id);
+    Zu.profile={id,name:known?.n||'BinzoLive user',avatarUrl:known?.avatarUrl||'',serverRole:'user',role:'sender',verified:false,private:true};
+    Zu.loading=false;return;
+  }
   if(DEMO){
     if(zuSelf()){
       Zu.profile=zuOwnPeer();Zu.profile.joined||='2025-04-12T00:00:00Z';
@@ -24174,6 +24265,8 @@ function zuReturnRoute(){
   if(from==='search')origin.query=S.sq;
   if(zuActive()||zuOwnerDetail(from))origin.parent=Zu.back;
   if(zuActive())Object.assign(origin,{tab:Zu.tab,mvpPeriod:Zu.mvpPeriod});
+  // A profile opened from a followers/following list returns to that list.
+  if(zuActive()&&Zu.dialog==='relationships'&&ZuRelationships.owner===zuId())origin.relationships=ZuRelationships.kind;
   return origin;
 }
 function zuSaveReturn(view,id,returnRoute){
@@ -24221,6 +24314,7 @@ function zuFollowSaved(d){
   zuPendingFollows.delete(d.id);
   S.following[d.id]=!!d.on;
   const known=zuKnown(d.id);if(known)known.fol=d.on?1:0;
+  zuRelationshipFollowed(d);
   if(d.id!==Zu.id||d.requestId!==Zu.followRequestId)return;
   if(Zu.profile){const p=Zu.profile,changed=p.following!==!!d.on;p.following=!!d.on;if(changed)p.followers=Math.max(0,(p.followers||0)+(d.on?1:-1))}
   Zu.followBusy=false;Zu.followError='';zuPaint();
@@ -24266,7 +24360,7 @@ function zuSkeleton(kind='profile'){
   return `<div class="zu-profile-skeleton" role="status" aria-label="Loading profile details" aria-busy="true"><div aria-hidden="true"><div class="zu-skeleton-name">${shape('67%',28)}${shape('38%',13)}</div><div class="zu-skeleton-stats">${[1,2,3].map(()=>`<div>${shape('44px',24)}${shape('58px',10)}</div>`).join('')}</div>${shape('94%',13)}${shape('77%',13)}<div class="zu-skeleton-tags">${shape('85px',28)}${shape('95px',28)}</div></div></div>`;
 }
 function zuStatus(p){
-  if(Zu.loading||Zu.error)return '';
+  if(Zu.loading||Zu.error||p.private)return '';
   if(window.ZIMI_LIVE_STREAMING_ENABLED&&p.stream)return `<button id="zu-peer-presence" class="zu-presence is-live" onclick="zuWatch()"><i></i> Live now ${hi('arrow',13)}</button>`;
   const fallback=isHostPayload(p)?hostShownOnline(p):typeof p.online==='boolean'?p.online:null;
   const online=window.ZimiPeerPresence?window.ZimiPeerPresence.status(p.id,fallback):fallback;
@@ -24295,14 +24389,16 @@ function zuIdentity(p){
     :host
       ?`<div role="group" aria-label="Lifetime Diamonds earned from gifts" title="Lifetime Diamonds earned from gifts"><strong${publicDiamonds==='—'?' aria-label="Diamond total unavailable"':''}>${publicDiamonds}</strong><span>Diamonds</span></div>`
       :`<div><strong>${Zu.postsLoading&&!Zu.page?skeletonLine('25px',19):Zu.postsError&&!Zu.page?'—':n(Zu.total)}</strong><span>Posts</span></div>`;
-  const relationshipStats=['followers','following'].map(kind=>{const count=kind==='followers'?p.followers:p.followingCount,title=kind==='followers'?'Followers':'Following';return `<div>${owner?`<button type="button" class="zu-stat-button" aria-label="View your ${kind}" onclick="zuOpenRelationships('${kind}')"><strong>${n(count||0)}</strong><span>${title}</span></button>`:`<strong>${n(count||0)}</strong><span>${title}</span>`}</div>`}).join('');
+  const relationshipStats=['followers','following'].map(kind=>{const count=kind==='followers'?p.followers:p.followingCount,title=kind==='followers'?'Followers':'Following';return `<div><button type="button" class="zu-stat-button" aria-label="${owner?'View your '+kind:'View '+esc(p.name||'this user')+'’s '+kind}" onclick="zuOpenRelationships('${kind}')"><strong>${n(count||0)}</strong><span>${title}</span></button></div>`}).join('');
   const stats=`<div class="zu-stats" aria-label="Profile statistics">${leadStat}${relationshipStats}</div>`;
   const avatarEvents=`onpointerdown="zuAvatarPressStart(event)" onpointerup="zuAvatarPressEnd()" onpointercancel="zuAvatarPressEnd()" onpointerleave="zuAvatarPressEnd()" oncontextmenu="event.preventDefault()" onkeydown="zuAvatarKey(event)" onclick="zuAvatarTap(event)"`;
+  // A private profile shows its name and photo only: no stats, bio, Follow or calls.
+  if(p.private&&ready)return `<aside class="zu-overview"><div class="zu-identity-top"><button type="button" class="zu-avatar zu-avatar-previewable" ${avatarEvents} aria-label="View ${esc(p.name||'user')} profile photo" aria-description="Press and hold to view full screen">${zuAvatar(p)}</button></div><div class="zu-identity"><h1>${esc(p.name)}</h1></div></aside>`;
   return `<aside class="zu-overview"><div class="zu-identity-top">${owner?`<button type="button" class="zu-avatar zu-owner-avatar zu-avatar-previewable" ${avatarEvents} aria-label="Change profile photo" aria-description="Press and hold to view full screen">${zuAvatar(p)}<span class="zu-owner-camera">${zi('camera',14)}</span></button>`:`<button type="button" class="zu-avatar zu-avatar-previewable" ${avatarEvents} aria-label="View ${esc(p.name||'user')} profile photo" aria-description="Press and hold to view full screen">${zuAvatar(p)}${ready&&host?`<span class="zu-verified" aria-label="Verified creator">${hi('verified',19)}</span>`:''}</button>`}
     ${owner?`<button type="button" id="zu-edit-self" class="zu-owner-edit" aria-label="Edit profile" onclick="go('editprofile')">${zi('edit',14)}<span>Edit profile</span></button>`:showFollow?`<button id="zu-follow" class="zu-follow ${p.following?'is-following':''}" onclick="zuFollow()" aria-pressed="${!!p.following}" ${Zu.followBusy||zuOffline()?'disabled':''}>${hi(p.following?'check':'plus',16)}${followLabel}</button>`:''}</div>
     ${Zu.loading?zuSkeleton():Zu.error?`<div class="zu-error" role="alert"><h1>Profile unavailable</h1><p>${esc(Zu.error)}</p><button class="zu-secondary" onclick="zuRetry()">Try again</button></div>`:`
     <div class="zu-identity"><h1>${esc(p.name)}</h1>${ready&&!owner&&p.followsYou?'<span class="zu-follows-you">Follows you</span>':''}
-    <div class="zu-meta">${p.city?`<span class="zu-meta-city">${zi('location',14)}${esc(p.city)}</span>`:''}${p.languages?.length?`<span class="zu-meta-language">${zi('language',14)}${esc(p.languages[0])}</span>`:''}${host&&p.category?`<span class="zu-category">${ci('sparkle',13)}${esc(p.category)}</span>`:''}</div>
+    <div class="zu-meta">${personLocation(p)?`<span class="zu-meta-city" aria-label="Location: ${esc(personLocation(p))}">${zi('location',14)}<span>${esc(personLocation(p))}</span></span>`:''}${p.languages?.length?`<span class="zu-meta-language">${zi('language',14)}${esc(p.languages[0])}</span>`:''}${host&&p.category?`<span class="zu-category">${ci('sparkle',13)}${esc(p.category)}</span>`:''}</div>
     ${Zu.followError?`<p class="zu-inline-error" role="alert">${esc(Zu.followError)}</p>`:''}
     ${bio}${stats}
     ${owner?`<button type="button" class="zu-agency-link" onclick="ZimiAgency.open('profile')">${zi('people',18)} ${memberOwner||isApprovedHost()?'My agency':'Become a Host'} ${hi('arrow',16)}</button>`:''}
@@ -24354,12 +24450,13 @@ function zuPosts(p){
 function zuContent(p){
   if(Zu.loading)return `<div class="zu-content">${zuSkeleton('posts')}</div>`;
   if(Zu.error||!p)return '';
+  if(p.private)return `<div class="zu-content"><div class="zu-empty zu-private" role="status">${I('lock',28)}<h2>This profile is private</h2><p>${esc(first(p.name||'')||'This member')} keeps their profile private.</p></div></div>`;
   return `<div class="zu-content">${window.ZIMI_LIVE_STREAMING_ENABLED&&p.stream?`<section class="zu-live-card"><div class="zu-live-symbol">${hi('broadcast',24)}</div><div><span><i></i> LIVE RIGHT NOW</span><h2>${esc(p.stream.title||'Come join the conversation')}</h2><p>${n(p.stream.viewers||0)} watching · Drop in and say hello</p></div><button onclick="zuWatch()" ${zuOffline()?'disabled':''}>Join live ${hi('arrow',16)}</button></section>`:''}
     <div class="zu-content-header"><div class="zu-tabs" role="tablist" aria-label="Profile content" onkeydown="zuTabKeys(event)">${['posts','mvp'].map(tab=>`<button id="zu-tab-${tab}" role="tab" aria-selected="${Zu.tab===tab}" aria-controls="zu-panel" tabindex="${Zu.tab===tab?0:-1}" onclick="zuTab('${tab}')">${hi(tab==='posts'?'grid':'crown',17)}${tab==='posts'?'Posts':'MVP'}${tab==='posts'&&zuGalleryAllowed(p)?`<span>${Zu.postsLoading&&!Zu.page?'…':Zu.total}</span>`:''}</button>`).join('')}</div>${zuSelf()?`<button type="button" id="zu-upload-self" class="zu-add-photo" aria-label="Upload photos" onclick="zuEditMedia('photos')" ${zuOffline()?'disabled':''}>${hi('plus',18)}</button>`:''}</div>
     <div id="zu-panel" class="zu-panel" role="tabpanel" aria-labelledby="zu-tab-${Zu.tab}" tabindex="0">${Zu.tab==='mvp'?zuMvp():zuPosts(p)}</div></div>`;
 }
 function zuActions(p){
-  if(!p||Zu.error)return '';
+  if(!p||Zu.error||p.private)return '';
   if(zuSelf())return '';
   const ready=!!Zu.profile&&!Zu.loading,host=zuApproved(p),canCall=ready&&host&&zuMember()&&!zuOffline();
   const messageBlocked=zuOffline()||!zcCanChat(p.id),hostCalls=ready&&zuHostToMember(p);
@@ -24368,7 +24465,7 @@ function zuActions(p){
 }
 function zuScreen(){
   const p=zuPeer(),cover=imageSrc(p?.coverUrl),owner=zuSelf();
-  const pageClass=`zu-reference-page ${owner?'zu-own-page':'zu-public-page'} ${zuApproved(p)?'zu-host-page':'zu-user-page'}${owner&&!isHostWallet()?' zu-member-page':''}${p?.city?' zu-has-city':''}${p?.languages?.length?' zu-has-language':''}`;
+  const pageClass=`zu-reference-page ${owner?'zu-own-page':'zu-public-page'} ${zuApproved(p)?'zu-host-page':'zu-user-page'}${p?.private?' zu-private-page':''}${owner&&!isHostWallet()?' zu-member-page':''}${personLocation(p)?' zu-has-city':''}${p?.languages?.length?' zu-has-language':''}`;
   return `<section class="zu-page ${pageClass}" aria-label="${owner?'Your profile':'User profile'}"><div class="zu-cover ${cover?'has-photo':''}">${cover?`<img class="zu-cover-photo zh-photo-pending" src="${cover}" alt="${esc(p.name)}’s cover" onerror="this.hidden=true;this.parentElement.classList.remove('has-photo')">`:`<div class="zu-cover-art" aria-hidden="true"><i></i><i></i><i></i><span>${ci('image',22)}</span></div>`}<div class="zu-cover-shade"></div>
     <header class="zu-toolbar">${backButton('zuBack()',{media:true})}<span>Profile</span>${owner?`<button class="zu-toolbar-more" aria-label="Share profile" onclick="zuShare()" ${!p||Zu.error?'disabled':''}>${hi('share',20)}</button>`:`<button class="zu-toolbar-more" aria-label="More profile options" onclick="zuOpenOptions()" ${!p||Zu.error?'disabled':''}>${ci('more',21)}</button>`}</header>${owner?`<input id="zu-cover-input" type="file" accept="image/*" aria-label="Choose cover photo" onchange="zuPickCover(event)" hidden><button type="button" class="zu-cover-upload" aria-label="Change cover photo" onclick="zuEditMedia('cover')" ${zuOffline()||ZuCover.preparing||ZuCover.saving||Zu.loading||!Zu.profile?'disabled':''}>${ci('image',18)} ${ZuCover.preparing?'Preparing…':ZuCover.saving?'Saving…':'Change cover'}</button>`:''}${p?zuStatus(p):''}</div>
     <div class="zu-layout">${zuIdentity(p||{})}${zuContent(p)}</div>${zuActions(p)}${homeGiftSheet()}</section>`;
@@ -24458,31 +24555,59 @@ for(const type of ['session','auth.ok'])Native.on(type,data=>{
   Object.assign(ZuCover,{owner:'',photo:'',preparing:false,saving:false,error:'',run:ZuCover.run+1,requestId:++Zu.sequence});
 });
 
+/* Opens even while the profile reloads, so Back from a listed person lands on the list again. */
 function zuOpenRelationships(kind){
-  if(!zuSelf()||!Zu.profile||Zu.loading||!['followers','following'].includes(kind))return;
-  if(Zu.dialog!=='relationships')zuDialog('Your connections','<div id="zu-relationships"></div>','relationships');
-  Object.assign(ZuRelationships,{owner:zuSelfId(),kind,users:[],total:0,page:0,error:'',loading:false});
+  const owner=zuId();
+  if(!zuActive()||!owner||Zu.error||!['followers','following'].includes(kind))return;
+  const self=zuSelf(),name=(Zu.id===owner&&Zu.profile?.name)||zuPeer()?.name||'';
+  if(Zu.dialog!=='relationships'||ZuRelationships.owner!==owner)zuDialog(self?'Your connections':esc(name||'Connections'),'<div id="zu-relationships"></div>','relationships');
+  Object.assign(ZuRelationships,{owner,name,self,kind,users:[],total:0,page:0,error:'',followError:'',loading:false});
   zuLoadRelationships();
 }
 function zuLoadRelationships(more=false){
   const state=ZuRelationships;
-  if(Zu.dialog!=='relationships'||state.owner!==zuSelfId()||state.loading)return;
+  if(Zu.dialog!=='relationships'||!state.owner||state.owner!==zuId()||state.loading)return;
   state.loading=true;state.error='';state.requestedPage=more?state.page+1:1;state.requestId=++Zu.sequence;
   if(!more){state.users=[];state.page=0}
   zuPaintRelationships();
   if(DEMO){state.loading=false;state.total=0;state.page=1;zuPaintRelationships();return}
-  Native.send('relationships.load',{kind:state.kind,page:state.requestedPage,requestId:state.requestId});
+  Native.send('relationships.load',{id:state.owner,kind:state.kind,page:state.requestedPage,requestId:state.requestId});
 }
 function zuRelationshipKeys(event){
   if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
   event.preventDefault();const kind=event.key==='Home'?'followers':event.key==='End'?'following':ZuRelationships.kind==='followers'?'following':'followers';
   zuOpenRelationships(kind);document.getElementById('zu-relationships-'+kind)?.focus();
 }
+/* Every row opens that person's profile page; a private one shows name and photo only. */
 function zuRelationshipOpen(id){
   const peer=ZuRelationships.users.find(person=>person.id===id);
-  if(!peer?.canViewProfile)return;
+  if(!peer)return;
   if(peer.serverRole==='host')knowHost(peer);else personFrom(peer);
-  zuCloseDialog();go(peer.id===zuSelfId()?'profile':peer.serverRole==='host'?'host':'user',peer.id);
+  if(peer.canViewProfile)zuPrivatePeople.delete(zuPrivateKey(peer.id));else zuPrivatePeople.add(zuPrivateKey(peer.id));
+  // go() records this list in the return route before it closes the list.
+  go(peer.id===zuSelfId()?'profile':peer.serverRole==='host'?'host':'user',peer.id);
+}
+/* Follow / Follow back / Following, wherever the server allows this viewer to follow the row. */
+function zuRelationshipFollowButton(peer){
+  if(!peer.canFollow||peer.id===zuSelfId())return '';
+  const id=domId(peer.id),busy=zuPendingFollows.has(peer.id),following=!!peer.following;
+  const label=following?'Following':peer.followsYou?'Follow back':'Follow';
+  return `<button type="button" id="zu-person-follow-${id}" class="zu-relationship-follow${following?' is-following':''}" aria-label="${esc(label+' '+peer.name)}" aria-pressed="${following}" aria-disabled="${busy||zuOffline()}"${busy?' aria-busy="true"':''} onclick="zuRelationshipFollow('${id}')">${label}</button>`;
+}
+function zuRelationshipFollow(id){
+  const peer=ZuRelationships.users.find(person=>person.id===id);
+  if(!peer?.canFollow||peer.id===zuSelfId()||zuPendingFollows.has(id)||zuOffline())return;
+  const data={id,on:!peer.following,requestId:++Zu.sequence};
+  zuPendingFollows.set(id,data.requestId);ZuRelationships.followError='';zuPaintRelationships();
+  if(DEMO){zuFollowSaved(data);return}
+  Native.send('follow.set',data);
+}
+function zuRelationshipFollowed(d){
+  const peer=ZuRelationships.users.find(person=>person.id===d.id);if(!peer)return;
+  const changed=!!peer.following!==!!d.on;peer.following=!!d.on;
+  // Your own profile's Following count moves with every follow you make.
+  if(changed&&Zu.profile&&Zu.id===zuSelfId()){Zu.profile.followingCount=Math.max(0,(Zu.profile.followingCount||0)+(d.on?1:-1));zuPaint()}
+  zuPaintRelationships();
 }
 function zuRelationshipAvatar(peer,index){
   const words=String(peer.name||'').trim().split(/\s+/).filter(Boolean);
@@ -24495,17 +24620,25 @@ function zuPaintRelationships(){
   if(!target||Zu.dialog!=='relationships')return;
   const focusId=target.contains(document.activeElement)?document.activeElement?.id:'';
   const title=state.kind==='followers'?'followers':'following';
+  const whose=state.self?'Your':(state.name||'This user')+'’s',who=first(state.name)||'This user';
+  const empty=state.self
+    ?state.kind==='followers'?['No followers yet','People who follow you will appear here.']:['You’re not following anyone yet','Creators you follow will appear here.']
+    :state.kind==='followers'?['No followers yet',`People who follow ${who} will appear here.`]:[`${who} isn’t following anyone yet`,`Accounts ${who} follows will appear here.`];
   const rows=state.users.map((peer,index)=>{
-    const body=`${zuRelationshipAvatar(peer,index)}<span class="zu-relationship-name"><strong>${esc(peer.name)}</strong><small>${esc(peer.city||(peer.serverRole==='host'?'Creator':'User'))}</small></span>${peer.canViewProfile?hi('arrow',18):''}`;
-    return `<li>${peer.canViewProfile?`<button type="button" class="zu-relationship-row" aria-label="View ${esc(peer.name)}'s profile" onclick="zuRelationshipOpen('${domId(peer.id)}')">${body}</button>`:`<div class="zu-relationship-row">${body}</div>`}</li>`;
+    const id=domId(peer.id),follow=zuRelationshipFollowButton(peer);
+    const subtitle=peer.id===zuSelfId()?'You':!peer.canViewProfile?'Private profile':peer.city||(peer.serverRole==='host'?'Creator':'User');
+    // The row opens the profile; the Follow button sits beside it, never inside it.
+    const body=`${zuRelationshipAvatar(peer,index)}<span class="zu-relationship-name"><strong>${esc(peer.name)}</strong><small>${esc(subtitle)}</small></span>${follow?'':hi('arrow',18)}`;
+    return `<li class="zu-relationship-item"><button type="button" id="zu-person-${id}" class="zu-relationship-row" aria-label="View ${esc(peer.name)}'s profile" onclick="zuRelationshipOpen('${id}')">${body}</button>${follow}</li>`;
   }).join('');
-  target.innerHTML=`<div class="zu-relationship-tabs" role="tablist" aria-label="Your connections" onkeydown="zuRelationshipKeys(event)">${['followers','following'].map(kind=>`<button type="button" role="tab" id="zu-relationships-${kind}" aria-selected="${state.kind===kind}" aria-controls="zu-relationship-panel" tabindex="${state.kind===kind?0:-1}" onclick="zuOpenRelationships('${kind}')">${kind==='followers'?'Followers':'Following'}</button>`).join('')}</div><div id="zu-relationship-panel" role="tabpanel" aria-labelledby="zu-relationships-${state.kind}">${rows?`<ul class="zu-relationship-list" aria-label="Your ${title}">${rows}</ul>`:''}${state.loading?contentSkeleton('rows','Loading '+title,state.page?2:5):state.error?`<div class="zu-error" role="alert"><p>${esc(state.error)}</p><button type="button" class="zu-secondary" onclick="zuLoadRelationships(${state.requestedPage>1})">Try again</button></div>`:!state.users.length?`<div class="zu-empty"><h2>${state.kind==='followers'?'No followers yet':'You’re not following anyone yet'}</h2><p>${state.kind==='followers'?'People who follow you will appear here.':'Creators you follow will appear here.'}</p></div>`:state.page*state.limit<state.total?'<button type="button" class="zu-secondary zu-relationship-more" onclick="zuLoadRelationships(true)">Load more</button>':''}</div>`;
+  target.innerHTML=`<div class="zu-relationship-tabs" role="tablist" aria-label="${esc(whose)} connections" onkeydown="zuRelationshipKeys(event)">${['followers','following'].map(kind=>`<button type="button" role="tab" id="zu-relationships-${kind}" aria-selected="${state.kind===kind}" aria-controls="zu-relationship-panel" tabindex="${state.kind===kind?0:-1}" onclick="zuOpenRelationships('${kind}')">${kind==='followers'?'Followers':'Following'}</button>`).join('')}</div><div id="zu-relationship-panel" role="tabpanel" aria-labelledby="zu-relationships-${state.kind}">${state.followError?`<p class="zu-relationship-error" role="alert">${esc(state.followError)}</p>`:''}${rows?`<ul class="zu-relationship-list" aria-label="${esc(whose)} ${title}">${rows}</ul>`:''}${state.loading?contentSkeleton('rows','Loading '+title,state.page?2:5):state.error?`<div class="zu-error" role="alert"><p>${esc(state.error)}</p><button type="button" class="zu-secondary" onclick="zuLoadRelationships(${state.requestedPage>1})">Try again</button></div>`:!state.users.length?`<div class="zu-empty"><h2>${esc(empty[0])}</h2><p>${esc(empty[1])}</p></div>`:state.page*state.limit<state.total?'<button type="button" class="zu-secondary zu-relationship-more" onclick="zuLoadRelationships(true)">Load more</button>':''}</div>`;
   if(focusId)document.getElementById(focusId)?.focus({preventScroll:true});
 }
-function zuRelationshipsMatch(d){return Zu.dialog==='relationships'&&ZuRelationships.owner===zuSelfId()&&d.id===ZuRelationships.owner&&d.requestId===ZuRelationships.requestId}
+function zuRelationshipsMatch(d){return Zu.dialog==='relationships'&&!!ZuRelationships.owner&&ZuRelationships.owner===zuId()&&d.id===ZuRelationships.owner&&d.requestId===ZuRelationships.requestId}
 Native.on('data.relationships',d=>{
   if(!zuRelationshipsMatch(d)||d.kind!==ZuRelationships.kind)return;
   const state=ZuRelationships,rows=d.users||[];
+  for(const peer of rows)if(peer.canViewProfile)zuPrivatePeople.delete(zuPrivateKey(peer.id));
   state.users=d.page>1?[...state.users,...rows.filter(peer=>!state.users.some(old=>old.id===peer.id))]:rows;
   Object.assign(state,{page:d.page,total:d.total,limit:d.limit,loading:false,error:''});
   if(Zu.id===state.owner&&Zu.profile)Zu.profile[state.kind==='followers'?'followers':'followingCount']=state.total;
@@ -24582,6 +24715,10 @@ function zuShownPresence(p){if(p&&isHostPayload(p))Object.assign(p,{online:hostS
 Native.on('data.publicProfile',d=>{
   if(!zuMatches(d))return;
   Zu.profile=zuShownPresence(d.profile);Zu.loading=false;Zu.error='';zuRemember(d.profile);
+  // A list reopened on Back may have been titled before the name arrived.
+  if(Zu.dialog==='relationships'&&ZuRelationships.owner===d.id&&!ZuRelationships.self&&d.profile.name){
+    ZuRelationships.name=d.profile.name;const heading=document.getElementById('zu-dialog-title');if(heading)heading.textContent=d.profile.name;zuPaintRelationships();
+  }
   if(Zu.tab==='mvp')zuLoadMvps();
   if(zuGalleryAllowed(d.profile)&&!Zu.page&&!Zu.postsLoading)zuLoadPosts();
   zuPaint();
@@ -24632,6 +24769,8 @@ Native.on('follow.saved',zuFollowSaved);
 Native.on('follow.error',d=>{
   if(zuPendingFollows.get(d.id)!==d.requestId)return;
   zuPendingFollows.delete(d.id);
+  // A toast would sit under the full-page list, so the list shows its own alert.
+  if(ZuRelationships.users.some(person=>person.id===d.id)){ZuRelationships.followError=d.message||'Could not update your follow. Please try again.';zuPaintRelationships()}
   if(d.id!==Zu.id||d.requestId!==Zu.followRequestId)return;
   Zu.followBusy=false;Zu.followError=d.message||'Could not update your follow. Please try again.';zuPaint();
 });
@@ -24651,17 +24790,22 @@ Native.on('operation.error',d=>{if(zuActive()&&d.action==='gift.send')zuPaint()}
 Native.on('connection.status',d=>{if(!zuActive())return;if(d.connected&&!d.checking&&(Zu.error||Zu.postsError))zuRetry();else zuPaint()});
 Native.on('app.background',zuAvatarPressEnd);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)zuAvatarPressEnd()});
-for(const type of ['offline','online'])window.addEventListener(type,()=>{if(zuActive())zuPaint()});
-for(const type of ['session.none','session.expired'])Native.on(type,()=>{zuCloseDialog(true);Object.assign(ZuCover,{owner:'',photo:'',preparing:false,saving:false,error:'',run:ZuCover.run+1,requestId:++Zu.sequence});Object.assign(ZuRelationships,{owner:'',users:[],total:0,page:0,loading:false,error:'',requestId:++Zu.sequence});zuPendingFollows.clear();zuPendingBlocks.clear();Zu.deleting=null;Zu.deleteCandidate=null;Zu.id='';Zu.profile=null;Zu.posts=[];Zu.mvpSupporters=[];Zu.mvpLoading=false;Zu.mvpLoaded=false;Zu.mvpError='';Zu.requestId=++Zu.sequence;Zu.postsRequestId=++Zu.sequence;Zu.mvpRequestId=++Zu.sequence;Zu.mvpRequestPeriod='';Zu.back={view:'home'}});
+for(const type of ['offline','online'])window.addEventListener(type,()=>{if(zuActive()){zuPaint();zuPaintRelationships()}});
+for(const type of ['session.none','session.expired'])Native.on(type,()=>{zuCloseDialog(true);Object.assign(ZuCover,{owner:'',photo:'',preparing:false,saving:false,error:'',run:ZuCover.run+1,requestId:++Zu.sequence});Object.assign(ZuRelationships,{owner:'',users:[],total:0,page:0,loading:false,error:'',followError:'',requestId:++Zu.sequence});zuPrivatePeople.clear();zuPendingFollows.clear();zuPendingBlocks.clear();Zu.deleting=null;Zu.deleteCandidate=null;Zu.id='';Zu.profile=null;Zu.posts=[];Zu.mvpSupporters=[];Zu.mvpLoading=false;Zu.mvpLoaded=false;Zu.mvpError='';Zu.requestId=++Zu.sequence;Zu.postsRequestId=++Zu.sequence;Zu.mvpRequestId=++Zu.sequence;Zu.mvpRequestPeriod='';Zu.back={view:'home'}});
 window.ZimiPublicProfile={
   render:zuScreen,
   returnRoute:zuReturnRoute,
   beforeNavigate(view,id,returnRoute){
     if(ZuCover.preparing){ZuCover.run++;Object.assign(ZuCover,{photo:'',error:'',preparing:false})}
-    zuCloseDialog(true);
+    // Record the return route first: it remembers an open followers/following list.
     zuSaveReturn(view,id,returnRoute);
+    zuCloseDialog(true);
   },
-  afterNavigate(view,returnRoute){if(zuProfileView(view))zuLoad(returnRoute)},
+  afterNavigate(view,returnRoute){
+    if(!zuProfileView(view))return;
+    zuLoad(returnRoute);
+    if(['followers','following'].includes(returnRoute?.relationships))zuOpenRelationships(returnRoute.relationships);
+  },
 };
 ZimiHome.views.profile=zuScreen;
 if(DEMO&&previewMode==='profile'){S.v='host';S.h='aanya';S.loggedIn=1;zuLoad()}

@@ -2,7 +2,7 @@ import { ApiError } from "./client";
 import { compareChatMessages } from "./chat-order";
 import { notificationPreferencesFrom } from "../notification-preferences";
 import { notificationTargetFrom } from "../notification-target";
-import type { ChatGift } from "./types";
+import type { ChatGift, PublicLocation } from "./types";
 import { officialChatSummaryFrom } from "./official";
 import { purchaseIntentsFrom } from "./payment-intents";
 export { officialChatFrom, officialChatSummaryFrom } from "./official";
@@ -14,11 +14,23 @@ export function record(value: unknown): RecordValue {
   return value as RecordValue;
 }
 export const string = (value: unknown): string => typeof value === "string" ? value : "";
+const publicPlace = (value: unknown): string => {
+  const place = typeof value === "string" ? value.trim() : "";
+  return place.length <= 100 && !/[\u0000-\u001f\u007f]/.test(place) ? place : "";
+};
 const countryField = (value: RecordValue): { country?: string } => {
   if (!Object.hasOwn(value, "country")) return {};
-  const country = typeof value.country === "string" ? value.country.trim() : "";
-  return { country: country.length <= 100 && !/[\u0000-\u001f\u007f]/.test(country) ? country : "" };
+  return { country: publicPlace(value.country) };
 };
+/** Location acknowledgements expose only the resolved public city and country. */
+export function publicLocationFrom(value: unknown): PublicLocation {
+  const location = record(value);
+  for (const key of ["city", "country"] as const) {
+    if (typeof location[key] !== "string" || !publicPlace(location[key]) || publicPlace(location[key]) !== location[key].trim())
+      throw new ApiError("Your location could not be confirmed. Please try again.", 502, "INVALID_RESPONSE");
+  }
+  return { city: publicPlace(location.city), country: publicPlace(location.country) };
+}
 const stringList = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 const finite = (value: unknown): number | undefined => typeof value === "number" && Number.isFinite(value) ? value : undefined;
 export function idOf(value: unknown): string {
@@ -44,7 +56,7 @@ export function accountFrom(value: unknown): Account {
     user: {
       id, name: string(user.name), role: user.role === "host" && user.hostStatus === "approved" && user.isVerifiedHost === true ? "host" : "sender",
       ...(user.role === "user" || user.role === "host" || user.role === "admin" ? { serverRole: user.role } : {}),
-      city: string(user.city), ...countryField(user), about: string(user.bio), email: string(user.email), avatarUrl: string(user.avatarUrl), avatarKey: string(user.avatarKey), coverUrl: string(user.coverUrl), coverKey: string(user.coverKey), creatorCardUrl: string(user.creatorCardUrl), creatorCardKey: string(user.creatorCardKey), photos,
+      city: publicPlace(user.city), ...countryField(user), about: string(user.bio), email: string(user.email), avatarUrl: string(user.avatarUrl), avatarKey: string(user.avatarKey), coverUrl: string(user.coverUrl), coverKey: string(user.coverKey), creatorCardUrl: string(user.creatorCardUrl), creatorCardKey: string(user.creatorCardKey), photos,
       languages: stringList(user.languages), interests: stringList(user.interests), category: string(user.category), ...genderOf(user.gender), adultConfirmed: user.adultConfirmed === true,
       ...(user.onboardingPreference === "creator" || user.onboardingPreference === "member" ? { onboardingPreference: user.onboardingPreference } : {}),
       hostStatus: string(user.hostStatus),
@@ -77,7 +89,7 @@ export function hostFrom(value: unknown): Host {
   const host = typeof value === "string" ? { _id: value } : record(value);
   const avatar = host.avatar && typeof host.avatar === "object" ? record(host.avatar) : {};
   return {
-    id: idOf(host), name: string(host.name), city: string(host.city), ...countryField(host), category: string(host.category), avatarUrl: string(host.avatarUrl || avatar.url), coverUrl: string(host.coverUrl),
+    id: idOf(host), name: string(host.name), city: publicPlace(host.city), ...countryField(host), category: string(host.category), avatarUrl: string(host.avatarUrl || avatar.url), coverUrl: string(host.coverUrl),
     ...(Object.hasOwn(host, "creatorCardUrl") ? { creatorCardUrl: string(host.creatorCardUrl) } : {}),
     languages: stringList(host.languages), ratePerMin: finite(host.callRateCoinsPerMinute ?? host.ratePerMin), entryFee: finite(host.callEntryFeeCoins ?? host.entryFee), followers: finite(host.followers),
     about: string(host.bio), verified: host.isVerifiedHost === true, ...genderOf(host.gender),
@@ -164,7 +176,9 @@ export function relationshipsFrom(value: unknown, kind: "followers" | "following
     const entry = record(value), peer = record(entry.user ?? entry[kind === "followers" ? "userId" : "followingId"]);
     if (!idOf(peer) || (peer.name != null && typeof peer.name !== "string")) throw new ApiError("Your connections could not be loaded. Try again.", 502);
     const name = typeof peer.name === "string" && peer.name.trim() ? peer.name : "BinzoLive user";
-    return { ...hostFrom({ ...peer, name }), canViewProfile: peer.canViewProfile === true };
+    // canFollow is the server's verdict for this viewer; an older server sends none, so no button.
+    return { ...hostFrom({ ...peer, name }), canViewProfile: peer.canViewProfile === true,
+      canFollow: peer.canFollow === true, followsYou: peer.followsYou === true };
   });
   return { users, total: Number(data.total), page: Number(data.page), limit: Number(data.limit) };
 }
@@ -314,7 +328,7 @@ export function profileSettingsFrom(value: unknown): ProfileSettings {
     typeof preferences.pushNotifications !== "boolean" || (preferences.matchCategory !== null && typeof preferences.matchCategory !== "string") ||
     !notificationPreferences || !["dark", "light", "system"].includes(String(preferences.appearance))) throw new ApiError("Your account settings could not be loaded. Try again.", 502);
   return {
-    profile: { id: idOf(profile), name: string(profile.name), bio: string(profile.bio), city: string(profile.city), ...countryField(profile), languages: stringList(profile.languages), maskedPhone: string(profile.maskedPhone), countryCode: string(profile.countryCode), isPhoneVerified: profile.isPhoneVerified === true, createdAt: string(profile.createdAt) },
+    profile: { id: idOf(profile), name: string(profile.name), bio: string(profile.bio), city: publicPlace(profile.city), ...countryField(profile), languages: stringList(profile.languages), maskedPhone: string(profile.maskedPhone), countryCode: string(profile.countryCode), isPhoneVerified: profile.isPhoneVerified === true, createdAt: string(profile.createdAt) },
     stats: { fans: stats.fans as number, following: stats.following as number, giftsSent: stats.giftsSent as number, giftsReceived: stats.giftsReceived as number, coinsSent: stats.coinsSent as number, coinsReceived: stats.coinsReceived as number },
     standing: { level: count(record(data.standing ?? {}).level), crown: record(data.standing ?? {}).crown === true },
     preferences: { pushNotifications: preferences.pushNotifications, notificationPreferences, matchCategory: preferences.matchCategory as string | null, appearance: preferences.appearance as ProfileSettings["preferences"]["appearance"] },
@@ -416,17 +430,23 @@ export function chatsFrom(value: unknown, userId: string): ChatsData {
   const chats = items(data).map(record).map(chat => {
     const peer = (Array.isArray(chat.participants) ? chat.participants : []).find(person => idOf(person) !== userId);
     const last = chat.lastMessage && typeof chat.lastMessage === "object" ? record(chat.lastMessage) : {};
-    const gift = last.kind === "gift" ? chatGiftFrom(last.gift) : undefined;
+    const message = messageFrom(last, userId);
     if (!peer || !idOf(peer)) throw new ApiError("A conversation could not be loaded. Try again.", 502);
-    const lastAt = string(chat.lastMessageAt) || string(last.createdAt);
-    return { id: idOf(chat), user: hostFrom(peer), last: gift?.name || string(last.text), time: timeOf(lastAt), unread: count(chat.unread),
+    // The selected visible message can be older than the conversation's latest
+    // activity after Delete for me. Its own time belongs to this preview.
+    const lastAt = [message.createdAt, string(chat.lastMessageAt)].find(value => value && Number.isFinite(Date.parse(value))) ?? "";
+    return { id: idOf(chat), user: hostFrom(peer), last: message.deleted ? "" : message.gift?.name || message.text, time: timeOf(lastAt), unread: count(chat.unread),
       ...(typeof chat.canSend === "boolean" ? { canSend: chat.canSend } : {}), automatedOnly: chat.automatedOnly === true,
       ...(typeof chat.sendDisabledReason === "string" ? { sendDisabledReason: chat.sendDisabledReason } : {}),
-      lastKind: last.kind === "gift" ? "gift" as const : last.kind === "voice" ? "voice" as const : last.kind === "image" ? "image" as const : "text" as const, ...(last.deleted === true ? { lastDeleted: true } : {}), lastMine: typeof last.mine === "boolean" ? last.mine : idOf(last.senderId) === userId,
+      lastKind: message.kind ?? "text", ...(message.deleted ? { lastDeleted: true } : {}),
+      lastEdited: message.edited === true,
+      ...(message.editedAt ? { lastEditedAt: message.editedAt } : {}),
+      ...(message.deletedAt ? { lastDeletedAt: message.deletedAt } : {}),
+      lastMine: typeof last.mine === "boolean" ? last.mine : message.mine,
       lastAutomated: last.automated === true,
       ...(idOf(last) ? { lastId: idOf(last) } : {}),
       ...(Number.isSafeInteger(last.sequence) && Number(last.sequence) > 0 ? { lastSequence: Number(last.sequence) } : {}),
-      ...(last.kind === "gift" && Number.isSafeInteger(last.orderAfterSequence) && Number(last.orderAfterSequence) >= 0 ? { lastOrderAfterSequence: Number(last.orderAfterSequence) } : {}),
+      ...(message.orderAfterSequence !== undefined ? { lastOrderAfterSequence: message.orderAfterSequence } : {}),
       lastAt, lastStatus: last.status === "read" || Boolean(last.readAt) ? "read" as const : "sent" as const, hasCalls: chat.hasCalls === true };
   });
   return { chats, ...(data.official ? { official: officialChatSummaryFrom(data.official) } : {}), total: typeof data.total === "number" ? count(data.total) : chats.length, page: count(data.page) || 1, limit: count(data.limit) || 20,
@@ -455,14 +475,21 @@ export function messageFrom(value: unknown, userId: string): Message {
   const audio = message.audio && typeof message.audio === "object" ? record(message.audio) : undefined;
   const audioUrl = string(audio?.url), durationMs = finite(audio?.durationMs);
   const reply = message.reply && typeof message.reply === "object" ? record(message.reply) : undefined;
-  const gift = message.kind === "gift" ? chatGiftFrom(message.gift) : undefined;
+  const gift = chatGiftFrom(message.gift);
+  // The declared media kind survives deletion, when the media URL is removed.
+  // Legacy rows without kind can still be identified by their actual payload.
+  const kind = message.kind === "gift" || gift ? "gift" : audioUrl || message.kind === "voice" ? "voice" : imageUrl || message.kind === "image" ? "image" : "text";
+  const editedAt = string(message.editedAt), deletedAt = string(message.deletedAt);
   return { id: idOf(message), mine, text: string(message.text), time: timeOf(message.createdAt), createdAt: string(message.createdAt),
     ...(readAt ? { readAt } : {}),
     ...(Number.isSafeInteger(message.sequence) && Number(message.sequence) > 0 ? { sequence: Number(message.sequence) } : {}),
-    ...(message.kind === "gift" && Number.isSafeInteger(message.orderAfterSequence) && Number(message.orderAfterSequence) >= 0 ? { orderAfterSequence: Number(message.orderAfterSequence) } : {}),
+    ...(kind === "gift" && Number.isSafeInteger(message.orderAfterSequence) && Number(message.orderAfterSequence) >= 0 ? { orderAfterSequence: Number(message.orderAfterSequence) } : {}),
     ...(typeof message.clientId === "string" && message.clientId ? { clientId: message.clientId } : {}),
-    ...(message.kind === "gift" ? { kind: "gift" as const, ...(gift ? { gift } : {}) } : audioUrl ? { kind: "voice" as const, audioUrl, ...(durationMs !== undefined ? { durationMs } : {}) } : imageUrl ? { kind: "image" as const, imageUrl } : { kind: "text" as const }), automated: message.automated === true,
-    ...(message.editedAt ? { edited: true, editedAt: string(message.editedAt) } : {}), ...(message.deletedAt ? { deleted: true, deletedAt: string(message.deletedAt) } : {}),
+    kind, ...(kind === "gift" && gift ? { gift } : {}),
+    ...(kind === "voice" && audioUrl ? { audioUrl, ...(durationMs !== undefined ? { durationMs } : {}) } : {}),
+    ...(kind === "image" && imageUrl ? { imageUrl } : {}), automated: message.automated === true,
+    ...(message.edited === true || message.editedAt ? { edited: true, ...(editedAt && Number.isFinite(Date.parse(editedAt)) ? { editedAt } : {}) } : {}),
+    ...(message.deleted === true || message.deletedAt ? { deleted: true, ...(deletedAt && Number.isFinite(Date.parse(deletedAt)) ? { deletedAt } : {}) } : {}),
     ...(reply ? { reply: { id: idOf(reply), mine: idOf(reply.senderId) === userId, text: string(reply.text), image: reply.image === true, ...(reply.voice === true ? { voice: true } : {}), deleted: reply.deleted === true } } : {}),
     ...(mine ? { status: readAt ? "read" as const : "sent" as const } : {}) };
 }
@@ -658,7 +685,7 @@ export function callerFrom(call: Record<string, unknown>) {
   const caller = call.caller && typeof call.caller === "object" ? record(call.caller) : {};
   const level = finite(caller.level);
   return {
-    id: idOf(call.callerId), name: string(caller.name), avatarUrl: string(caller.avatarUrl), city: string(caller.city),
+    id: idOf(call.callerId), name: string(caller.name), avatarUrl: string(caller.avatarUrl), city: publicPlace(caller.city), ...countryField(caller),
     ...(level && level > 0 ? { level } : {}), ...genderOf(caller.gender),
     // A verified host calling a member who allowed it.
     ...(caller.role === "host" && caller.verified === true ? { host: true } : {}),

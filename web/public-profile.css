@@ -22,6 +22,7 @@
 .zu-identity{padding-top:16px}.zu-eyebrow{display:block;color:var(--accent-ink);font-size:9px;font-weight:700;letter-spacing:1.7px;margin-bottom:7px}
 .zu-identity h1{font-size:29px;line-height:1.2;letter-spacing:-1px;overflow-wrap:anywhere;font-weight:750}
 .zu-meta{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:10px;color:var(--muted);font-size:11px;line-height:1.5}.zu-meta>span{display:inline-flex;align-items:center;gap:4px}.zu-meta .zu-category{color:var(--accent-ink)}
+.zu-meta-city{min-width:0;max-width:100%}.zu-meta-city>svg{flex:none}.zu-meta-city>span{min-width:0;overflow-wrap:anywhere}
 .zu-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:22px 0 19px;padding:17px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
 .zu-stats>div{display:flex;flex-direction:column;align-items:center;gap:5px;min-width:0}.zu-stats>div+div{border-left:1px solid var(--line)}.zu-stats strong{font-size:20px;font-weight:700;line-height:1.15;letter-spacing:-.5px;max-width:100%;overflow-wrap:anywhere}.zu-stats span{font-size:10px;color:var(--muted)}
 .zu-bio{font-size:12px;color:var(--muted);line-height:1.8;white-space:pre-line;overflow-wrap:anywhere}
@@ -72,6 +73,12 @@ html:root .zu-avatar-preview-media>img,.zu-avatar-preview-media>.zu-avatar-fallb
 .zu-relationship-tabs>button{flex:1;min-width:0;min-height:40px;padding:8px 12px;background:transparent;color:var(--muted);font-size:calc(14px * var(--theme-font-scale,1));font-weight:600}
 .zu-relationship-tabs>button[aria-selected=true]{background:var(--accent);color:var(--cta-ink)}
 .zu-relationship-list{list-style:none;margin:0;padding:0}
+.zu-relationship-item{display:flex;align-items:center;gap:12px}
+.zu-relationship-item>.zu-relationship-row{flex:1 1 0;min-width:0}
+.zu-relationship-follow{flex:none;min-width:96px;min-height:36px;padding:0 14px;background:var(--accent);color:var(--cta-ink);font-size:calc(13px * var(--theme-font-scale,1));font-weight:600;line-height:18px;white-space:nowrap}
+.zu-relationship-follow.is-following{background:var(--raised);color:var(--ink)}
+.zu-relationship-follow[aria-disabled=true]{opacity:.6;cursor:default}
+.zu-relationship-error{margin:0 0 12px;color:var(--theme-danger,#db5269);font-size:calc(14px * var(--theme-font-scale,1));line-height:20px}
 .zu-relationship-row{display:flex;align-items:center;gap:14px;min-height:72px;width:100%;padding:12px 0;text-align:left;background:transparent;color:var(--ink)}
 .zu-relationship-avatar{--zu-avatar-color:var(--muted);--zu-avatar-text:var(--ink);width:48px;height:48px;background:color-mix(in srgb,var(--zu-avatar-color) 14%,var(--canvas));color:color-mix(in srgb,var(--zu-avatar-text) 80%,var(--ink));font-size:calc(16px * var(--theme-font-scale,1));font-weight:600}
 .zu-relationship-color-0{--zu-avatar-color:#d9368b;--zu-avatar-text:#9d174d}

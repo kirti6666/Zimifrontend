@@ -125,6 +125,10 @@ function harness(initialAppState = 'active', initialLink = null, liveStreaming =
       if (id === './push') return pushModule;
       if (id === './incoming-call-actions') return incomingModule;
       if (id === './device-permissions') return devicePermissionModule;
+      if (id === './public-location-device') return { readDeviceCity: async (...args) => {
+        calls.push({ name: 'readDeviceCity', args });
+        return overrides.readDeviceCity ? overrides.readDeviceCity(...args) : { status: 'unavailable' };
+      } };
       if (id === './features') return { LIVE_STREAMING_ENABLED: liveStreaming };
       if (id === './chat-photo-download') return { downloadChatPhoto: async (to, messageId, current) => { calls.push({ name: 'downloadChatPhoto', args: [to, messageId, current] }); if (overrides.downloadChatPhoto) return overrides.downloadChatPhoto(to, messageId, current); } };
       if (id === './api/realtime') return { VERIFY_PEER: 'zimi-team', connectRealtime: (token, onEvent, userId, initiallyActive) => {
@@ -176,6 +180,35 @@ function harness(initialAppState = 'active', initialLink = null, liveStreaming =
 const streamingHarness = (state = 'active', link = null) => harness(state, link, true);
 const findShellWeb = node => !node || typeof node !== 'object' ? null : node.type === 'WebView' ? node : [node.props?.children].flat().map(findShellWeb).find(Boolean) || null;
 
+test('public location sync starts after completed sign-in, supports retry, and validates native-only coordinates',async()=>{
+  const h=harness(),location={city:'Pune',country:'India'};
+  h.overrides.me=()=>({...account(),requiresOnboarding:false});
+  h.overrides.readDeviceCity=async()=>({status:'found',location});h.overrides.updateLocation=async value=>value;
+  try {
+    await h.session.setSessionTokens(tokenPair());h.bridge.handle({type:'ready',data:{demo:false}});await settle();
+    assert.equal(h.count('readDeviceCity'),1);assert.equal(h.count('updateLocation'),1);
+    assert.deepEqual(plain(h.find('data.profileLocation').at(-1).data),{userId:'alice',requested:false,status:'updated',...location});
+    h.activities.forEach(fn=>fn('background'));h.activities.forEach(fn=>fn('active'));await settle();
+    assert.equal(h.count('readDeviceCity'),1,'A quick resume is throttled');
+    h.bridge.handle({type:'profile.location.sync',data:{}});await settle();assert.equal(h.count('readDeviceCity'),2);
+    assert.equal(h.find('data.profileLocation').at(-1).data.requested,true);
+    for(const data of [{latitude:1,longitude:2},{userId:'bob'},{city:'Fake',country:'Fake'}])
+      assert.equal(h.webMessages.parseWebMessage(JSON.stringify({type:'profile.location.sync',data})),null);
+  } finally {h.bridge.close()}
+});
+test('public location sync waits for onboarding and discards retired device results',async()=>{
+  const h=harness(),pending=deferred();
+  try {
+    await h.session.setSessionTokens(tokenPair());h.bridge.handle({type:'ready',data:{demo:false}});await settle();
+    assert.equal(h.count('readDeviceCity'),0,'No location dialog during registration');
+    h.overrides.saveProfile=()=>({...account(),requiresOnboarding:false});h.overrides.readDeviceCity=()=>pending.promise;
+    h.bridge.handle({type:'profile.save',data:{onboarding:true,name:'Alice',requestId:1}});await settle();
+    assert.equal(h.count('readDeviceCity'),1,'Completed onboarding enables automatic location');
+    h.bridge.handle({type:'auth.logout',data:{}});await settle();
+    pending.resolve({status:'found',location:{city:'Pune',country:'India'}});await settle();
+    assert.equal(h.count('updateLocation'),0);assert.equal(h.find('data.profileLocation').length,0);
+  } finally {h.bridge.close()}
+});
 test('profile directory messages require bounded search, page and filter fields only', async () => {
   const h = harness(), parse = message => h.webMessages.parseWebMessage(JSON.stringify(message));
   for (const data of [{ q: '', filter: 'all' }, { q: '  Riya  ', page: 1, filter: 'online' }, { q: 'x'.repeat(100), page: 10000, filter: 'all' }])
@@ -5575,11 +5608,11 @@ test('verified members publish photos and delete their own posts through correla
   h.bridge.close();
 });
 
-test('connection list loads validate owner-free payloads and retire stale tab/account reads',async()=>{
+test('connection list loads validate payloads, read any profile owner and retire stale tab/account reads',async()=>{
   const h=harness();await h.session.setSessionTokens(tokenPair());
   h.overrides.me=()=>({...account(),requiresOnboarding:false});
   h.bridge.handle({type:'session.resume',data:{}});await settle();
-  for(const data of [{kind:'followers',requestId:0},{kind:'other',requestId:1},{kind:'followers',page:0,requestId:1},{kind:'followers',page:1.5,requestId:1},{kind:'following',requestId:1,id:'someone-else'}]){
+  for(const data of [{kind:'followers',requestId:0},{kind:'other',requestId:1},{kind:'followers',page:0,requestId:1},{kind:'followers',page:1.5,requestId:1},{kind:'following',requestId:1,id:'../someone-else'},{kind:'following',requestId:1,id:''},{kind:'following',requestId:1,owner:'someone-else'}]){
     assert.equal(h.webMessages.parseWebMessage(JSON.stringify({type:'relationships.load',data})),null);
     h.bridge.handle({type:'relationships.load',data});
   }
@@ -5592,10 +5625,20 @@ test('connection list loads validate owner-free payloads and retire stale tab/ac
   latest.resolve({users:[{id:'current'}],total:21,page:2,limit:20});await settle();
   const delivered=h.find('data.relationships').at(-1).data;
   assert.equal(delivered.id,'alice');assert.equal(delivered.kind,'following');assert.equal(delivered.requestId,2);assert.equal(delivered.page,2);
+  let args;const other=deferred();h.overrides.relationships=(...values)=>{args=values;return other.promise};
+  h.bridge.handle({type:'relationships.load',data:{id:'bob',kind:'followers',requestId:4}});await settle();
+  assert.deepEqual(args,['followers',1,'bob'],'Another profile’s list is read for that owner');
+  other.resolve({users:[{id:'bob-fan',name:'Fan'}],total:1,page:1,limit:20});await settle();
+  const otherList=h.find('data.relationships').at(-1).data;
+  assert.deepEqual({id:otherList.id,kind:otherList.kind,requestId:otherList.requestId},{id:'bob',kind:'followers',requestId:4});
+  h.overrides.relationships=(...values)=>{args=values;return {users:[],total:0,page:1,limit:20}};
+  h.bridge.handle({type:'relationships.load',data:{id:'alice',kind:'following',requestId:5}});await settle();
+  assert.deepEqual(args,['following',1,undefined],'The signed-in owner keeps the self read');
+  const delivered_count=h.find('data.relationships').length;
   const late=deferred();h.overrides.relationships=()=>late.promise;
-  h.bridge.handle({type:'relationships.load',data:{kind:'followers',requestId:3}});await settle();
+  h.bridge.handle({type:'relationships.load',data:{kind:'followers',requestId:6}});await settle();
   await h.session.clearToken();late.resolve({users:[{id:'old-private-follower'}],total:1,page:1,limit:20});await settle();
-  assert.equal(h.find('data.relationships').length,1,'A signed-out account cannot receive a late private list');h.bridge.close();
+  assert.equal(h.find('data.relationships').length,delivered_count,'A signed-out account cannot receive a late list');h.bridge.close();
 });
 
 test('deactivation waits for a confirmed API result, deduplicates requests and preserves a newer login',async()=>{

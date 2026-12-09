@@ -40,8 +40,11 @@ keeps it identical to the original Next.js version.
   keeps the three-column cards, gold coin artwork and rounded pills. It follows
   the active account theme and Dark Mode using shared color tokens, including
   the purchase button. Never force a black canvas, pink palette or glow on Coins.
-  Back buttons always use the shared bordered 44px circle and the same icon;
-  do not add a coin-specific size, color or border override.
+  All navigation Back buttons use `backButton`: the same bordered 44px circle,
+  centered 21px Android-style left arrow, and theme surface/ink colours, including Search, Chats,
+  Notifications, camera, beauty and media overlays. Screen slot classes only
+  position them; do not add size, colour, border or icon overrides. Keep their
+  full touch area inside the screen and safe-area bounds.
 - Posts: `web/post-create.js` is a separate New post page (`create-post`
   view) that keeps its draft for the session. Tapping a profile photo opens
   `web/post-view.js`, a vertical feed like other photo apps, starting at that
@@ -94,7 +97,9 @@ keeps it identical to the original Next.js version.
   `ZIMI_CREATOR_LEADERBOARD_ENABLED`. The
   feeds map to the server's `mode`: Following
   = `following`, Explore = `popular` (default), For You = `foryou` (hosts not
-  followed yet), New = `new` (latest hosts first). Under the header, country
+  followed yet), New = `new` (latest host activations first, falling back to
+  account creation). Following, Explore and For You rank highest lifetime gifts
+  plus paid call Coins first, then newest hosts, before pagination. Under the header, country
   chips: Popular and India only for now (`country=India`), hidden on
   Following. The right-aligned coin pill shows the authenticated member's
   balance and opens Add coins directly via its plus button. Show the exact
@@ -108,14 +113,14 @@ keeps it identical to the original Next.js version.
   colors. Filter hosts on the server before pagination.
 - Approved hosts use the same Following, Explore, For You and New Home feeds as
   members. Search is the shared, server-paginated public profile directory for
-  both account roles. Its reference layout uses a bare Back chevron, filled search
+  both account roles. Its reference layout uses the shared Back button, filled search
   field, All/Online pills, and unboxed avatar rows with name, actual account ID
   and presence. Recent contains only profiles this account opened from Search
   during the current session, is bounded to eight entries, and clears on logout
   or account change. Hide it while searching or filtering Online. Never seed
   recent identities or invent numeric public IDs. Include offline profiles in
   All; retain server privacy/block filtering and distinguish member and host
-  identities when opening profiles. Search field, pills and Back are scoped
+  identities when opening profiles. Search field and pills are scoped
   geometry exceptions: 36px painted field with 11px corners, 30px filter chips
   with 7px corners, and invisible 44px touch areas. Rows use 48px avatars,
   neutral person silhouettes for missing photos, and green online indicators.
@@ -139,16 +144,17 @@ keeps it identical to the original Next.js version.
   view per slide and a counted tap (`zaCampaigns` in `web/ads.js`). Sponsored
   cards (banner/video) follow ten hosts (`HOME_AD_AFTER`). A shorter grid keeps
   both below its hosts.
-- Explore normally includes only hosts who explicitly choose Online; the server
-  filters before pagination and keeps Online hosts reachable through background
-  push. Approved staff-created dummy hosts are the deliberate exception: include
-  them in both member and approved-host Explore before their first OTP sign-in.
-  The server reports these hosts as Online while their activity is public. Their
-  classification remains server-only, and calls retain the existing short-ring
-  unavailable behavior. Render the server's actual `online` presence for badges;
-  a saved `onlineForCalls: true` alone never makes an offline app Online. An
-  explicit false remains an Offline override for older payloads. Following and existing
-  chats can include Offline hosts. Members may still
+- Explore includes all approved, active, discoverable hosts regardless of their
+  Online choice, app connection or call availability. Approval, blocks and
+  discovery privacy are filtered on the server before ranking and pagination.
+  Home cards always display Online, including Following, For You and New; this
+  is a Home-only label and must not overwrite `h.on` or `h.available`. Profiles,
+  chats, Search and All Creators retain server presence: a saved
+  `onlineForCalls: true` alone never makes an offline app Online, and an explicit
+  false remains an Offline override for older payloads. Approved staff-created
+  dummy hosts remain visible before their first OTP sign-in; their classification
+  stays server-only and calls retain the existing short-ring unavailable behavior.
+  Members may still
   manually call an approved Offline host from a profile or chat. Approval, blocks
   and Coins remain server checks. New screens read `h.on` for presence and
   `h.available` for call permission; those two values have different meanings.
@@ -158,6 +164,21 @@ keeps it identical to the original Next.js version.
   are scoped to the session, document and displayed peers. Failed reads retain
   the current status; inaccessible omitted peers have an unknown/hidden badge.
   Update badge nodes without replacing chat history, composer or unread state.
+- Public profiles and private chat headers show saved city and country for both
+  members and hosts. The chat subtitle is one fixed-height line: Typing takes
+  priority, then saved city/country, then Online/Offline when location is absent.
+  Fade changed text briefly, respect reduced motion, and keep the chat viewport
+  and composer stable. `src/public-location-device.ts` asks once per account whether
+  to share that public location, then uses foreground device permission and one
+  bounded sample. Android requests coarse location only; iOS uses When In Use.
+  Reverse geocoding stays on-device; send only city/country to authenticated
+  `PATCH /profile/location`, never coordinates, street, district or postcode.
+  `src/public-location.ts` scopes work to account/session/document and refreshes
+  after sign-in/onboarding and on foreground return, at most once per 30 minutes
+  after success. Denial never blocks access or prompts repeatedly. Edit profile's
+  Use device location is the explicit retry. Stop sampling on background; preserve
+  manual profile drafts and chat history, composer, typing and scroll on updates.
+  Never infer chat/profile location from a phone country or Home flag fallback.
 - The bottom tabs are Home, Chat, Profile and Settings (the chat route remains
   `chats`). Explore is removed; old Explore routes resolve to Home. `all-creators`
   (from the Home empty state) is a detail page with Back and no bottom tabs.
