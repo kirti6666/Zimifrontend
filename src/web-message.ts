@@ -4,6 +4,7 @@ import { notificationTargetFrom } from "./notification-target";
 import { SUPPORT_CATEGORIES, SUPPORT_STATUSES } from "./api/support";
 import { officialCursor, officialMessageId } from "./api/official";
 import { validNativeMediaLayout, validNativeMediaRequest } from "./native-media/protocol";
+import { validGiftMessage } from "./gifts/protocol";
 import { validPayoutKycInput, validPayoutQuoteProof } from "./payout-verification";
 import { validCallAlertSetting } from "./call-alerts";
 
@@ -154,6 +155,7 @@ export function parseWebMessage(raw: string): WebMessage | null {
     case "call.match": valid = d.category === undefined || category(d.category); break;
     case "native.media": valid = validNativeMediaRequest(d); break;
     case "native.media.layout": valid = validNativeMediaLayout(d); break;
+    case "gift.play": case "gift.layout": case "gift.stop": case "gift.preload": valid = validGiftMessage(message.type, d); break;
     case "rtc.signal": valid = identifier(d.callId) && rtcSignal(d); break;
     case "stream.signal": valid = identifier(d.streamId) && identifier(d.to) && rtcSignal(d); break;
     case "stream.start": valid = text(d.title, 120) && category(d.category) && (d.kind === undefined || ["video", "audio"].includes(String(d.kind))); break;

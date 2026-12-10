@@ -35,6 +35,7 @@ import { notifyAppUpdate } from "./app-update-events";
 import { openDevicePermissionSettings, readDevicePermissions, requestDevicePermissions, type DevicePermissions } from "./device-permissions";
 import { createSupportBridge, type SupportWebMessage, type SupportAppMessage } from "./support-bridge";
 import type { NativeMediaMessage, NativeMediaEvent } from "./native-media/protocol";
+import type { GiftAppMessage, GiftWebMessage } from "./gifts/protocol";
 import { reportDiagnostic, reportDiagnosticError } from "./diagnostics";
 
 /* The screens (web/, shown in the WebView) and the app talk in small JSON
@@ -47,6 +48,7 @@ import { reportDiagnostic, reportDiagnosticError } from "./diagnostics";
 export type WebMessage =
   | { type: "diagnostics.event"; data: { code: "WEB_JS_ERROR" | "WEB_UNHANDLED_REJECTION" | "WEB_HANDLER_ERROR"; screen?: string } }
   | NativeMediaMessage
+  | GiftWebMessage
   | SupportWebMessage
   | OfficialWebMessage
   | { type: "ready"; data: { demo: boolean } }
@@ -176,6 +178,7 @@ export type DataResource = "home" | "search" | "users" | "activeHosts" | "catalo
 type ReadResourceContext = { page?: number; q?: string; filter?: import("./api/types").ProfileDirectoryFilter; id?: string; period?: ProfileMvpPeriod | LeaderboardPeriod; requestId?: number; background?: boolean };
 export type AppMessage =
   | NativeMediaEvent
+  | GiftAppMessage
   | OfficialAppMessage
   | SupportAppMessage
   | { type: "app.background"; data: Record<string, never> }

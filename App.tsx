@@ -18,6 +18,9 @@ import { IncomingCallScreen, useIncomingCall } from "./src/incoming-call-screen"
 import { createNativeMedia, type NativeMediaState } from "./src/native-media/controller";
 import { NATIVE_MEDIA_ENABLED, NativeMediaLayer } from "./src/native-media/view";
 import type { NativeMediaLayout } from "./src/native-media/protocol";
+import { createGiftPlayback, type GiftLayerState } from "./src/gifts/controller";
+import { GiftAnimationLayer, NATIVE_GIFTS_ENABLED } from "./src/gifts/view";
+import { isGiftMessage } from "./src/gifts/protocol";
 import { reportDiagnostic } from "./src/diagnostics";
 import { startDiagnostics } from "./src/diagnostics-runtime";
 import { startAcquisition } from "./src/acquisition-runtime";
@@ -69,7 +72,7 @@ true;
 
 /* Part of the page itself: Android may run injected scripts only after the first paint. */
 const withThemeCache = (page: string, cache: ThemeCache) =>
-  page.replace("<head>", `<head><script>window.ZIMI_NATIVE_MEDIA=${NATIVE_MEDIA_ENABLED};window.__zimiThemeCache=${JSON.stringify(cache).replace(/</g, "\\u003c")};window.ZIMI_FACEBETTER_RUNTIME=${JSON.stringify(`${API_URL}/facebetter/runtime/2.2.1/`).replace(/</g, "\\u003c")}</script>`);
+  page.replace("<head>", `<head><script>window.ZIMI_NATIVE_MEDIA=${NATIVE_MEDIA_ENABLED};window.ZIMI_NATIVE_GIFTS=${NATIVE_GIFTS_ENABLED};window.__zimiThemeCache=${JSON.stringify(cache).replace(/</g, "\\u003c")};window.ZIMI_FACEBETTER_RUNTIME=${JSON.stringify(`${API_URL}/facebetter/runtime/2.2.1/`).replace(/</g, "\\u003c")}</script>`);
 
 export default function App() {
   useEffect(() => startDiagnostics(), []);
@@ -141,6 +144,9 @@ export function AppContent({priorityIncoming=false,startupCovered=false,onStartu
   const exitConfirmation = useRef<object | null>(null);
   const [nativeState, setNativeState] = useState<NativeMediaState | null>(null);
   const [nativeLayout, setNativeLayout] = useState<NativeMediaLayout | null>(null);
+  const [giftLayer, setGiftLayer] = useState<GiftLayerState | null>(null);
+  // Native VAP gifts draw above the WebView; the page keeps its queue and fallbacks.
+  const gifts = useMemo(() => NATIVE_GIFTS_ENABLED ? createGiftPlayback(message => postToWeb(webRef, message), setGiftLayer) : null, []);
   const nativeInsets = useRef<NativeInsets>({ top: 0, right: 0, bottom: 0, left: 0 });
   const fullScreen = nativeLayout?.fullScreen === true;
   const nativeVideoActive = NATIVE_MEDIA_ENABLED && !!nativeLayout?.slots.some(slot => slot.kind === "local"
@@ -158,15 +164,21 @@ export function AppContent({priorityIncoming=false,startupCovered=false,onStartu
 
   // Everything the screens ask of the server goes through src/bridge.ts.
   const incomingEvent = useRef(onIncomingEvent); incomingEvent.current=onIncomingEvent;
-  const bridge = useMemo(() => createBridge((msg) => { nativeMedia?.event(msg as {type:string;data?:Record<string,unknown>}); postToWeb(webRef, msg); incomingEvent.current?.(msg as {type:string;data?:Record<string,unknown>}); }), [nativeMedia]);
+  const bridge = useMemo(() => createBridge((msg) => {
+    nativeMedia?.event(msg as {type:string;data?:Record<string,unknown>});
+    if (gifts) { gifts.event(msg); if (msg.type === "data.catalog") gifts.catalog(msg.data); }
+    postToWeb(webRef, msg);
+    incomingEvent.current?.(msg as {type:string;data?:Record<string,unknown>});
+  }), [nativeMedia, gifts]);
   bridgeRef.current = bridge;
   const documentLoading = useCallback(() => {
     webReady.current = false;
     exitConfirmation.current = null;
     bridge.documentLoading();
     nativeMedia?.stop();
+    gifts?.stop();
     setNativeLayout(null);
-  }, [bridge, nativeMedia]);
+  }, [bridge, nativeMedia, gifts]);
   useEffect(() => {
     if (failure) return;
     const timer = setTimeout(() => {
@@ -180,9 +192,10 @@ export function AppContent({priorityIncoming=false,startupCovered=false,onStartu
   useEffect(() => () => {
     if (remountTimer.current) clearTimeout(remountTimer.current);
     nativeMedia?.close();
+    gifts?.close();
     bridge.prepareForUpdate();
     bridge.close();
-  }, [bridge, nativeMedia]);
+  }, [bridge, nativeMedia, gifts]);
   const onNativeDimensions = useCallback((kind: "local" | "remote", width: number, height: number) => {
     postToWeb(webRef, { type: "native.media.dimensions", data: { kind, width, height } });
   }, []);
@@ -216,11 +229,11 @@ export function AppContent({priorityIncoming=false,startupCovered=false,onStartu
     // Native app switching can precede WebView visibility changes. Give voice
     // capture/playback an explicit cleanup signal when the app loses focus.
     const subscription = AppState.addEventListener("change", state => {
-      if (state !== "active") postToWeb(webRef, { type: "app.background", data: {} });
+      if (state !== "active") { gifts?.stop(); postToWeb(webRef, { type: "app.background", data: {} }); }
       else { nativeMedia?.event({ type: "app.foreground", data: {} }); postToWeb(webRef, { type: "app.foreground", data: {} }); }
     });
     return () => subscription.remove();
-  }, [nativeMedia]);
+  }, [nativeMedia, gifts]);
 
   const requestExit = useCallback(() => {
     if (!webReady.current || exitConfirmation.current) return;
@@ -243,6 +256,9 @@ export function AppContent({priorityIncoming=false,startupCovered=false,onStartu
     if (!msg) return;
     if (msg.type === "native.media") {
       if (nativeMedia) void nativeMedia.handle(msg.data);
+    } else if (isGiftMessage(msg)) {
+      if (gifts) gifts.handle(msg);
+      else if (msg.type === "gift.play") postToWeb(webRef, { type: "gift.playback", data: { playId: msg.data.playId, type: "error", code: "unsupported", started: false } });
     } else if (msg.type === "call.ringing") {
       // Selection only: the controller correlates this ID with authenticated
       // incoming events. Waiting callers cannot own another call's capture.
@@ -278,7 +294,7 @@ export function AppContent({priorityIncoming=false,startupCovered=false,onStartu
       // Video calls and chats: screenshots and screen recordings show nothing while they are open.
       void (msg.data.on ? ScreenCapture.preventScreenCaptureAsync(PRIVATE_SCREEN) : ScreenCapture.allowScreenCaptureAsync(PRIVATE_SCREEN)).catch(() => {});
     } else bridge.handle(msg);
-  }, [bridge, requestExit, onIncomingResult, nativeMedia]);
+  }, [bridge, requestExit, onIncomingResult, nativeMedia, gifts]);
 
   // Without this a failed load is just a white screen with nothing in the logs.
   const onError = useCallback((event: { nativeEvent: { description?: string } }) => {
@@ -397,6 +413,7 @@ export function AppContent({priorityIncoming=false,startupCovered=false,onStartu
               automaticallyAdjustContentInsets={false}
               contentInsetAdjustmentBehavior="never"
             />}
+            {gifts && webMounted && <GiftAnimationLayer state={giftLayer} onEvent={gifts.viewEvent} />}
             </View>
           )}
         </SafeAreaView>

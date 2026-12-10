@@ -16,4 +16,6 @@ Existing MP4 objects and historical receipts are immutable; re-upload the origin
 
 The authentic bundled Heart source is 720x1280/192 frames/30 fps; Golden Rose is 360x640/192 frames/30 fps. Existing uploaded Rose, Car and Money remain at their original 360x640 resolution. No resolution is invented by enlarging artwork. Bundled encodes retain authored frames and the existing alpha-haze cutoff, with higher color/alpha quality than the old reduced assets.
 
+Android builds with the native gift player draw gifts that have a VAP version (`media.animation`) with the phone's hardware decoder on a layer above the page; this queue still decides order and timing, and the playback above remains their fallback. See [NATIVE_GIFTS.md](NATIVE_GIFTS.md).
+
 Validation: `npm run test:gift-playback`, `npm run test:chat-gifts`, `npm run test:coins`, and `npm run test:chat-order`. With the supplied rose clip, run `npm run build:web` and then `node scripts/test-gift-video.cjs ../Gifts/Pink_rose_bouquet.mp4` to check the MP4 and still paths. The core test also checks original 4K bytes, transparency, signed URLs, cancellation and alias races. Financial commit/retry, sender-only aliases and poster backfill have separate backend regressions.

@@ -49,7 +49,7 @@ function zrGiftBanner(){const gift=Room.gift;if(!gift)return '';const media=gift
 function zrGiftCelebration(){return ''}
 let zrGiftForeground=true;
 const CallGiftPlayback=window.ZimiGiftPlayback.create({
-  id:'zr-gift-playback',className:'zr-gift-celebration',artClass:'zr-gift-stage-art',
+  id:'zr-gift-playback',className:'zr-gift-celebration',artClass:'zr-gift-stage-art',context:'call',
   available:item=>zrGiftForeground&&!document.hidden&&(zrIsCall()||S.v==='live')&&item.key===Room.key&&item.key===(S.v==='live'?Home.stream?.id:S.callId||'preview-call'),
   obstructed:()=>!!(Home.giftTo||Room.sheet||document.querySelector('.zr-sheet-backdrop,.zr-options-backdrop,.zh-sheet-backdrop,dialog[open]')),
   bounds:()=>document.querySelector('.zr-room')?.getBoundingClientRect(),

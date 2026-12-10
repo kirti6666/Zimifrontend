@@ -6412,7 +6412,7 @@ html video[data-zimi-native-video] { color: transparent; object-fit: contain !im
 <!-- Loaded as a classic script so its inline onclick handlers keep resolving globals. -->
 <script>
 window.ZIMI_DEMO = false;
-window.ZIMI_APP_VERSION = "1.3.5";
+window.ZIMI_APP_VERSION = "1.3.6";
 //---------------------------------------------------------------------
 //
 // QR Code Generator for JavaScript
@@ -11810,6 +11810,21 @@ function giftIsVideo(media){try{return /\.(?:mp4|webm)$/i.test(new URL(media).pa
 function giftIsGif(media){try{return /\.gif$/i.test(new URL(media).pathname)}catch{return false}}
 window.ZimiGiftPlayback=(()=>{
   const artwork=new Map(),warmImages=new Map(),maxBytes=64*1024*1024,maxEntries=3;
+  /* Android builds with the native player (window.ZIMI_NATIVE_GIFTS) draw a
+     catalog gift's transparent VAP version above the page with the hardware
+     decoder. The app only plays files from its own catalog copy, named here by
+     media URL. This queue keeps identity, order and timing; any native failure
+     before the first frame falls back to the page's own WebM/MP4/image copy. */
+  const nativeHandlers=new Map();let nativeSequence=0;
+  function nativeMedia(media){
+    if(window.ZIMI_NATIVE_GIFTS!==true||!media||matchMedia('(prefers-reduced-motion: reduce)').matches)return '';
+    try{
+      const href=new URL(media).href;if(new URL(href).protocol!=='https:')return '';
+      const gifts=typeof Home!=='undefined'&&Array.isArray(Home.gifts)?Home.gifts:[];
+      return gifts.some(gift=>gift?.animation&&giftSourceUrl(gift.mediaUrl)===href)?href:'';
+    }catch{return ''}
+  }
+  if(typeof Native!=='undefined')Native.on('gift.playback',data=>{if(data&&typeof data.playId==='string')nativeHandlers.get(data.playId)?.(data)});
   function fetchSource(media){
     // Older immutable CDN responses were cached before gift CORS was enabled.
     // One stable version refreshes those headers without a per-play download.
@@ -11889,6 +11904,9 @@ window.ZimiGiftPlayback=(()=>{
   }
   function preload(media){
     if(!media)return Promise.resolve(false);
+    // The native copy is smaller than the WebM and is what will play.
+    const native=nativeMedia(media);
+    if(native){Native.send('gift.preload',{mediaUrl:native});return Promise.resolve(true)}
     const video=giftIsVideo(media);
     if((video||giftIsGif(media))&&matchMedia('(prefers-reduced-motion: reduce)').matches)return Promise.resolve(false);
     // Selecting another gift must not leave several large originals downloading
@@ -11904,8 +11922,85 @@ window.ZimiGiftPlayback=(()=>{
     const time=Number(value);
     return Number.isSafeInteger(time)&&time>0?Math.max(100,Math.min(time,600000)):fallback;
   }
+  const knownDuration=value=>{const time=Number(value);return Number.isSafeInteger(time)&&time>0};
+  /* A gift plays once. Animated WebP and GIF files usually ask the browser to
+     loop forever, so a display that outlives one cycle shows the gift again.
+     playOnce() rewrites only that loop field: every frame keeps its original
+     bytes and nothing is re-encoded. A gift without a duration takes its
+     file's own timeline, with the browser's 100 ms for frames of 10 ms or less. */
+  const animationHead=256*1024,playOnceGif=[...'PLAYONCE1.0'].map(letter=>letter.charCodeAt(0)),playOnceFiles=new WeakMap();
+  function animation(bytes,whole){
+    const text=(at,length)=>String.fromCharCode(...bytes.subarray(at,at+length));
+    const frame=ms=>ms<=10?100:ms;
+    if(bytes.length>=12&&text(0,4)==='RIFF'&&text(8,4)==='WEBP'){
+      // Only an extended WebP with its animation flag has frames to time.
+      if(bytes.length<21||text(12,4)!=='VP8X'||!(bytes[20]&2))return {patches:[],animated:false,partial:false};
+      const end=Math.min(bytes.length,8+((bytes[4]|bytes[5]<<8|bytes[6]<<16|bytes[7]<<24)>>>0));
+      let at=12,loop=-1,frames=0,durationMs=0,framed=false;
+      while(at+8<=end){
+        const type=text(at,4),size=(bytes[at+4]|bytes[at+5]<<8|bytes[at+6]<<16|bytes[at+7]<<24)>>>0,body=at+8;
+        if(type==='ANIM'&&size>=6&&body+6<=end)loop=body+4;
+        if(type==='ANMF'){
+          framed=true;
+          if(!whole||body+16>end)break;
+          frames++;durationMs+=frame(bytes[body+12]|bytes[body+13]<<8|bytes[body+14]<<16);
+        }
+        at=body+size+(size&1);
+      }
+      // The loop header precedes every frame. Only an unusually large colour
+      // profile can push it beyond the head, which then needs the whole file.
+      return {patches:loop>=0&&(bytes[loop]|bytes[loop+1]<<8)!==1?[{at:loop,bytes:[1,0]}]:[],animated:true,
+        durationMs:whole&&at>=end&&frames>1?durationMs:undefined,partial:!whole&&loop<0&&!framed};
+    }
+    if(bytes.length>=13&&/^GIF8[79]a$/.test(text(0,6))){
+      // A GIF without a loop extension plays once, so its identifier is renamed.
+      const patches=[];let at=13,frames=0,durationMs=0,delay=100,ended=false;
+      if(bytes[10]&0x80)at+=3*(2<<(bytes[10]&7));
+      const blocks=()=>{while(at<bytes.length){const size=bytes[at++];if(!size)return true;at+=size}return false};
+      while(at<bytes.length){
+        const marker=bytes[at++];
+        if(marker===0x3b){ended=true;break}
+        if(marker===0x21){
+          const label=bytes[at++];
+          if(label===0xf9&&bytes[at]===4&&at+3<bytes.length){const centiseconds=bytes[at+2]|bytes[at+3]<<8;delay=centiseconds<2?100:centiseconds*10}
+          else if(label===0xff&&bytes[at]===11&&at+12<=bytes.length&&/^(?:NETSCAPE2\.0|ANIMEXTS1\.0)$/.test(text(at+1,11)))patches.push({at:at+1,bytes:playOnceGif});
+          if(!blocks())break;
+          continue;
+        }
+        if(marker!==0x2c||at+9>bytes.length)break;
+        const packed=bytes[at+8];at+=9;
+        if(packed&0x80)at+=3*(2<<(packed&7));
+        at++;
+        if(!blocks())break;
+        frames++;durationMs+=delay;delay=100;
+      }
+      return {patches,animated:true,durationMs:whole&&ended&&frames>1?durationMs:undefined,partial:false};
+    }
+    return null;
+  }
+  function playOnce(blob,timeline){
+    const known=playOnceFiles.get(blob);
+    if(known&&(known.timeline||!timeline))return known.promise;
+    const promise=(async()=>{
+      try{
+        // Read the head first: only an animation that needs it reads the whole file.
+        const whole=blob.size<=animationHead;
+        let info=animation(new Uint8Array(await(whole?blob:blob.slice(0,animationHead)).arrayBuffer()),whole);
+        if(info?.animated&&!whole&&(info.partial||timeline))info=animation(new Uint8Array(await blob.arrayBuffer()),true);
+        if(!info)return {blob};
+        const parts=[];let at=0;
+        for(const patch of info.patches){parts.push(blob.slice(at,patch.at),new Uint8Array(patch.bytes));at=patch.at+patch.bytes.length}
+        return {blob:parts.length?new Blob([...parts,blob.slice(at)],{type:blob.type}):blob,durationMs:info.durationMs};
+      }catch{return {blob}}
+    })();
+    playOnceFiles.set(blob,{timeline,promise});
+    return promise;
+  }
   function create(options){
     const queue=[],identities=new Map(),history=[];
+    // Flood protection: animations are visual only, so the oldest waiting ones
+    // are skipped. Receipts, wallets and counts never depend on playback.
+    const maxQueued=Number.isSafeInteger(options.maxQueued)&&options.maxQueued>0?options.maxQueued:12;
     let active=null,portal=null,timer=null,loadingTimer=null;
     const keys=data=>[data.requestId&&'request:'+data.requestId,data.transferId&&'transfer:'+data.transferId].filter(Boolean);
     function remember(item,aliases=keys(item)){
@@ -11921,6 +12016,7 @@ window.ZimiGiftPlayback=(()=>{
     }
     function release(item){
       if(item?.frameRequest)cancelAnimationFrame(item.frameRequest);
+      stopNative(item);
       stopVideo(item);
       item?.releaseFile?.();item?.releaseWarm?.();
       if(item){item.releaseFile=null;item.releaseWarm=null}
@@ -11955,13 +12051,59 @@ window.ZimiGiftPlayback=(()=>{
     function position(){
       if(!portal)return;
       const bounds=options.bounds?.()||document.querySelector('.app')?.getBoundingClientRect();
-      if(!bounds||bounds.width<1||bounds.height<1){portal.hidden=true;return}
+      if(!bounds||bounds.width<1||bounds.height<1){portal.hidden=true;if(active?.native)nativeLayout(active,{x:0,y:0,width:0,height:0},true);return}
       const viewport=window.visualViewport;
       const left=Math.max(bounds.left,viewport?.offsetLeft||0),top=Math.max(bounds.top,viewport?.offsetTop||0);
       const right=Math.min(bounds.right,(viewport?.offsetLeft||0)+(viewport?.width||innerWidth));
       const bottom=Math.min(bounds.bottom,(viewport?.offsetTop||0)+(viewport?.height||innerHeight));
       Object.assign(portal.style,{left:left+'px',top:top+'px',width:Math.max(0,right-left)+'px',height:Math.max(0,bottom-top)+'px'});
       portal.hidden=!!options.obstructed?.()||right<=left||bottom<=top;
+      if(active?.native)nativeLayout(active,{x:left,y:top,width:Math.max(0,right-left),height:Math.max(0,bottom-top)},portal.hidden);
+    }
+    // The native layer follows the portal's box and hides with it (sheets, dialogs).
+    function nativeLayout(item,rect,hidden){
+      const layout={rect,viewport:{width:innerWidth,height:innerHeight},hidden:!!hidden},key=JSON.stringify(layout);
+      if(item.native.key===key)return;
+      item.native.key=key;item.native.layout=layout;
+      if(item.native.sent)Native.send('gift.layout',{playId:item.native.playId,...layout});
+    }
+    function startNative(item,media){
+      const playId='gift-'+(++nativeSequence)+'-'+Date.now().toString(36);
+      item.native={playId,media,sent:false,started:false,key:'',layout:null};
+      nativeHandlers.set(playId,data=>nativeEvent(item,data));
+      position();
+      const layout=item.native.layout||{rect:{x:0,y:0,width:innerWidth,height:innerHeight},viewport:{width:innerWidth,height:innerHeight},hidden:!!portal?.hidden};
+      item.native.sent=true;
+      Native.send('gift.play',{playId,mediaUrl:media,...layout,context:options.context==='call'?'call':'chat'});
+    }
+    function stopNative(item,send=true){
+      const native=item?.native;if(!native)return;
+      item.native=null;nativeHandlers.delete(native.playId);
+      if(send&&native.sent)Native.send('gift.stop',{playId:native.playId});
+    }
+    function nativeEvent(item,data){
+      const native=item.native;
+      if(active!==item||!native||data.playId!==native.playId)return;
+      if(data.type==='started'){
+        native.started=true;
+        if(Number.isSafeInteger(data.durationMs)&&data.durationMs>0)item.durationMs=data.durationMs;
+        if(portal){portal.dataset.renderer='native';if(typeof data.quality==='string')portal.dataset.quality=data.quality}
+        clearFeedback(item);play(item);
+      }else if(data.type==='ended'){native.sent=false;finish(item)}
+      else if(data.type==='error'){
+        const started=native.started||data.started===true;
+        stopNative(item,false);
+        if(started){finish(item);return}
+        // No native frame was shown: play the page's own copy instead.
+        if(portal)portal.dataset.renderer='web';
+        startWeb(item,false);
+      }
+    }
+    function startWeb(item,reducedGif){
+      if(reducedGif)videoStill(item,true);
+      else if(giftIsVideo(item.media))videoSource(item);
+      else if(item.media)source(item);
+      else play(item);
     }
     function finish(item,advance=true){
       if(active!==item)return;
@@ -11981,12 +12123,7 @@ window.ZimiGiftPlayback=(()=>{
           stopUnusedWarm(item.media);
           item.progressive=true;item.motionSource=networkSource(item.media,item.transferId||item.requestId);
           item.image.crossOrigin='anonymous';item.image.fetchPriority='high';item.image.src=item.motionSource;
-          const incoming=()=>{
-            if(active!==item||!item.image)return;
-            if(motionImage(item)&&item.image.naturalWidth){clearFeedback(item);item.frameRequest=null}
-            else item.frameRequest=requestAnimationFrame(incoming);
-          };
-          item.frameRequest=requestAnimationFrame(incoming);return;
+          stream(item);return;
         }
         lease=originalFile(item.media,true);item.releaseFile=lease.release;
         // Acquire the active lease before releasing the queued one. A pending
@@ -11994,9 +12131,13 @@ window.ZimiGiftPlayback=(()=>{
         item.releaseWarm?.();item.releaseWarm=null;
         const blob=await lease.promise;
         if(active!==item)return;
-        // A unique original-byte URL restarts animation from frame one. Never
-        // resize/re-encode uploads or wait for decoding every animation frame.
-        item.objectUrl=URL.createObjectURL(blob);item.motionSource=item.objectUrl;item.image.src=item.objectUrl;
+        // A unique Blob URL restarts animation from frame one. Never resize or
+        // re-encode uploads or wait for decoding every animation frame; only
+        // an endless loop field becomes play-once (see playOnce).
+        const once=await playOnce(blob,!knownDuration(item.durationMs));
+        if(active!==item)return;
+        item.fileDurationMs=once.durationMs;
+        item.objectUrl=URL.createObjectURL(once.blob);item.motionSource=item.objectUrl;item.image.src=item.objectUrl;
       }catch(error){
         if(active!==item)return;
         if(error?.name==='AbortError'){finish(item);return}
@@ -12004,7 +12145,20 @@ window.ZimiGiftPlayback=(()=>{
         // signed URLs and give unsigned playback a fresh resource identity.
         const media=isNetwork(item.media)?networkSource(item.media,item.transferId||item.requestId):item.media;
         item.motionSource=media;item.image.src=media;
+        if(isNetwork(media))stream(item);
       }finally{lease?.release();if(item.releaseFile===lease?.release)item.releaseFile=null}
+    }
+    // A network image paints its frames as their bytes arrive, so the gift is
+    // already playing: its one play starts with the first painted frame, not
+    // when the download completes (see play and image.onload).
+    function stream(item){
+      item.streamed=true;
+      const incoming=()=>{
+        if(active!==item||!item.image)return;
+        if(motionImage(item)&&item.image.naturalWidth){clearFeedback(item);item.frameRequest=null;play(item)}
+        else item.frameRequest=requestAnimationFrame(incoming);
+      };
+      item.frameRequest=requestAnimationFrame(incoming);
     }
     function videoStill(item,staticPosterOnly=false){
       if(active!==item)return;
@@ -12090,24 +12244,46 @@ window.ZimiGiftPlayback=(()=>{
       // entry. Keep the displayed network image alive; only later gifts use a
       // fresh Blob URL, so filling the byte cache never restarts this animation.
       const lease=originalFile(item.media,true,true);item.releaseFile=lease.release;
-      try{await lease.promise}catch{}
+      try{
+        const blob=await lease.promise;
+        // A streamed gift without a duration ends one file timeline after it started.
+        if(item.guessed&&active===item){
+          const once=await playOnce(blob,true);
+          if(item.guessed&&active===item&&once.durationMs){item.guessed=false;item.durationMs=duration(once.durationMs);arm(item)}
+        }
+      }catch{}
       finally{lease.release();if(item.releaseFile===lease.release)item.releaseFile=null}
     }
     function play(item){
       if(active!==item||item.at)return;
       item.ready=true;
       if(!options.available(item)){clear();return}
-      clearTimeout(loadingTimer);loadingTimer=null;
-      if(options.obstructed?.())return;
-      item.at=Date.now();item.durationMs=duration(item.durationMs,item.media?6400:2400);item.state='playing';
+      // Poster time and a stalled download never consume a gift's playback.
+      // A stream that is already painting keeps its load watchdog until it ends.
+      if(!item.streamed||item.image?.complete){clearTimeout(loadingTimer);loadingTimer=null}
+      // A native animation is already running: an obstruction hides it instead.
+      if(options.obstructed?.()&&!item.native)return;
+      const timeline=knownDuration(item.durationMs)?item.durationMs:item.fileDurationMs;
+      item.guessed=!knownDuration(timeline);
+      item.at=Date.now();item.durationMs=duration(timeline,item.media?6400:2400);item.state='playing';
       clearFeedback(item);
       portal.dataset.state='playing';portal.dataset.startedAt=String(item.at);position();
-      // Downloads and poster visibility do not consume motion playback time.
-      // Video's ended event owns normal completion. A separate stall watchdog
-      // leaves room for decoder buffering without truncating the final frames.
-      item.timer=timer=setTimeout(()=>finish(item),item.video?Math.max(10000,item.durationMs+5000):item.durationMs);
+      arm(item);
       options.onStart?.(item);
       if(item.video)startVideo(item);
+    }
+    function arm(item){
+      clearTimeout(timer);
+      // Video's ended event owns normal completion. A separate stall watchdog
+      // leaves room for decoder buffering without truncating the final frames.
+      // An image plays once: one timeline from the moment it started.
+      const life=item.video||item.native?Math.max(10000,item.durationMs+5000):Math.max(0,item.at+item.durationMs-Date.now());
+      item.timer=timer=setTimeout(()=>{
+        // Frames still arriving mean the first cycle has not finished yet;
+        // the completed download ends it (image.onload) instead of a new cycle.
+        if(active===item&&item.streamed&&item.image&&!item.image.complete){item.awaitingLoad=true;return}
+        finish(item);
+      },life);
     }
     function next(){
       if(active||!queue.length)return;
@@ -12127,7 +12303,13 @@ window.ZimiGiftPlayback=(()=>{
         image.dataset.transferId=item.transferId||item.requestId||'';image.dataset.mediaUrl=item.media;
         image.onload=()=>{
           if(active!==item)return;
-          if(motionImage(item)&&image.complete&&image.naturalWidth){play(item);if(item.progressive&&active===item)cacheCompleted(item)}
+          if(motionImage(item)&&image.complete&&image.naturalWidth){
+            if(item.at){clearTimeout(loadingTimer);loadingTimer=null}
+            // Its last frames arrived after its timeline: the one play is over.
+            // Chromium would otherwise restart a smooth second cycle right now.
+            if(item.awaitingLoad)finish(item);else play(item);
+            if(item.progressive&&(active===item||item.state==='done'))cacheCompleted(item);
+          }
           else{item.loading?.remove();item.loading=null}
         };
         image.onerror=()=>{
@@ -12156,14 +12338,15 @@ window.ZimiGiftPlayback=(()=>{
       }
       document.body.appendChild(portal);position();options.onLoading?.(item);
       loadingTimer=setTimeout(()=>finish(item),60000);
-      if(reducedGif)videoStill(item,true);
-      else if(giftIsVideo(item.media))videoSource(item);
-      else if(item.media)source(item);
-      else play(item);
+      const native=reducedGif?'':nativeMedia(item.media);
+      if(native){portal.dataset.renderer='native';startNative(item,native)}
+      else startWeb(item,reducedGif);
       warmNext();
     }
     function warmNext(){
       const item=queue[0];if(!item?.media||item.releaseWarm)return;
+      const native=nativeMedia(item.media);
+      if(native){if(!item.nativeWarm){item.nativeWarm=true;Native.send('gift.preload',{mediaUrl:native})}return}
       // Do not fetch a second cold copy while the active image is streaming.
       // Completed originals remain pinned for the next queued transfer.
       const cached=artwork.get(item.media);
@@ -12187,7 +12370,14 @@ window.ZimiGiftPlayback=(()=>{
         const lease=originalFile(item.media,true);item.releaseWarm=lease.release;
         lease.promise.catch(()=>{});
       }
-      if(data.priority){if(active)finish(active,false);queue.unshift(item)}else queue.push(item);
+      if(data.priority){if(active)finish(active,false);queue.unshift(item)}
+      else{
+        while(queue.length>=maxQueued){
+          const index=queue.findIndex(value=>!value.provisional);if(index<0)break;
+          const [skipped]=queue.splice(index,1);skipped.state='skipped';release(skipped);
+        }
+        queue.push(item);
+      }
       next();warmNext();return true;
     }
     function confirm(requestId,transferId,updates){
@@ -12248,7 +12438,7 @@ window.ZimiGiftPlayback=(()=>{
         ?changesLayout(change.target)
         :[...change.addedNodes,...change.removedNodes].some(changesLayout))))sync();
     }).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['open','hidden']});
-    return {enqueue,confirm,cancel,sync,clear,get active(){return active},get element(){return portal}};
+    return {enqueue,confirm,cancel,sync,clear,get active(){return active},get element(){return portal},get queued(){return queue.length}};
   }
   function resetCache(){
     for(const entry of artwork.values())if(!entry.ready&&!entry.users)entry.controller.abort();artwork.clear();
@@ -19767,7 +19957,7 @@ function zrGiftBanner(){const gift=Room.gift;if(!gift)return '';const media=gift
 function zrGiftCelebration(){return ''}
 let zrGiftForeground=true;
 const CallGiftPlayback=window.ZimiGiftPlayback.create({
-  id:'zr-gift-playback',className:'zr-gift-celebration',artClass:'zr-gift-stage-art',
+  id:'zr-gift-playback',className:'zr-gift-celebration',artClass:'zr-gift-stage-art',context:'call',
   available:item=>zrGiftForeground&&!document.hidden&&(zrIsCall()||S.v==='live')&&item.key===Room.key&&item.key===(S.v==='live'?Home.stream?.id:S.callId||'preview-call'),
   obstructed:()=>!!(Home.giftTo||Room.sheet||document.querySelector('.zr-sheet-backdrop,.zr-options-backdrop,.zh-sheet-backdrop,dialog[open]')),
   bounds:()=>document.querySelector('.zr-room')?.getBoundingClientRect(),

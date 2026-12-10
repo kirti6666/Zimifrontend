@@ -5,6 +5,7 @@ import { notificationTargetFrom } from "../notification-target";
 import type { ChatGift, PublicLocation } from "./types";
 import { officialChatSummaryFrom } from "./official";
 import { purchaseIntentsFrom } from "./payment-intents";
+import { giftAnimationFrom } from "../gifts/protocol";
 export { officialChatFrom, officialChatSummaryFrom } from "./official";
 import type { Account, AdCreative, AdFeed, AdPlacement, AppTheme, BlockedUsers, Gender, CallRecord, Catalog, ChatsData, HomeData, HomeStream, Host, Message, Mission, MissedCall, NotificationsData, NotificationReadResult, PaymentRoutes, Payout, Payouts, PrivacySettings, ProfileSettings, PublicProfile, PublicPosts, ProfileMvpSupporter, ProfileMvps, Purchase, StreamChat, ThemeCatalog, Transaction, Leaderboard, LeaderboardPeriod, ReferralSummary, UserPost, Verification, Wallet, PostComment, PostComments, RechargePrompt, CallTargets } from "./types";
 
@@ -358,7 +359,8 @@ export function giftArtworkFrom(value: unknown): string {
 export function catalogFrom(giftData: unknown, packData: unknown): Catalog {
   return { gifts: items(giftData).map(record).filter(gift => typeof gift.coins === "number" && Number.isSafeInteger(gift.coins) && gift.coins >= 0).map(gift => {
     const media = gift.media && typeof gift.media === "object" ? record(gift.media) : {}, durationMs = giftDurationFrom(media.durationMs), coverUrl = giftArtworkFrom(media.coverUrl);
-    return { id: idOf(gift), name: string(gift.name), emoji: string(gift.emoji), coins: count(gift.coins), mediaUrl: string(media.url), ...(coverUrl ? { coverUrl } : {}), ...(durationMs !== undefined ? { durationMs } : {}) };
+    const animation = giftAnimationFrom(media.animation);
+    return { id: idOf(gift), name: string(gift.name), emoji: string(gift.emoji), coins: count(gift.coins), mediaUrl: string(media.url), ...(coverUrl ? { coverUrl } : {}), ...(durationMs !== undefined ? { durationMs } : {}), ...(animation ? { animation } : {}) };
   }),
     packs: items(packData).map(record).map(pack => ({ id: idOf(pack), name: string(pack.name), coins: count(pack.coins), pricePaise: count(pack.pricePaise), ...(Number.isSafeInteger(pack.bonusPercent) && Number(pack.bonusPercent) > 0 && Number(pack.bonusPercent) <= 1000 ? { bonusPercent: Number(pack.bonusPercent) } : {}), ...(["hot", "popular"].includes(String(pack.badge)) ? { badge: pack.badge as "hot" | "popular" } : {}) })), paymentsAvailable: record(packData).paymentsAvailable === true };
 }

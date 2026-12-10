@@ -378,6 +378,12 @@ keeps it identical to the original Next.js version.
   play the same committed call-scoped gift; a newer committed call gift replaces
   the current animation on both screens. Wallets, earnings, counts and receipts
   remain server-confirmed; retries/acknowledgments never replay an animation.
+  Each gift animation plays exactly once (`playOnce` in `web/gift-playback.js`).
+  Cached WebP/GIF originals play with only their loop field rewritten to one
+  play; frames are never re-encoded. A gift without `durationMs` uses its file's
+  own timeline. A streaming original is playing from its first painted frame;
+  it ends one timeline later, or when late frames finish downloading, never with
+  a second cycle. `npm run test:gift-playback` includes `test-gift-play-once.cjs`.
   Use static uploaded `coverUrl` posters in lists and preserve
   the original animation for playback; warm only selected/next artwork.
   Admin-processed VP9-alpha `.webm` gifts play as transparent native videos in
@@ -388,6 +394,19 @@ keeps it identical to the original Next.js version.
   `npm run test:gift-video` includes real MP4 and VP9-alpha browser playback;
   its generated WebM fixture requires ffmpeg with libvpx-vp9 on PATH (or
   `FFMPEG_PATH`). Check decoded alpha and its composition over UI, not just tags.
+- Android builds with `modules/binzo-gift-player` play a catalog gift's optional
+  `media.animation` natively: Tencent VAP files (H.264 premultiplied colour plus
+  alpha and a `vapc` box), hardware decoder only, composited on a transparent
+  `TextureView` above the WebView and the call video (`src/gifts/`). The layer
+  never takes touches and exists only while a gift plays. `web/gift-playback.js`
+  keeps the queue, identity and timing and names gifts by catalog media URL; the
+  app plays only VAP files from the catalog it fetched itself, verified by size
+  and SHA-256 in a 200 MB content-addressed cache. Reduced motion, iOS, older
+  builds, gifts without VAP, a cold download over 8 s and any failure before the
+  first frame keep the WebM/MP4/image playback above. Animations never affect
+  wallets, receipts or earnings. Run `npm run test:native-gifts`; on a phone,
+  `node scripts/test-native-gift-player.cjs <serial> [vap-dir]`. See
+  `docs/NATIVE_GIFTS.md`.
 - The gift picker follows the supplied dark reference in `web/gift-picker.css`:
   a rounded bottom sheet, purple/pink header glow, live pink balance/top-up pill,
   and four open columns of still artwork, names and gold prices. `.zg-reference`

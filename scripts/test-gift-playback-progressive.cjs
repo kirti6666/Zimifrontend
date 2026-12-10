@@ -4,12 +4,9 @@ const assert=require('node:assert/strict'),http=require('node:http'),fs=require(
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const {PNG}=require('pngjs');
 const root=path.resolve(__dirname,'..');
-// Three authored solid-color frames (red, blue, green), 500 ms each, 64x128.
-// Embedded once so fresh Linux CI needs no image-generation executable.
-const fixtures={
- gif:{ends:[212,392,572],bytes:Buffer.from('R0lGODlhQACAAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQIMgAAACwAAAAAQACAAAAIkwABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypxJs6bNmzhz6tzJs6fPn0CDCh1KtKjRo0iTKl3KtKnTp1CjSp1KtarVq1izat3KtavXr2DDih1LtqzZs2jTql3Ltq3bt3Djyp1Lt67du3jz6t3Lt6/fv0ADAgAh+QQIMgAAACwAAAAAQACAAIEAAP8AAAAAAAAAAAAIkwABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypxJs6bNmzhz6tzJs6fPn0CDCh1KtKjRo0iTKl3KtKnTp1CjSp1KtarVq1izat3KtavXr2DDih1LtqzZs2jTql3Ltq3bt3Djyp1Lt67du3jz6t3Lt6/fv0ADAgAh+QQIMgAAACwAAAAAQACAAIEA/wAAAAAAAAAAAAAIkwABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypxJs6bNmzhz6tzJs6fPn0CDCh1KtKjRo0iTKl3KtKnTp1CjSp1KtarVq1izat3KtavXr2DDih1LtqzZs2jTql3Ltq3bt3Djyp1Lt67du3jz6t3Lt6/fv0ADAgA7','base64')},
- webp:{ends:[92,140,188],bytes:Buffer.from('UklGRrQAAABXRUJQVlA4WAoAAAACAAAAPwAAfwAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAAD8AAH8AAPQBAAJWUDhMDwAAAC8/wB8ABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAD8AAH8AAPQBAABWUDhMDwAAAC8/wB8ABxDR//4HIqL/AQBBTk1GKAAAAAAAAAAAAD8AAH8AAPQBAABWUDhMDwAAAC8/wB8AB9D/iP4HIqL/AQA=','base64')}
-};
+// Three authored solid-color frames (red, blue, green), 500 ms each, 64x128,
+// shared with test-gift-play-once.cjs. Both files ask to loop forever.
+const fixtures=require('./gift-animation-fixtures.cjs'),{playOnceBytes}=fixtures;
 const listen=server=>new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolve('http://127.0.0.1:'+server.address().port)));
 async function until(test,label,timeout=4000){const deadline=Date.now()+timeout;while(Date.now()<deadline){const result=await test();if(result)return result;await new Promise(resolve=>setTimeout(resolve,20))}throw Error(label)}
 async function pixel(page){const image=PNG.sync.read(await page.screenshot({clip:{x:50,y:90,width:1,height:1}}));return [...image.data.subarray(0,4)]}
@@ -51,7 +48,7 @@ async function pixel(page){const image=PNG.sync.read(await page.screenshot({clip
    await until(async()=>{const p=await pixel(page);return p[0]===255&&p[1]===0&&p[2]===0},format+' did not paint its first authored frame before the tail');
    assert.equal(await page.evaluate(()=>getComputedStyle(player.element).backgroundImage),'none','The poster clears as the first original frames arrive, before the tail/onload');
    const first=await page.evaluate(()=>({complete:player.active.image.complete,natural:[player.active.image.naturalWidth,player.active.image.naturalHeight],state:player.active.state,started:!!player.active.at,source:player.active.image.src,media:player.active.media}));
-   assert.deepEqual({complete:first.complete,natural:first.natural,state:first.state,started:first.started},{complete:false,natural:[64,128],state:'loading',started:false},format+' paints the unchanged original before full download/onload');
+   assert.deepEqual({complete:first.complete,natural:first.natural,state:first.state,started:first.started},{complete:false,natural:[64,128],state:'playing',started:true},format+' paints the unchanged original before full download/onload; streamed frames are the gift playing');
    await until(async()=>{const p=await pixel(page);return p[0]===0&&p[1]===0&&p[2]===255},format+' did not animate to its second authored frame while the tail was held');
    assert.equal(await page.evaluate(()=>player.active.image.complete),false,'Two authored colors prove motion, not a static poster');
    assert.equal(data.requests.length,1,'Cold playback has one image request and no concurrent original-byte fetch');
@@ -60,14 +57,17 @@ async function pixel(page){const image=PNG.sync.read(await page.screenshot({clip
    assert.match(first.source,/#binzoGiftPlayback=cold-/);assert.equal(first.media,canonical);
    await page.evaluate(index=>player.confirm('cold-'+index,'confirmed-'+index),index);
    assert.equal(await page.evaluate(()=>player.active.image.src),first.source,'Confirmation does not reload the progressive image');
-   data.release();await page.waitForFunction(()=>player.active?.state==='playing');
-   const start=await page.evaluate(()=>player.active.at);await page.evaluate(media=>ZimiGiftPlayback.preload(media),canonical);
+   const start=await page.evaluate(()=>player.active.at),released=Date.now();data.release();
+   // Its last frames arrive after its 450 ms timeline, so the completed download
+   // ends the one play; Chromium would otherwise restart a second cycle now.
+   await page.waitForFunction(()=>!player.active);
+   assert.ok(Date.now()-released<400&&released-start>=450,'Late frames complete the one play when they arrive, never a second timeline after onload');
+   await page.evaluate(media=>ZimiGiftPlayback.preload(media),canonical);
    assert.equal(data.requests.length,1,'Post-load byte-cache filling reuses the completed anonymous image HTTP cache');
-   await page.waitForFunction(()=>!player.active);assert.ok(Date.now()-start>=400,'The full lifetime starts only after onload');
    await page.evaluate(({canonical,index})=>player.enqueue({transferId:'cached-'+index,media:canonical,durationMs:250}),{canonical,index});await page.waitForFunction(()=>player.active?.state==='playing');
    const proof=await page.evaluate(async()=>{const image=player.active.image,bytes=await(await fetch(image.src)).arrayBuffer(),digest=await crypto.subtle.digest('SHA-256',bytes);return {url:image.src,natural:[image.naturalWidth,image.naturalHeight],bytes:bytes.byteLength,hash:[...new Uint8Array(digest)].map(n=>n.toString(16).padStart(2,'0')).join('')}});
-   assert.match(proof.url,/^blob:/);assert.deepEqual(proof.natural,[64,128]);assert.equal(proof.bytes,data.fixture.bytes.length);assert.equal(proof.hash,crypto.createHash('sha256').update(data.fixture.bytes).digest('hex'));
-   assert.equal(data.requests.length,1,'The next gift replays exact cached bytes without another body transfer');assert.equal(data.requests[0].bytes,data.fixture.bytes.length);
+   assert.match(proof.url,/^blob:/);assert.deepEqual(proof.natural,[64,128]);assert.equal(proof.bytes,data.fixture.bytes.length);assert.equal(proof.hash,crypto.createHash('sha256').update(playOnceBytes(data.fixture.bytes)).digest('hex'),'A cached replay shows the original frames, asking for one play');
+   assert.equal(data.requests.length,1,'The next gift replays the cached original without another body transfer');assert.equal(data.requests[0].bytes,data.fixture.bytes.length);
    await page.waitForFunction(()=>!player.active);
   }
   const shared=resource('/shared.webp');await page.evaluate(media=>player.enqueue({requestId:'shared-active',media,durationMs:350}),mediaOrigin+'/shared.webp');await until(()=>shared.requests.length===1,'Shared stream did not start');
@@ -90,6 +90,6 @@ async function pixel(page){const image=PNG.sync.read(await page.screenshot({clip
   const opaque=resource('/opaque.webp','webp',false);await page.evaluate(media=>player.enqueue({transferId:'opaque',media,durationMs:250}),mediaOrigin+'/opaque.webp');
   await until(()=>opaque.requests.length===2,'An image-only host did not get its one non-CORS retry');assert.deepEqual(opaque.requests.map(request=>request.mode),['cors','no-cors']);
   await until(async()=>{const p=await pixel(page);return p[0]===255&&p[1]===0&&p[2]===0},'The image-only retry did not progressively paint');opaque.release();await page.waitForFunction(()=>player.active?.state==='playing');await page.waitForFunction(()=>!player.active);assert.equal(opaque.requests.length,2,'Image-only fallback never loops or adds a full fetch download');
-  assert.deepEqual(errors,[]);console.log('PASS progressive gifts: real GIF/WebP red→blue motion before HTTP tail/onload, original resolution/bytes, exact signed query + transfer fragment, one complete body then cached Blob replay, anonymous/image-only fallback, selected-warm interruption and stream cancellation');
+  assert.deepEqual(errors,[]);console.log('PASS progressive gifts: real GIF/WebP red→blue motion before HTTP tail/onload, original resolution and frames played once, exact signed query + transfer fragment, one complete body then cached Blob replay, anonymous/image-only fallback, selected-warm interruption and stream cancellation');
  }finally{for(const data of resources.values())data.release();for(const response of open)response.destroy();if(browser)await browser.close();await Promise.all(servers.map(server=>new Promise(resolve=>server.close(resolve))))}
 })().catch(error=>{console.error(error);process.exitCode=1});

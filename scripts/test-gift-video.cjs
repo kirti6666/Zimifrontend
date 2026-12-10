@@ -94,7 +94,8 @@ async function expectKeyedVideo(page, stage, transferId) {
   assert.ok(geometry.video.every(size => size > 0), 'The original MP4 has decoded native dimensions');
   assert.deepEqual(geometry.canvas, geometry.video, 'The compositor keeps the actual video resolution');
   assert.equal(geometry.pointerEvents, 'none', 'Gift playback never captures call or chat controls');
-  assert.ok(['rgba(0, 0, 0, 0)', 'transparent'].includes(geometry.backgroundColor), 'The overlay has no opaque background');
+  // Playing gifts lightly dim the screen behind them (web/gift-art.css, 2026-12-01).
+  assert.ok(['rgba(0, 0, 0, 0)', 'transparent', 'rgba(0, 0, 0, 0.22)'].includes(geometry.backgroundColor), 'The overlay has no opaque background: ' + geometry.backgroundColor);
   assert.equal(geometry.backgroundImage, 'none', 'The overlay adds no backdrop');
   await page.waitForFunction(() => __giftPixels?.corner[3] === 0 && __giftPixels.center[3] > 200 && __giftPixels.center[0] > __giftPixels.center[1]);
 }
