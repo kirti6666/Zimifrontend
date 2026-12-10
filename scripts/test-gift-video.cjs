@@ -88,13 +88,15 @@ async function expectKeyedVideo(page, stage, transferId) {
   const geometry = await canvas.evaluate(el => {
     const video = window.__giftVideoStats.find(item => item.canvas === el)?.video;
     const stage = el.closest('[data-state="playing"]'), overlay = getComputedStyle(stage);
-    return { canvas: [el.width, el.height], video: [video?.videoWidth, video?.videoHeight],
+    return { canvas: [el.width, el.height], video: [video?.videoWidth, video?.videoHeight], rate:video?.playbackRate,loop:video?.loop,
       pointerEvents: overlay.pointerEvents, backgroundColor: overlay.backgroundColor, backgroundImage: overlay.backgroundImage };
   });
   assert.ok(geometry.video.every(size => size > 0), 'The original MP4 has decoded native dimensions');
   assert.deepEqual(geometry.canvas, geometry.video, 'The compositor keeps the actual video resolution');
+  assert.equal(geometry.rate,1.25,'Legacy MP4 plays 25 percent faster');assert.equal(geometry.loop,false,'Legacy MP4 never repeats');
   assert.equal(geometry.pointerEvents, 'none', 'Gift playback never captures call or chat controls');
-  assert.ok(['rgba(0, 0, 0, 0)', 'transparent'].includes(geometry.backgroundColor), 'The overlay has no opaque background');
+  // Playing gifts lightly dim the screen behind them (web/gift-art.css, 2026-12-01).
+  assert.ok(['rgba(0, 0, 0, 0)', 'transparent', 'rgba(0, 0, 0, 0.22)'].includes(geometry.backgroundColor), 'The overlay has no opaque background: ' + geometry.backgroundColor);
   assert.equal(geometry.backgroundImage, 'none', 'The overlay adds no backdrop');
   await page.waitForFunction(() => __giftPixels?.corner[3] === 0 && __giftPixels.center[3] > 200 && __giftPixels.center[0] > __giftPixels.center[1]);
 }
@@ -226,7 +228,8 @@ async function expectRafFrameDeduplication(browser) {
       return true;
     });
     assert.equal(contextLost, true, 'The test browser can simulate a lost WebGL context');
-    await expectStillFallback(lost);
+    await lost.locator('#zc-gift-playback').waitFor({state:'detached'});
+    assert.equal(await lost.locator('#zc-gift-playback img').count(),0,'A failure after animation starts never replays a still fallback cycle');
     assert.equal(await lost.evaluate(() => __giftVideoStats.every(item => item.video.paused && !item.video.getAttribute('src'))), true, 'Context loss stops and releases the video decoder');
     await lost.close();
 

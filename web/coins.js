@@ -390,7 +390,7 @@ function homeGiftDisplayOrder(gifts=Home.gifts){
 function giftPickerTile(gift,{selected,action,label,focusKey,disabled=false,readOnly=false}){
  const id=domId(gift.id);
  const artwork=giftStillUrl(gift.name,gift.mediaUrl,gift.coverUrl);
- const art=`<span class="zg-art">${artwork?`<img src="${artwork}" alt="" loading="lazy" decoding="async">`:`<span class="zg-emoji" aria-hidden="true">${esc(gift.emoji||'🎁')}</span>`}</span><b>${esc(gift.name)}</b><small class="zg-price">${giftIsFree(gift)?'Free':coinIcon(14)+'<span>'+n(gift.coins)+'</span>'}</small>`;
+ const art=`<span class="zg-art">${artwork?`<img src="${artwork}" alt="" loading="lazy" decoding="async">`:`<span class="zg-emoji" aria-hidden="true">${esc(gift.emoji||'🎁')}</span>`}${window.ZimiGiftPlayback?.loadingIndicator(giftMotionUrl(gift.name,gift.mediaUrl))||''}</span><b>${esc(gift.name)}</b><small class="zg-price">${giftIsFree(gift)?'Free':coinIcon(14)+'<span>'+n(gift.coins)+'</span>'}</small>`;
  if(readOnly)return `<div role="listitem" data-gift-id="${id}" aria-label="${esc(label||gift.name+', '+giftPriceLabel(gift))}" class="zg-gift">${art}</div>`;
  return `<button type="button" data-gift-id="${id}" aria-pressed="${selected}" aria-label="${esc(label||gift.name+', '+giftPriceLabel(gift))}" class="zg-gift ${selected?'selected':''}" onclick="${action}('${id}')" ${focusKey?`data-hs-focus="${esc(focusKey)}"`:''} ${disabled?'disabled':''}>${art}</button>`;
 }

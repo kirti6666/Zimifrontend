@@ -1,0 +1,23 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.binzogiftplayer'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.binzogiftplayer"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+    minSdkVersion 24
+  }
+  lintOptions {
+    abortOnError false
+  }
+}
+
+// No third-party dependencies: MediaCodec, EGL/GLES2 and HttpURLConnection
+// are part of Android. VAP files follow Tencent's open format (vapc box), so
+// the licensed Vap Pro SDK could replace GiftPlayer later without new assets.

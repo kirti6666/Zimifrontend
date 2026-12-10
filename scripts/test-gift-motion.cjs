@@ -208,9 +208,11 @@ async function checkTransparentGift(page, label) {
     const callGift={...gift,senderId:'you',senderName:'You',callId};
     await receive('gift.received',{...callGift,id:'slow-call-gift',durationMs:500,mediaUrl:'https://gift-motion.fixture.test/slow.svg'});
     await slowRequested;
-    await stage(page).waitFor({state:'visible'});
-    assert.equal(await stage(page).getAttribute('data-state'),'loading','The cold motion surface is visible before its response arrives');
-    assert.equal(await stage(page).getAttribute('data-started-at'),null,'Poster visibility leaves the motion clock stopped');
+    await stage(page).waitFor({state:'attached'});
+    assert.equal(await stage(page).getAttribute('data-state'),'loading');
+    assert.equal(await stage(page).isVisible(),false,'The cold motion surface stays hidden until its first frame is ready');
+    assert.equal(await stage(page).locator('[data-gift-loading]').count(),0,'Loading feedback never covers the call');
+    assert.equal(await stage(page).getAttribute('data-started-at'),null,'Preparation leaves the motion clock stopped');
     await page.waitForTimeout(650);
     assert.equal(await page.evaluate(()=>Room.giftMotion),null,'A slow artwork load does not start or exhaust its display clock');
     releaseSlow();await playing(page,'slow-call-gift');

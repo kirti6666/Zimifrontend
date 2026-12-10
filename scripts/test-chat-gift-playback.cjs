@@ -6,11 +6,12 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const {playOnceBytes}=require('./gift-animation-fixtures.cjs');
 const root = path.resolve(__dirname, '..');
 const out = path.join(root, 'artifacts', 'chat-gift-playback');
 const artPath = process.env.CHAT_GIFT_ART_PATH || (fs.existsSync(path.resolve(root, '..', 'Gifts', 'Rose_buqa.webp')) ? path.resolve(root, '..', 'Gifts', 'Rose_buqa.webp') : path.join(out, 'rose-original.webp'));
 const actualArt = fs.existsSync(artPath) ? fs.readFileSync(artPath) : null;
-const actualArtHash = actualArt ? createHash('sha256').update(actualArt).digest('hex') : null;
+const actualArtHash = actualArt ? createHash('sha256').update(playOnceBytes(actualArt)).digest('hex') : null;
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1sAAAAASUVORK5CYII=', 'base64');
 const id = value => Number(value).toString(16).padStart(24, '0');
 const at = value => new Date(Date.now() - 60000 + value * 100).toISOString();
@@ -37,7 +38,7 @@ const incoming = (message, peer = host) => ({ ...message, mine: false, from: pee
 const history = Array.from({ length: 32 }, (_, index) => ({ id: id(500 + index), sequence: index + 1, mine: index % 2 === 0, text: `Conversation ${index + 1}. Keep this message readable while people exchange gifts.`, createdAt: at(index) }));
 
 async function makePage(browser, errors, messages = history, account = member, peer = host) {
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: 'no-preference' });
   page.setDefaultTimeout(10000);
   page.on('pageerror', error => errors.push(error.message));
   page._giftFetches = [];
@@ -146,7 +147,7 @@ async function assertComposer(page, before) {
     await expectPlaying(page, 2);
     const firstUrl = await stage(page).locator('img').getAttribute('src');
     const blobProof = await stage(page).locator('img').evaluate(async image => { const bytes=await (await fetch(image.src)).arrayBuffer(); const digest=await crypto.subtle.digest('SHA-256',bytes); return {bytes:bytes.byteLength,sha256:[...new Uint8Array(digest)].map(n=>n.toString(16).padStart(2,'0')).join('')}; });
-    if(actualArt){assert.equal(blobProof.bytes,actualArt.length);assert.equal(blobProof.sha256,actualArtHash,'Fresh animation Blob preserves every original file byte');}
+    if(actualArt){assert.equal(blobProof.bytes,actualArt.length);assert.equal(blobProof.sha256,actualArtHash,'Fresh animation Blob preserves every original frame with only loop/timing metadata retimed');}
     await stage(page).locator('img').evaluate(image => { window.__playingImage = image; });
     await receive(page, 'gift.sent', ack(sent));
     await receive(page, 'chat.updated', { with: host.id, message: sent });
@@ -199,8 +200,9 @@ async function assertComposer(page, before) {
     });
     const delayed=receipt(14);delayed.gift.mediaUrl=slowUrl;delayed.gift.durationMs=500;
     await receive(page,'gift.sent',ack(delayed));await slowRequested;
-    await stage(page).waitFor({state:'visible'});
-    assert.equal(await stage(page).getAttribute('data-started-at'),null,'A cold remote original has a visible surface without spending motion time before load');
+    await stage(page).waitFor({state:'attached'});
+    assert.equal(await stage(page).isVisible(),false,'A cold remote original does not show a fullscreen loading surface');
+    assert.equal(await stage(page).getAttribute('data-started-at'),null,'Preparation does not spend motion time before load');
     await page.waitForTimeout(650);
     assert.equal(await stage(page).getAttribute('data-state'),'loading','The slow asset retains its pending transfer instead of timing out its display');
     releaseSlow();await expectPlaying(page,14,slowUrl);
@@ -373,7 +375,8 @@ async function assertComposer(page, before) {
     assert.deepEqual(await signedPage.evaluate(({motion,cover})=>[giftMotionUrl('Signed original',motion),giftStillResource('Signed original',motion,cover)],{motion:signedMotion,cover:signedCover}),[signedMotion,signedCover],'Programmatic artwork helpers preserve both query parameters without HTML escaping');
     const signedReceipt=receipt(41);Object.assign(signedReceipt.gift,{mediaUrl:signedMotion,coverUrl:signedCover,durationMs:500});
     await receive(signedPage,'gift.sent',ack(signedReceipt));await signedRequested;
-    assert.equal(await stage(signedPage).evaluate(node=>getComputedStyle(node).backgroundImage),'url("'+signedCover+'")','Cold playback uses the exact supplied static cover URL as its background');
+    assert.equal(await stage(signedPage).evaluate(node=>getComputedStyle(node).backgroundImage),'none','Cold playback does not enlarge its supplied cover into a fullscreen poster');
+    assert.equal(await stage(signedPage).isVisible(),false,'Only listed artwork is visible while the signed original loads');
     assert.equal(await signedPage.locator(`#zc-m-${signedReceipt.id} .zc-gift-icon img`).getAttribute('src'),signedCover,'The persisted receipt decodes its HTML cover attribute to the same exact URL');
     assert.equal(await stage(signedPage).getAttribute('data-state'),'loading');
     releaseSigned();await expectPlaying(signedPage,41,signedMotion);

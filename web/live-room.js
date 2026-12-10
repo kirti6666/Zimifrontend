@@ -49,7 +49,7 @@ function zrGiftBanner(){const gift=Room.gift;if(!gift)return '';const media=gift
 function zrGiftCelebration(){return ''}
 let zrGiftForeground=true;
 const CallGiftPlayback=window.ZimiGiftPlayback.create({
-  id:'zr-gift-playback',className:'zr-gift-celebration',artClass:'zr-gift-stage-art',
+  id:'zr-gift-playback',className:'zr-gift-celebration',artClass:'zr-gift-stage-art',context:'call',
   available:item=>zrGiftForeground&&!document.hidden&&(zrIsCall()||S.v==='live')&&item.key===Room.key&&item.key===(S.v==='live'?Home.stream?.id:S.callId||'preview-call'),
   obstructed:()=>!!(Home.giftTo||Room.sheet||document.querySelector('.zr-sheet-backdrop,.zr-options-backdrop,.zh-sheet-backdrop,dialog[open]')),
   bounds:()=>document.querySelector('.zr-room')?.getBoundingClientRect(),
@@ -149,7 +149,7 @@ function zrSenderGiftRail(){
     if(!DEMO&&contentPending('catalog'))return `<div class="zr-gift-rail hs-gift-loading hs-rail-loading" role="status" aria-label="Loading call gifts" aria-busy="true">${Array.from({length:6},()=>`<span aria-hidden="true">${skeletonLine('30px',30)}${skeletonLine('36px',8)}</span>`).join('')}</div>`;
     return !DEMO&&ContentLoading.catalog.error?`<div class="zr-gift-rail hs-empty" role="alert"><span>Gifts are unavailable right now.</span><button type="button" onclick="contentRetry('catalog')" aria-label="Retry call gifts">Retry</button></div>`:'';
   }
-  return `<div class="zr-gift-rail hs-gift-rail" role="group" aria-label="Send gifts" data-lenis-prevent>${gifts.map(gift=>{const artwork=giftStillUrl(gift.name,gift.mediaUrl,gift.coverUrl);return `<button type="button" aria-label="Choose ${esc(gift.name)}, ${giftPriceLabel(gift)}" onclick="zrChooseCallGift('${domId(gift.id)}')" ${Home.giftBusy?'disabled':''}><span class="hs-gift-art">${artwork?`<img src="${artwork}" alt="" loading="lazy" decoding="async">`:esc(gift.emoji||'🎁')}</span><small>${giftPriceMarkup(gift,9)}</small></button>`}).join('')}</div>`;
+  return `<div class="zr-gift-rail hs-gift-rail" role="group" aria-label="Send gifts" data-lenis-prevent>${gifts.map(gift=>{const artwork=giftStillUrl(gift.name,gift.mediaUrl,gift.coverUrl);return `<button type="button" aria-label="Choose ${esc(gift.name)}, ${giftPriceLabel(gift)}" onclick="zrChooseCallGift('${domId(gift.id)}')" ${Home.giftBusy?'disabled':''}><span class="hs-gift-art">${artwork?`<img src="${artwork}" alt="" loading="lazy" decoding="async">`:esc(gift.emoji||'🎁')}${window.ZimiGiftPlayback?.loadingIndicator(giftMotionUrl(gift.name,gift.mediaUrl))||''}</span><small>${giftPriceMarkup(gift,9)}</small></button>`}).join('')}</div>`;
 }
 function zrChooseCallGift(id){if(!zrIsCall()||zrIsHost()||Home.giftBusy)return;const host=zrPerson();if(host)homeGifts(host.id,id)}
 function zrCallChat(){Room.chatOpen=!Room.chatOpen;r();if(Room.chatOpen)document.getElementById('rmsg')?.focus();else document.querySelector('.zr-call-chat-toggle')?.focus({preventScroll:true})}

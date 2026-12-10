@@ -172,6 +172,7 @@ const page = (demo, hosted = false) =>
   read("web/aurora-runtime.js").replace("__BRAND_LOGO__", brandLogo) +
   "\n" + read("web/gift-stickers.js").replace(/__GIFT_STICKER_([a-z0-9-]+)__/g, giftSticker) +
   "\n" + read("web/gift-video.js") +
+  "\n" + read("web/gift-cache.js") +
   "\n" + read("web/gift-playback.js") +
   "\n" + read("web/host-access.js") +
   "\n" + read("web/loading.js") +

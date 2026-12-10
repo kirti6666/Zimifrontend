@@ -378,16 +378,40 @@ keeps it identical to the original Next.js version.
   play the same committed call-scoped gift; a newer committed call gift replaces
   the current animation on both screens. Wallets, earnings, counts and receipts
   remain server-confirmed; retries/acknowledgments never replay an animation.
+  Each gift animation plays exactly once (`playOnce` in `web/gift-playback.js`).
+  Gifts use 1.25x playback speed. WebP/GIF loop counts and frame delays are
+  rewritten for one complete faster play; pixel data is never re-encoded.
+  The retimed file timeline owns completion, including when catalog duration
+  differs. Cold animated images keep the full-screen layer hidden until their
+  bytes can be made single-play. Show a small loading ring over the matching
+  listed gift, including through redraws; never a full-screen loading poster.
+  An unreadable image-only host uses the still fallback.
+  `npm run test:gift-playback` includes `test-gift-play-once.cjs`.
   Use static uploaded `coverUrl` posters in lists and preserve
-  the original animation for playback; warm only selected/next artwork.
+  the original animation for playback; preload the authenticated catalog to
+  bounded disk caches in the background, yielding to active calls/playback.
   Admin-processed VP9-alpha `.webm` gifts play as transparent native videos in
   the shared playback portal, without a second chroma key or JS frame loop.
   Legacy `.mp4` gifts keep the WebGL chroma renderer. Both use the uploaded
   still cover under reduced motion or decode failure, preserve native framing
-  and full playback duration, and release their decoder/source on cleanup.
+  and the complete sequence at 1.25x, and release their decoder/source on cleanup.
   `npm run test:gift-video` includes real MP4 and VP9-alpha browser playback;
   its generated WebM fixture requires ffmpeg with libvpx-vp9 on PATH (or
   `FFMPEG_PATH`). Check decoded alpha and its composition over UI, not just tags.
+- Android builds with `modules/binzo-gift-player` play a catalog gift's optional
+  `media.animation` natively: Tencent VAP files (H.264 premultiplied colour plus
+  alpha and a `vapc` box), hardware decoder only, composited on a transparent
+  `TextureView` above the WebView and the call video (`src/gifts/`). The layer
+  never takes touches and exists only while a gift plays. `web/gift-playback.js`
+  keeps the queue, identity and timing and names gifts by catalog media URL; the
+  app plays only VAP files from the catalog it fetched itself, verified by size
+  and SHA-256 in a content-addressed cache (200 MiB default, catalog-sized up to
+  1 GiB). Reduced motion, iOS, older
+  builds, gifts without VAP, a cold download over 8 s and any failure before the
+  first frame keep the WebM/MP4/image playback above. Animations never affect
+  wallets, receipts or earnings. Run `npm run test:native-gifts`; on a phone,
+  `node scripts/test-native-gift-player.cjs <serial> [vap-dir]`. See
+  `docs/NATIVE_GIFTS.md`.
 - The gift picker follows the supplied dark reference in `web/gift-picker.css`:
   a rounded bottom sheet, purple/pink header glow, live pink balance/top-up pill,
   and four open columns of still artwork, names and gold prices. `.zg-reference`

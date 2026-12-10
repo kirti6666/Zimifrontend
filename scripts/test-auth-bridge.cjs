@@ -158,6 +158,8 @@ function harness(initialAppState = 'active', initialLink = null, liveStreaming =
       if (id === './src/native-media/camera-test') return { NATIVE_CAMERA_TEST: false, NativeCameraTest: 'NativeCameraTest' };
       if (id === './src/native-media/view') return { NATIVE_MEDIA_ENABLED: false, NativeMediaLayer: 'NativeMediaLayer' };
       if (id === './src/native-media/controller') return { createNativeMedia: () => { throw new Error('Native media should be disabled in shell-only tests'); } };
+      if (id === './src/gifts/view') return { NATIVE_GIFTS_ENABLED: !!overrides.giftPlayback, GiftAnimationLayer: 'GiftAnimationLayer' };
+      if (id === './src/gifts/controller') return { createGiftPlayback: () => overrides.giftPlayback };
       if (id.startsWith('.')) return load(path.relative(ROOT, path.resolve(path.dirname(filename), `${id}.ts`)));
       throw new Error(`Unexpected import ${id}`);
     };
@@ -1384,6 +1386,18 @@ test('closing the bridge removes session observers and prevents pending UI deliv
   assert.equal(h.posts.length, 0);
   h.bridge.handle(sendMessage());
   assert.equal(h.count('sendOtp'), 1);
+});
+
+test('gift background warmup follows initial app visibility and subsequent foreground changes', () => {
+  const h = harness('background'), events = [];
+  h.overrides.giftPlayback = { event: message => events.push(message.type), stop() {}, close() {}, catalog() {}, handle() {}, viewEvent() {} };
+  h.load('App.tsx').AppContent();
+  assert.ok(events.includes('app.background'), 'A background-mounted shell must pause the gift scheduler immediately');
+  for (const listener of [...h.activities]) listener('active');
+  assert.ok(events.includes('app.foreground'));
+  for (const listener of [...h.activities]) listener('inactive');
+  assert.equal(events.at(-1), 'app.background');
+  h.effects.forEach(cleanup => cleanup?.()); h.bridge.close();
 });
 
 test('the native update gate owns one root launch layer across policy and content startup', () => {
