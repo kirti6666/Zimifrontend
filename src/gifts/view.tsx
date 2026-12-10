@@ -2,7 +2,7 @@ import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { BinzoGiftView, giftPlayerAvailable, type GiftViewEvent } from "../../modules/binzo-gift-player";
 import type { GiftLayerState } from "./controller";
-import type { GiftRect } from "./protocol";
+import { GIFT_PLAYBACK_RATE, type GiftRect } from "./protocol";
 
 // Android builds with the native player; iOS and older builds keep web playback.
 export const NATIVE_GIFTS_ENABLED = giftPlayerAvailable && !!BinzoGiftView;
@@ -27,7 +27,7 @@ export function GiftAnimationLayer({ state, onEvent }: { state: GiftLayerState |
   const frame = state ? giftFrame(state, width) : null;
   return <View pointerEvents="none" style={StyleSheet.absoluteFill} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
     onLayout={event => setWidth(event.nativeEvent.layout.width)}>
-    {state && frame ? <NativeView pointerEvents="none" source={{ playId: state.playId, path: state.path, sha256: state.sha256 }}
+    {state && frame ? <NativeView pointerEvents="none" source={{ playId: state.playId, path: state.path, sha256: state.sha256, playbackRate: GIFT_PLAYBACK_RATE }}
       style={{ position: "absolute", left: frame.x, top: frame.y, width: frame.width, height: frame.height, opacity: state.hidden ? 0 : 1 }}
       onGiftEvent={event => onEvent(event.nativeEvent)} /> : null}
   </View>;

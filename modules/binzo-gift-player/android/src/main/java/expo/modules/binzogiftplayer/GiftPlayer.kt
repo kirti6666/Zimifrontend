@@ -24,6 +24,7 @@ import java.nio.FloatBuffer
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+import kotlin.math.ceil
 
 /** Plays one VAP file once into a transparent TextureView surface.
  *
@@ -59,8 +60,8 @@ class GiftPlayer(private val listener: Listener) {
       attribute vec4 aPosition;
       attribute vec4 aRgbCoord;
       attribute vec4 aAlphaCoord;
-      varying vec2 vRgb;
-      varying vec2 vAlpha;
+      varying GIFT_COORD_PRECISION vec2 vRgb;
+      varying GIFT_COORD_PRECISION vec2 vAlpha;
       void main() {
         gl_Position = aPosition;
         vRgb = (uTexMatrix * aRgbCoord).xy;
@@ -73,8 +74,8 @@ class GiftPlayer(private val listener: Listener) {
       precision mediump float;
       uniform samplerExternalOES uTexture;
       uniform vec2 uAlphaRange;
-      varying vec2 vRgb;
-      varying vec2 vAlpha;
+      varying GIFT_COORD_PRECISION vec2 vRgb;
+      varying GIFT_COORD_PRECISION vec2 vAlpha;
       void main() {
         vec3 colour = texture2D(uTexture, vRgb).rgb;
         float matte = texture2D(uTexture, vAlpha).g;
@@ -93,13 +94,15 @@ class GiftPlayer(private val listener: Listener) {
   /** Starts playback on its own thread; `surface` is the TextureView's SurfaceTexture.
    * A surface takes one producer at a time, so the thread first waits (off the
    * UI thread) for `after`, a stopped player on the same surface, to let go. */
-  fun start(surface: SurfaceTexture, file: File, layout: VapLayout, requestedAt: Long, after: GiftPlayer? = null) {
+  @JvmOverloads
+  fun start(surface: SurfaceTexture, file: File, layout: VapLayout, requestedAt: Long, after: GiftPlayer? = null, playbackRate: Float = 1f) {
     check(thread == null) { "A GiftPlayer plays once" }
+    val rate = if (playbackRate.isFinite()) playbackRate.coerceIn(0.5f, 2f) else 1f
     thread = Thread({
       Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY)
       after?.thread?.join(1500)
       if (stopRequested) return@Thread
-      try { play(surface, file, layout, requestedAt) }
+      try { play(surface, file, layout, requestedAt, rate) }
       catch (error: PlaybackException) { if (!stopRequested) listener.onError(error.code, error.message ?: error.code) }
       catch (error: Throwable) {
         Log.w(TAG, "playback failed", error)
@@ -114,7 +117,7 @@ class GiftPlayer(private val listener: Listener) {
     if (waitMs > 0) thread?.join(waitMs)
   }
 
-  private fun play(output: SurfaceTexture, file: File, layout: VapLayout, requestedAt: Long) {
+  private fun play(output: SurfaceTexture, file: File, layout: VapLayout, requestedAt: Long, playbackRate: Float) {
     val egl = Egl(output)
     var extractor: MediaExtractor? = null
     var codec: MediaCodec? = null
@@ -144,7 +147,7 @@ class GiftPlayer(private val listener: Listener) {
       val videoHeight = format.getInteger(MediaFormat.KEY_HEIGHT)
       if (videoWidth != layout.videoWidth || videoHeight != layout.videoHeight)
         throw PlaybackException("invalid-file", "Video size does not match its VAP layout")
-      val decoderName = GiftCapabilities.decoderFor(videoWidth, videoHeight, layout.fps)
+      val decoderName = GiftCapabilities.decoderFor(videoWidth, videoHeight, ceil(layout.fps * playbackRate).toInt())
         ?: throw PlaybackException("unsupported", "No hardware decoder for ${videoWidth}x$videoHeight")
       codec = MediaCodec.createByCodecName(decoderName).apply {
         configure(format, decoderSurface, null, 0)
@@ -152,9 +155,10 @@ class GiftPlayer(private val listener: Listener) {
       }
 
       val geometry = Geometry(layout)
+      val bindings = ShaderBindings(program, texture, geometry)
       val matrix = FloatArray(16)
       val info = MediaCodec.BufferInfo()
-      val frameIntervalNs = 1_000_000_000L / layout.fps.coerceIn(1, 60)
+      val frameIntervalNs = (1_000_000_000.0 / layout.fps.coerceIn(1, 60) / playbackRate).toLong()
       var inputDone = false
       var outputDone = false
       var clockStart = -1L
@@ -188,7 +192,7 @@ class GiftPlayer(private val listener: Listener) {
         }
         val now = System.nanoTime()
         if (clockStart < 0) { clockStart = now; firstPtsUs = info.presentationTimeUs }
-        val dueNs = clockStart + (info.presentationTimeUs - firstPtsUs) * 1000
+        val dueNs = clockStart + ((info.presentationTimeUs - firstPtsUs) * 1000.0 / playbackRate).toLong()
         val lateNs = now - dueNs
         if (rendered > 0 && lateNs > frameIntervalNs) {
           codec.releaseOutputBuffer(outputIndex, false)
@@ -207,13 +211,17 @@ class GiftPlayer(private val listener: Listener) {
           if (stopRequested) break
           decoderTexture.updateTexImage()
           decoderTexture.getTransformMatrix(matrix)
-          draw(egl, program, texture, matrix, geometry, layout)
+          draw(egl, bindings, matrix, layout)
           egl.swap()
           rendered++
-          lastDueNs = dueNs
+          // Decoder/driver setup can delay the first presentation. Start the
+          // animation's timeline when it is actually visible, so cold shader
+          // initialization does not immediately skip the following frames.
+          if (rendered == 1) clockStart = System.nanoTime()
+          lastDueNs = if (rendered == 1) clockStart else dueNs
           if (rendered == 1) listener.onStarted(mapOf(
             "firstFrameMs" to (SystemClock.elapsedRealtime() - requestedAt),
-            "decoder" to decoderName, "videoWidth" to videoWidth, "videoHeight" to videoHeight,
+            "decoder" to decoderName, "videoWidth" to videoWidth, "videoHeight" to videoHeight, "playbackRate" to playbackRate,
           ))
         }
         if (endOfStream) outputDone = true
@@ -224,7 +232,7 @@ class GiftPlayer(private val listener: Listener) {
         sleepUntil(lastDueNs + frameIntervalNs)
         egl.clear()
         val playedMs = (System.nanoTime() - clockStart) / 1_000_000
-        Log.i(TAG, "played ${layout.width}x${layout.height} frames=$rendered dropped=$dropped maxLateMs=$maxLateMs ms=$playedMs decoder=$decoderName")
+        Log.i(TAG, "played ${layout.width}x${layout.height} rate=$playbackRate frames=$rendered dropped=$dropped maxLateMs=$maxLateMs ms=$playedMs decoder=$decoderName")
         listener.onEnded(mapOf("frames" to rendered, "dropped" to dropped, "playedMs" to playedMs, "maxLateMs" to maxLateMs))
       }
     } catch (error: PlaybackException) {
@@ -253,8 +261,10 @@ class GiftPlayer(private val listener: Listener) {
     }
   }
 
-  private fun draw(egl: Egl, program: Int, texture: Int, matrix: FloatArray, geometry: Geometry, layout: VapLayout) {
-    val (surfaceWidth, surfaceHeight) = egl.size()
+  private fun draw(egl: Egl, bindings: ShaderBindings, matrix: FloatArray, layout: VapLayout) {
+    egl.updateSize()
+    val surfaceWidth = egl.width
+    val surfaceHeight = egl.height
     GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight)
     GLES20.glClearColor(0f, 0f, 0f, 0f)
     GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
@@ -263,21 +273,30 @@ class GiftPlayer(private val listener: Listener) {
     val width = Math.round(layout.width * scale)
     val height = Math.round(layout.height * scale)
     GLES20.glViewport((surfaceWidth - width) / 2, (surfaceHeight - height) / 2, width, height)
-    GLES20.glDisable(GLES20.GL_BLEND)
-    GLES20.glUseProgram(program)
-    GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-    GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture)
-    GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uTexture"), 0)
-    GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uTexMatrix"), 1, false, matrix, 0)
-    GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "uAlphaRange"), ALPHA_LOW, ALPHA_HIGH)
-    for ((name, buffer) in listOf("aPosition" to geometry.position, "aRgbCoord" to geometry.rgb, "aAlphaCoord" to geometry.alpha)) {
-      val location = GLES20.glGetAttribLocation(program, name)
-      GLES20.glEnableVertexAttribArray(location)
-      buffer.position(0)
-      GLES20.glVertexAttribPointer(location, 2, GLES20.GL_FLOAT, false, 0, buffer)
-    }
+    GLES20.glUniformMatrix4fv(bindings.matrix, 1, false, matrix, 0)
     GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
     checkGl("draw")
+  }
+
+  /** This context belongs to one player. Resolve names and bind immutable
+   * geometry once, keeping allocations and driver lookups out of every frame. */
+  private class ShaderBindings(program: Int, texture: Int, geometry: Geometry) {
+    val matrix = GLES20.glGetUniformLocation(program, "uTexMatrix")
+
+    init {
+      GLES20.glDisable(GLES20.GL_BLEND)
+      GLES20.glUseProgram(program)
+      GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+      GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture)
+      GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uTexture"), 0)
+      GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "uAlphaRange"), ALPHA_LOW, ALPHA_HIGH)
+      for ((name, buffer) in listOf("aPosition" to geometry.position, "aRgbCoord" to geometry.rgb, "aAlphaCoord" to geometry.alpha)) {
+        val location = GLES20.glGetAttribLocation(program, name)
+        GLES20.glEnableVertexAttribArray(location)
+        buffer.position(0)
+        GLES20.glVertexAttribPointer(location, 2, GLES20.GL_FLOAT, false, 0, buffer)
+      }
+    }
   }
 
   /** Quad and texture coordinates. Texture space has its origin at the bottom
@@ -330,8 +349,16 @@ class GiftPlayer(private val listener: Listener) {
       }
       return shader
     }
-    val vertex = compile(GLES20.GL_VERTEX_SHADER, VERTEX_SHADER)
-    val fragment = compile(GLES20.GL_FRAGMENT_SHADER, FRAGMENT_SHADER)
+    // Packed colour + alpha can exceed 2048 texels. mediump coordinates can
+    // quantize neighbouring pixels there, losing fine petals and matte edges.
+    // GLES2 allows fragment highp to be absent, so use the same supported
+    // precision in both shaders and retain mediump on those older GPUs.
+    val precision = IntArray(1)
+    GLES20.glGetShaderPrecisionFormat(GLES20.GL_FRAGMENT_SHADER, GLES20.GL_HIGH_FLOAT, IntArray(2), 0, precision, 0)
+    val coordinatePrecision = if (precision[0] > 0) "highp" else "mediump"
+    val vertex = compile(GLES20.GL_VERTEX_SHADER, VERTEX_SHADER.replace("GIFT_COORD_PRECISION", coordinatePrecision))
+    val fragment = try { compile(GLES20.GL_FRAGMENT_SHADER, FRAGMENT_SHADER.replace("GIFT_COORD_PRECISION", coordinatePrecision)) }
+      catch (error: Throwable) { GLES20.glDeleteShader(vertex); throw error }
     val program = GLES20.glCreateProgram()
     GLES20.glAttachShader(program, vertex)
     GLES20.glAttachShader(program, fragment)
@@ -358,6 +385,11 @@ class GiftPlayer(private val listener: Listener) {
     private val display: EGLDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
     private val context: EGLContext
     private val surface: EGLSurface
+    private val sizeValue = IntArray(1)
+    var width = 0
+      private set
+    var height = 0
+      private set
 
     init {
       if (display == EGL14.EGL_NO_DISPLAY) throw PlaybackException("gl-error", "No EGL display")
@@ -385,12 +417,11 @@ class GiftPlayer(private val listener: Listener) {
       }
     }
 
-    fun size(): Pair<Int, Int> {
-      val value = IntArray(1)
-      EGL14.eglQuerySurface(display, surface, EGL14.EGL_WIDTH, value, 0)
-      val width = value[0]
-      EGL14.eglQuerySurface(display, surface, EGL14.EGL_HEIGHT, value, 0)
-      return width to value[0]
+    fun updateSize() {
+      EGL14.eglQuerySurface(display, surface, EGL14.EGL_WIDTH, sizeValue, 0)
+      width = sizeValue[0]
+      EGL14.eglQuerySurface(display, surface, EGL14.EGL_HEIGHT, sizeValue, 0)
+      height = sizeValue[0]
     }
 
     fun swap() {
@@ -398,7 +429,7 @@ class GiftPlayer(private val listener: Listener) {
     }
 
     fun clear() {
-      val (width, height) = size()
+      updateSize()
       GLES20.glViewport(0, 0, width, height)
       GLES20.glClearColor(0f, 0f, 0f, 0f)
       GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)

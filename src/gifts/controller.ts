@@ -1,5 +1,5 @@
 import {
-  cachedGiftAsset, ensureGiftAsset, giftCacheStats, giftCapabilities, giftNetworkMetered, giftVideoSupported, pruneGiftAssets,
+  cachedGiftAsset, cancelGiftAsset, ensureGiftAsset, giftCapabilities, giftVideoSupported, pruneGiftAssets,
   type GiftViewEvent,
 } from "../../modules/binzo-gift-player";
 import type { Catalog } from "../api/types";
@@ -8,6 +8,8 @@ import type {
   GiftAnimation, GiftAnimationVariant, GiftAppMessage, GiftPlaybackErrorCode, GiftRect, GiftViewport, GiftWebMessage,
 } from "./protocol";
 import { chooseGiftVariant, giftDeviceClass, type GiftDeviceClass } from "./quality";
+import { createGiftPreloader } from "./preload";
+import { GIFT_PLAYBACK_RATE } from "./protocol";
 
 /** What the native layer draws: one VAP file, placed in page coordinates. */
 export type GiftLayerState = {
@@ -23,6 +25,7 @@ export type GiftLayerState = {
 
 export type GiftPlaybackRecord = {
   quality: string;
+  playbackRate?: number;
   bytes: number;
   cached: boolean;
   firstFrameMs?: number;
@@ -41,8 +44,6 @@ export const GIFT_DOWNLOAD_WAIT_MS = 8000;
 export const GIFT_START_LIMIT_MS = 4000;
 /* Dropping more than this share of frames moves later gifts one quality down. */
 const DROP_DOWNGRADE_RATIO = 0.12;
-/* Background preloading keeps to part of the cache and to unmetered networks. */
-const PRELOAD_CACHE_SHARE = 0.6;
 const HISTORY = 30;
 
 type Active = {
@@ -70,17 +71,49 @@ const diagnosticCode = (code: GiftPlaybackErrorCode) => `GIFT_VAP_${code.toUpper
 export function createGiftPlayback(post: (message: GiftAppMessage) => void, show: (state: GiftLayerState | null) => void) {
   const animations = new Map<string, GiftAnimation>();
   const history: GiftPlaybackRecord[] = [];
+  const seenPlays = new Set<string>();
   let active: Active | null = null;
   let deviceClass: GiftDeviceClass | null = null;
   let downgrade = 0;
   let callActive = false;
-  let preloadQueue: GiftAnimationVariant[] = [];
-  let preloading = false;
+  const calls = new Set<string>();
+  let foreground = true;
+  let connected = true;
+  const preloader = createGiftPreloader();
+  let selected: { variant: GiftAnimationVariant } | null = null;
   let closed = false;
 
   const device = () => deviceClass ??= giftDeviceClass(giftCapabilities());
-  const supported = (variant: GiftAnimationVariant) => giftVideoSupported(variant.videoWidth, variant.videoHeight, variant.fps);
+  const supported = (variant: GiftAnimationVariant) => giftVideoSupported(variant.videoWidth, variant.videoHeight, Math.ceil(variant.fps * GIFT_PLAYBACK_RATE));
   const variantFor = (animation: GiftAnimation, inCall: boolean) => chooseGiftVariant(animation, device(), { inCall, downgrade, supported });
+  const syncPreload = () => preloader.pause(!foreground || !connected || callActive || !!active, active?.variant.sha256);
+
+  function cancelSelected(keepHash?: string) {
+    const previous = selected;
+    selected = null;
+    if (!previous) return;
+    const hash = previous.variant.sha256;
+    // Native cancellation is hash-wide. A shared catalog transfer or current
+    // play still owns this download even when selection moves elsewhere.
+    if (hash !== keepHash && hash !== active?.variant.sha256 && hash !== preloader.activeHash()) cancelGiftAsset(hash);
+  }
+
+  function preloadSelected(variant: GiftAnimationVariant | undefined) {
+    if (!foreground || !connected || !variant) { cancelSelected(); return; }
+    if (selected?.variant.sha256 === variant.sha256) return;
+    cancelSelected(variant.sha256);
+    if (active?.variant.sha256 === variant.sha256 || cachedGiftAsset(variant.sha256, variant.bytes)) return;
+    const job = { variant };
+    selected = job;
+    void ensureGiftAsset(variant.url, variant.sha256, variant.bytes).catch(() => undefined).finally(() => {
+      if (selected === job) selected = null;
+    });
+  }
+  function lowerQuality() {
+    if (downgrade >= 2) return;
+    downgrade++;
+    schedulePreload();
+  }
 
   function record(entry: GiftPlaybackRecord) {
     history.push(entry);
@@ -100,6 +133,7 @@ export function createGiftPlayback(post: (message: GiftAppMessage) => void, show
     if (active !== play) return;
     active = null;
     show(null);
+    syncPreload();
   }
 
   function fail(play: Active, code: GiftPlaybackErrorCode, report = true) {
@@ -107,7 +141,7 @@ export function createGiftPlayback(post: (message: GiftAppMessage) => void, show
     end(play);
     play.record.error = code;
     if (report) reportDiagnostic({ category: "media", severity: "warning", code: diagnosticCode(code), action: "gift.play" });
-    if (["decoder-error", "decoder-stalled", "gl-error", "no-frames"].includes(code)) downgrade = Math.min(2, downgrade + 1);
+    if (["decoder-error", "decoder-stalled", "gl-error", "no-frames"].includes(code)) lowerQuality();
     post({ type: "gift.playback", data: { playId: play.playId, type: "error", code, started: play.started } });
   }
 
@@ -120,23 +154,34 @@ export function createGiftPlayback(post: (message: GiftAppMessage) => void, show
   }
 
   function play(data: Extract<GiftWebMessage, { type: "gift.play" }>["data"]) {
+    // Repeated bridge delivery, layout or late callbacks must not restart a
+    // gift that is already loading/playing or has finished in this document.
+    if (seenPlays.has(data.playId)) return;
+    seenPlays.add(data.playId);
+    if (seenPlays.size > 500) seenPlays.delete(seenPlays.values().next().value!);
     if (active) end(active);
     const reply = (code: GiftPlaybackErrorCode) => post({ type: "gift.playback", data: { playId: data.playId, type: "error", code, started: false } });
     const animation = animations.get(data.mediaUrl);
-    if (!animation) { reply("no-animation"); return; }
+    if (!animation) { cancelSelected(); reply("no-animation"); return; }
     const variant = variantFor(animation, data.context === "call");
     if (!variant) {
+      cancelSelected();
       record({ quality: "none", bytes: 0, cached: false, error: "unsupported" });
       reply("unsupported");
       return;
     }
-    const path = cachedGiftAsset(variant.sha256);
+    if (!foreground) { cancelSelected(); reply("busy"); return; }
+    // The committed gift takes priority over speculative picker selections.
+    // Keep a matching in-flight file: ensureGiftAsset will join that request.
+    cancelSelected(variant.sha256);
+    const path = cachedGiftAsset(variant.sha256, variant.bytes);
     const current: Active = {
       playId: data.playId, animation, variant, layout: { rect: data.rect, viewport: data.viewport, hidden: data.hidden },
       receivedAt: Date.now(), cached: !!path, path: null, started: false, timer: null,
       record: record({ quality: variant.quality, bytes: variant.bytes, cached: !!path }),
     };
     active = current;
+    syncPreload();
     if (path) { present(current, path); return; }
     current.timer = setTimeout(() => fail(current, "download-timeout", false), GIFT_DOWNLOAD_WAIT_MS);
     ensureGiftAsset(variant.url, variant.sha256, variant.bytes).then(
@@ -149,48 +194,44 @@ export function createGiftPlayback(post: (message: GiftAppMessage) => void, show
     const current = active;
     if (!current || event.playId !== current.playId) return;
     if (event.type === "started") {
+      if (current.started) return;
       current.started = true;
       clearTimer(current);
+      // Older installed modules do not report the speed and still play at 1x.
+      const playbackRate = typeof event.playbackRate === "number" && Number.isFinite(event.playbackRate) && event.playbackRate >= 1 && event.playbackRate <= 2 ? event.playbackRate : 1;
+      const durationMs = Math.ceil(current.variant.durationMs / playbackRate);
       // The native player ends on the decoder's last frame; this only covers a stall.
-      current.timer = setTimeout(() => fail(current, "decoder-stalled"), current.variant.durationMs + 5000);
+      current.timer = setTimeout(() => fail(current, "decoder-stalled"), durationMs + 5000);
       const firstFrameMs = Date.now() - current.receivedAt;
-      Object.assign(current.record, { firstFrameMs, decoder: event.decoder });
-      post({ type: "gift.playback", data: { playId: current.playId, type: "started", quality: current.variant.quality, firstFrameMs, durationMs: current.variant.durationMs } });
+      Object.assign(current.record, { firstFrameMs, decoder: event.decoder, playbackRate });
+      post({ type: "gift.playback", data: { playId: current.playId, type: "started", quality: current.variant.quality, firstFrameMs, durationMs } });
     } else if (event.type === "ended") {
       end(current);
       Object.assign(current.record, { frames: event.frames, dropped: event.dropped, playedMs: event.playedMs, maxLateMs: event.maxLateMs });
       if (event.frames > 0 && event.dropped / (event.frames + event.dropped) > DROP_DOWNGRADE_RATIO) {
-        downgrade = Math.min(2, downgrade + 1);
+        lowerQuality();
         reportDiagnostic({ category: "media", severity: "warning", code: "GIFT_VAP_FRAMES_DROPPED", action: "gift.play" });
       }
       post({ type: "gift.playback", data: { playId: current.playId, type: "ended", frames: event.frames, dropped: event.dropped, playedMs: event.playedMs } });
     } else {
+      // Surface teardown may outrun delivery of its posted first-frame event.
+      // Once native displayed pixels, an error must finish, never replay a fallback.
+      if (event.started) current.started = true;
       fail(current, nativeCode(event.code));
     }
   }
 
-  function preloadNext() {
-    if (preloading || closed || callActive) return;
-    const variant = preloadQueue.shift();
-    if (!variant) return;
-    if (cachedGiftAsset(variant.sha256)) { preloadNext(); return; }
-    preloading = true;
-    ensureGiftAsset(variant.url, variant.sha256, variant.bytes).catch(() => undefined).finally(() => { preloading = false; preloadNext(); });
-  }
-
-  /** Background preload: one file at a time, on unmetered networks, never during calls. */
+  /** Prepare every gift's call size first, then its sharper chat size if different. */
   function schedulePreload() {
-    preloadQueue = [];
-    if (giftNetworkMetered()) return;
-    const limit = (giftCacheStats()?.limitBytes ?? 200 * 1024 * 1024) * PRELOAD_CACHE_SHARE;
-    let budget = 0;
-    for (const animation of animations.values()) {
-      const variant = variantFor(animation, true);
-      if (!variant || budget + variant.bytes > limit) continue;
-      budget += variant.bytes;
-      preloadQueue.push(variant);
+    const variants: GiftAnimationVariant[] = [];
+    for (const inCall of [true, false]) {
+      for (const animation of animations.values()) {
+        const variant = variantFor(animation, inCall);
+        if (variant) variants.push(variant);
+      }
     }
-    preloadNext();
+    preloader.catalog(variants);
+    syncPreload();
   }
 
   return {
@@ -209,7 +250,7 @@ export function createGiftPlayback(post: (message: GiftAppMessage) => void, show
         case "gift.preload": {
           const animation = animations.get(message.data.mediaUrl);
           const variant = animation && variantFor(animation, true);
-          if (variant && !cachedGiftAsset(variant.sha256)) ensureGiftAsset(variant.url, variant.sha256, variant.bytes).catch(() => undefined);
+          preloadSelected(variant || undefined);
           break;
         }
       }
@@ -217,6 +258,7 @@ export function createGiftPlayback(post: (message: GiftAppMessage) => void, show
     viewEvent,
     /** The app's own catalog: the only source of playable VAP files. */
     catalog(catalog: Catalog) {
+      if (closed) return;
       animations.clear();
       const keep: string[] = [];
       for (const gift of catalog.gifts) {
@@ -227,16 +269,36 @@ export function createGiftPlayback(post: (message: GiftAppMessage) => void, show
       void pruneGiftAssets(keep).catch(() => undefined);
       schedulePreload();
     },
-    /** Server events: background downloads pause while a call is connected. */
-    event(message: { type: string }) {
-      if (message.type === "call.connected" || message.type === "verify.connected") callActive = true;
-      else if (["call.ended", "verify.ended", "call.failed"].includes(message.type)) { callActive = false; preloadNext(); }
+    /** Catalog downloads yield to calls, app switching and authentication changes. */
+    event(message: { type: string; data?: unknown }) {
+      if (closed) return;
+      const data = message.data as { callId?: string; connected?: boolean } | undefined;
+      const callId = typeof data?.callId === "string" ? data.callId : "pending";
+      if (["call.connected", "verify.connected", "call.created"].includes(message.type)) calls.add(callId);
+      else if (["call.ended", "verify.ended", "call.failed", "verify.error"].includes(message.type)) calls.delete(callId);
+      else if (message.type === "app.background") { foreground = false; cancelSelected(); if (active) end(active); }
+      else if (message.type === "app.foreground") { foreground = true; preloader.resume(); }
+      else if (message.type === "connection.status" && typeof data?.connected === "boolean") {
+        const recovered = !connected && data.connected;
+        connected = data.connected;
+        if (!connected) cancelSelected();
+        if (recovered) preloader.resume();
+      }
+      else if (["session.none", "session.expired", "session.restoring"].includes(message.type)) {
+        cancelSelected();
+        animations.clear(); calls.clear();
+        preloader.catalog([]);
+        if (active) end(active);
+      }
+      callActive = calls.size > 0;
+      syncPreload();
     },
     /** Page reloads, backgrounding and sign-out stop the current animation. */
-    stop() { if (active) end(active); },
-    close() { closed = true; preloadQueue = []; if (active) end(active); },
+    stop() { cancelSelected(); if (active) end(active); },
+    close() { closed = true; cancelSelected(); preloader.close(); if (active) end(active); },
     /** Recent plays (quality, timing, drops) for diagnostics screens and tests. */
     history: () => history.map(entry => ({ ...entry })),
+    preloadStatus: preloader.status,
   };
 }
 

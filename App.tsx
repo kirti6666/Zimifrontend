@@ -159,8 +159,8 @@ export function AppContent({priorityIncoming=false,startupCovered=false,onStartu
   const bridgeRef = useRef<ReturnType<typeof createBridge> | null>(null);
   const nativeMedia = useMemo(() => NATIVE_MEDIA_ENABLED ? createNativeMedia(message => {
     if (message.type === "rtc.signal" || message.type === "call.end") bridgeRef.current?.handle(message as WebMessage);
-    else postToWeb(webRef, message as AppMessage);
-  }, next => setNativeState(previous => previous?.local === next.local && previous?.remote === next.remote && previous?.hasVideo === next.hasVideo && previous?.remoteVideo === next.remoteVideo && previous?.camera === next.camera && previous?.facing === next.facing ? previous : next)) : null, []);
+    else { gifts?.event(message); postToWeb(webRef, message as AppMessage); }
+  }, next => setNativeState(previous => previous?.local === next.local && previous?.remote === next.remote && previous?.hasVideo === next.hasVideo && previous?.remoteVideo === next.remoteVideo && previous?.camera === next.camera && previous?.facing === next.facing ? previous : next)) : null, [gifts]);
 
   // Everything the screens ask of the server goes through src/bridge.ts.
   const incomingEvent = useRef(onIncomingEvent); incomingEvent.current=onIncomingEvent;
@@ -228,8 +228,10 @@ export function AppContent({priorityIncoming=false,startupCovered=false,onStartu
   useEffect(() => {
     // Native app switching can precede WebView visibility changes. Give voice
     // capture/playback an explicit cleanup signal when the app loses focus.
+    if (AppState.currentState === "background" || AppState.currentState === "inactive") gifts?.event({ type: "app.background" });
     const subscription = AppState.addEventListener("change", state => {
-      if (state !== "active") { gifts?.stop(); postToWeb(webRef, { type: "app.background", data: {} }); }
+      gifts?.event({ type: state === "active" ? "app.foreground" : "app.background" });
+      if (state !== "active") { postToWeb(webRef, { type: "app.background", data: {} }); }
       else { nativeMedia?.event({ type: "app.foreground", data: {} }); postToWeb(webRef, { type: "app.foreground", data: {} }); }
     });
     return () => subscription.remove();

@@ -379,18 +379,22 @@ keeps it identical to the original Next.js version.
   the current animation on both screens. Wallets, earnings, counts and receipts
   remain server-confirmed; retries/acknowledgments never replay an animation.
   Each gift animation plays exactly once (`playOnce` in `web/gift-playback.js`).
-  Cached WebP/GIF originals play with only their loop field rewritten to one
-  play; frames are never re-encoded. A gift without `durationMs` uses its file's
-  own timeline. A streaming original is playing from its first painted frame;
-  it ends one timeline later, or when late frames finish downloading, never with
-  a second cycle. `npm run test:gift-playback` includes `test-gift-play-once.cjs`.
+  Gifts use 1.25x playback speed. WebP/GIF loop counts and frame delays are
+  rewritten for one complete faster play; pixel data is never re-encoded.
+  The retimed file timeline owns completion, including when catalog duration
+  differs. Cold animated images keep the full-screen layer hidden until their
+  bytes can be made single-play. Show a small loading ring over the matching
+  listed gift, including through redraws; never a full-screen loading poster.
+  An unreadable image-only host uses the still fallback.
+  `npm run test:gift-playback` includes `test-gift-play-once.cjs`.
   Use static uploaded `coverUrl` posters in lists and preserve
-  the original animation for playback; warm only selected/next artwork.
+  the original animation for playback; preload the authenticated catalog to
+  bounded disk caches in the background, yielding to active calls/playback.
   Admin-processed VP9-alpha `.webm` gifts play as transparent native videos in
   the shared playback portal, without a second chroma key or JS frame loop.
   Legacy `.mp4` gifts keep the WebGL chroma renderer. Both use the uploaded
   still cover under reduced motion or decode failure, preserve native framing
-  and full playback duration, and release their decoder/source on cleanup.
+  and the complete sequence at 1.25x, and release their decoder/source on cleanup.
   `npm run test:gift-video` includes real MP4 and VP9-alpha browser playback;
   its generated WebM fixture requires ffmpeg with libvpx-vp9 on PATH (or
   `FFMPEG_PATH`). Check decoded alpha and its composition over UI, not just tags.
@@ -401,7 +405,8 @@ keeps it identical to the original Next.js version.
   never takes touches and exists only while a gift plays. `web/gift-playback.js`
   keeps the queue, identity and timing and names gifts by catalog media URL; the
   app plays only VAP files from the catalog it fetched itself, verified by size
-  and SHA-256 in a 200 MB content-addressed cache. Reduced motion, iOS, older
+  and SHA-256 in a content-addressed cache (200 MiB default, catalog-sized up to
+  1 GiB). Reduced motion, iOS, older
   builds, gifts without VAP, a cold download over 8 s and any failure before the
   first frame keep the WebM/MP4/image playback above. Animations never affect
   wallets, receipts or earnings. Run `npm run test:native-gifts`; on a phone,

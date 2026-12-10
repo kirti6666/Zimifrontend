@@ -6289,9 +6289,13 @@ html:root :is(#zc-gift-playback,#zr-gift-playback)::before,html:root :is(#zc-gif
 html:root #zc-gift-playback{padding:0}
 html:root :is(#zc-gift-playback>.zc-gift-playback-art,#zr-gift-playback .zr-gift-stage-art>:is(img,canvas,video)){display:block;width:100%;height:100%;min-width:0;min-height:0;max-width:none;max-height:none;object-fit:contain;object-position:center;pointer-events:none!important;background:transparent!important;border:0!important;border-radius:0!important;box-shadow:none!important;filter:none!important;animation:none!important;opacity:1}
 html:root #zr-gift-playback .zr-gift-stage-art>span{font-size:clamp(100px,40vmin,240px);line-height:1}
-/* A small loading ring replaces playback text without covering the conversation. */
-.zg-playback-loading{position:absolute;display:grid;place-items:center;width:44px;height:44px;color:var(--accent-ink);pointer-events:none}
-.zg-loading-spinner{display:block;width:36px;height:36px;animation:zg-loading-spin .85s linear infinite}
+/* Keep preparation out of the full-screen layer; only ready artwork appears. */
+.zg-playback-portal[data-state="loading"]{visibility:hidden!important}
+/* The small ring stays over the listed artwork through screen redraws. */
+html:root :is(.zg-art,.zc-quick-gift-art,.hs-gift-art){position:relative}
+.zg-gift-loading{position:absolute;top:0;right:0;z-index:1;display:grid;place-items:center;width:24px;height:24px;color:var(--accent-ink);background:var(--canvas);border-radius:50%;pointer-events:none}
+.zg-gift-loading[hidden]{display:none!important}
+.zg-loading-spinner{display:block;width:18px;height:18px;animation:zg-loading-spin .85s linear infinite}
 .zg-loading-spinner>circle:first-child{stroke:color-mix(in srgb,var(--ink) 20%,var(--canvas))}
 .zg-loading-spinner>circle:last-child{stroke:currentColor}
 @keyframes zg-loading-spin{to{transform:rotate(360deg)}}
@@ -6412,7 +6416,7 @@ html video[data-zimi-native-video] { color: transparent; object-fit: contain !im
 <!-- Loaded as a classic script so its inline onclick handlers keep resolving globals. -->
 <script>
 window.ZIMI_DEMO = false;
-window.ZIMI_APP_VERSION = "1.3.6";
+window.ZIMI_APP_VERSION = "1.3.7-test";
 //---------------------------------------------------------------------
 //
 // QR Code Generator for JavaScript
@@ -11804,12 +11808,208 @@ function createGiftVideoRenderer(canvas,video){
   }catch(error){destroy();throw error}
 }
 
+/* Persist original gift files without keeping the catalog's decoded frames or
+   Blobs in memory. Native VAP copies have their own verified disk cache. */
+window.ZimiGiftCache=(()=>{
+  const name='binzo-gift-originals-v1',limit=200*1024*1024,fileLimit=64*1024*1024;
+  const indexUrl=(()=>{try{return new URL('/__binzo_gift_cache_index__',location.href).href}catch{return ''}})();
+  const entries=new Map(),pending=new Map(),held=new Map(),calls=new Set(),failed=new Set();
+  let cachePromise=null,serial=Promise.resolve(),catalog=new Set(),queue=[],running=null,timer=null,foreground=true,connected=true,generation=0;
+  const key=media=>{try{const url=new URL(media);if(!['https:','http:'].includes(url.protocol))return '';url.hash='';return url.href}catch{return ''}};
+  function fetchUrl(media){const url=new URL(media);if(!url.search)url.searchParams.set('binzoGiftCache','2');return url.href}
+  function abortError(){return new DOMException('Gift preload cancelled','AbortError')}
+  function locked(work){const result=serial.then(work);serial=result.catch(()=>{});return result}
+  async function open(){
+    if(!cachePromise)cachePromise=(async()=>{
+      if(!indexUrl||!window.isSecureContext||!window.caches||!['https:','http:'].includes(location.protocol))return null;
+      const cache=await caches.open(name),saved=await cache.match(indexUrl);
+      let history={};try{history=saved?await saved.json():{}}catch{}
+      for(const request of await cache.keys()){
+        if(request.url===indexUrl)continue;
+        const response=await cache.match(request),bytes=Number(response?.headers.get('x-binzo-gift-bytes'));
+        if(!bytes||bytes>fileLimit){await cache.delete(request);continue}
+        entries.set(request.url,{bytes,used:Number(history[request.url])||0});
+      }
+      return cache;
+    })().catch(()=>null);
+    return cachePromise;
+  }
+  async function saveIndex(cache){
+    await cache.put(indexUrl,new Response(JSON.stringify(Object.fromEntries([...entries].map(([url,entry])=>[url,entry.used]))),{headers:{'content-type':'application/json'}}));
+  }
+  async function read(media){
+    const url=key(media),cache=url&&await open();if(!cache)return null;
+    try{
+      const response=await cache.match(url);if(!response){entries.delete(url);return null}
+      const blob=await response.blob(),entry=entries.get(url);
+      if(!blob.size||blob.size>fileLimit||entry&&entry.bytes!==blob.size){await locked(async()=>{entries.delete(url);await cache.delete(url);await saveIndex(cache)});return null}
+      entries.set(url,{bytes:blob.size,used:Date.now()});
+      void locked(()=>saveIndex(cache)).catch(()=>{});
+      return blob;
+    }catch{return null}
+  }
+  async function store(media,blob,background=false){
+    const url=key(media),cache=url&&await open();if(!cache||!blob.size||blob.size>fileLimit)return false;
+    return locked(async()=>{
+      const total=()=>[...entries.values()].reduce((sum,entry)=>sum+entry.bytes,0)-(entries.get(url)?.bytes||0);
+      const oldest=[...entries].sort((a,b)=>a[1].used-b[1].used);
+      for(const [candidate] of oldest){
+        if(total()+blob.size<=limit)break;
+        if(candidate===url||held.has(candidate)||background&&catalog.has(candidate))continue;
+        await cache.delete(candidate);entries.delete(candidate);
+      }
+      // A catalog larger than the device budget retains its first warmed files
+      // instead of downloading and evicting the whole catalog on every launch.
+      if(total()+blob.size>limit)return false;
+      try{
+        await cache.put(url,new Response(blob,{headers:{'content-type':blob.type||'application/octet-stream','x-binzo-gift-bytes':String(blob.size)}}));
+        entries.set(url,{bytes:blob.size,used:Date.now()});await saveIndex(cache);return true;
+      }catch{return false}
+    });
+  }
+  function load(media,options={}){
+    const url=key(media);if(!url)return Promise.reject(new Error('Invalid gift asset'));
+    let job=pending.get(url);
+    // Cancellation is synchronous; fetch's rejection/finally runs later. A
+    // new consumer must never inherit an already-aborted download in that gap.
+    if(job?.controller.signal.aborted){pending.delete(url);job=null}
+    if(!job){
+      job={controller:new AbortController(),users:new Set(),promise:null};
+      job.promise=(async()=>{
+        const existing=await read(url);if(existing)return existing;
+        const response=await fetch(fetchUrl(url),{cache:'force-cache',credentials:'omit',signal:job.controller.signal,priority:options.priority||'low'});
+        if(!response.ok||Number(response.headers.get('content-length'))>fileLimit)throw new Error('Gift artwork is unavailable');
+        const blob=await response.blob();if(!blob.size||blob.size>fileLimit)throw new Error('Gift artwork is unavailable');
+        if(job.controller.signal.aborted)throw abortError();
+        await store(url,blob,options.background===true);return blob;
+      })().finally(()=>{if(pending.get(url)===job)pending.delete(url)});
+      pending.set(url,job);
+    }
+    const token={},signal=options.signal;job.users.add(token);
+    return new Promise((resolve,reject)=>{
+      let done=false;
+      const finish=(error,value)=>{if(done)return;done=true;signal?.removeEventListener('abort',cancel);job.users.delete(token);if(!job.users.size&&pending.get(url)===job)job.controller.abort();error?reject(error):resolve(value)};
+      const cancel=()=>finish(abortError());
+      job.promise.then(value=>finish(null,value),error=>finish(error));
+      if(signal?.aborted){cancel();return}
+      signal?.addEventListener('abort',cancel,{once:true});
+    });
+  }
+  const paused=()=>!foreground||!connected||document.hidden||navigator.onLine===false||calls.size>0||held.size>0;
+  function schedule(delay=150){clearTimeout(timer);timer=setTimeout(pump,delay)}
+  function resume(){
+    for(const url of failed)if(catalog.has(url)&&running?.url!==url&&!queue.some(item=>item.url===url))queue.push({url,attempt:0,after:0});
+    failed.clear();schedule();
+  }
+  function pause(){clearTimeout(timer);timer=null;if(running&&!held.has(running.url))running.controller.abort()}
+  async function pump(){
+    timer=null;if(running||paused()||!queue.length)return;
+    if(!await open()||paused()||running)return;
+    const now=Date.now(),index=queue.findIndex(item=>item.after<=now);
+    if(index<0){schedule(Math.max(150,Math.min(...queue.map(item=>item.after))-now));return}
+    const item=queue.splice(index,1)[0],controller=new AbortController(),epoch=generation;
+    running={url:item.url,controller};
+    try{await load(item.url,{signal:controller.signal,background:true})}
+    catch(error){
+      if(epoch===generation){
+        if(error?.name==='AbortError'){item.after=0;queue.unshift(item)}
+        else if(++item.attempt<3){item.after=Date.now()+1000*2**(item.attempt-1);queue.push(item)}
+        else failed.add(item.url);
+      }
+    }finally{running=null;if(!paused()&&queue.length)schedule()}
+  }
+  function catalogAssets(gifts){
+    const urls=new Set(),reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+    for(const gift of gifts){
+      if(!gift||typeof gift!=='object')continue;
+      const cover=typeof giftStillResource==='function'?giftStillResource(gift.name,gift.mediaUrl,gift.coverUrl):gift.coverUrl;
+      const motion=typeof giftMotionUrl==='function'?giftMotionUrl(gift.name,gift.mediaUrl):gift.mediaUrl;
+      // The native controller schedules VAP gifts itself. Fetching their WebM
+      // fallback here would double both bandwidth and disk use unnecessarily.
+      if(!reduced&&!(window.ZIMI_NATIVE_GIFTS===true&&gift.animation)&&key(motion))urls.add(key(motion));
+      if(cover&&cover!==motion&&key(cover))urls.add(key(cover));
+    }
+    return urls;
+  }
+  function updateCatalog(gifts){
+    const next=catalogAssets(Array.isArray(gifts)?gifts:[]);
+    if(next.size===catalog.size&&[...next].every(url=>catalog.has(url))){if(!paused())schedule();return}
+    generation++;catalog=next;failed.clear();queue=[...next].map(url=>({url,attempt:0,after:0}));
+    if(running&&!next.has(running.url))running.controller.abort();
+    // Remove superseded URLs only after receiving the current server catalog.
+    void locked(async()=>{
+      const cache=await open();if(!cache)return;
+      for(const url of entries.keys())if(!next.has(url)&&!held.has(url)){await cache.delete(url);entries.delete(url)}
+      await saveIndex(cache);
+    }).catch(()=>{});
+    schedule();
+  }
+  function hold(media){
+    const url=key(media);if(url)held.set(url,(held.get(url)||0)+1);pause();let released=false;
+    return ()=>{if(released)return;released=true;if(url){const count=(held.get(url)||1)-1;count?held.set(url,count):held.delete(url)}if(!paused())schedule()};
+  }
+  if(typeof Native!=='undefined'){
+    Native.on('data.catalog',data=>updateCatalog(data.gifts));
+    Native.on('app.background',()=>{foreground=false;pause()});
+    Native.on('app.foreground',()=>{foreground=true;resume()});
+    Native.on('connection.status',data=>{
+      if(data.checking)return;
+      const before=connected;connected=data.connected===true;
+      if(!connected)pause();else if(!before)resume();
+    });
+    for(const event of ['call.created','call.connected','call.incoming','verify.connected'])Native.on(event,data=>{calls.add(data.callId||'pending');pause()});
+    for(const event of ['call.ended','call.failed','verify.ended'])Native.on(event,data=>{calls.delete(data.callId||'pending');if(!paused())schedule()});
+    for(const event of ['session.none','session.restoring','session.expired'])Native.on(event,()=>{
+      generation++;catalog=new Set();queue=[];failed.clear();calls.clear();clearTimeout(timer);timer=null;
+      running?.controller.abort();
+    });
+  }
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)pause();else resume()});
+  window.addEventListener('offline',pause);window.addEventListener('online',resume);
+  return {read,load,hold,updateCatalog,isPending:media=>{const job=pending.get(key(media));return !!job&&!job.controller.signal.aborted},
+    stats:()=>({entries:entries.size,bytes:[...entries.values()].reduce((sum,entry)=>sum+entry.bytes,0),limitBytes:limit,queued:queue.length,downloading:!!running})};
+})();
+
 ﻿/* Keep original gift bytes cached and each playback image alive outside screen
    redraws. Calls and conversations share presentation, never financial state. */
 function giftIsVideo(media){try{return /\.(?:mp4|webm)$/i.test(new URL(media).pathname)}catch{return false}}
 function giftIsGif(media){try{return /\.gif$/i.test(new URL(media).pathname)}catch{return false}}
+const GIFT_PLAYBACK_RATE=1.25;
+// Extensionless CDN/signed URLs also need byte inspection: they may contain
+// an animated image. Only known still formats can safely stream unmodified.
+function giftIsAnimatedImage(media){try{const url=new URL(media);return !giftIsVideo(media)&&!(/\.(?:jpe?g|png|svg|bmp)$/i.test(url.pathname)&&['http:','https:'].includes(url.protocol))}catch{return false}}
 window.ZimiGiftPlayback=(()=>{
   const artwork=new Map(),warmImages=new Map(),maxBytes=64*1024*1024,maxEntries=3;
+  // Loading belongs to the listed gift, never the full-screen animation layer.
+  // Shared leases keep a selected download and its playback indicator in sync.
+  const loading=new Map(),loadingSelector='[data-gift-loading-media]';
+  function paintLoading(root=document){
+    const paint=node=>{node.hidden=!loading.has(node.dataset.giftLoadingMedia)};
+    if(root.nodeType===1&&root.matches(loadingSelector))paint(root);
+    root.querySelectorAll?.(loadingSelector).forEach(paint);
+  }
+  const loadingObserver=new MutationObserver(changes=>{
+    for(const change of changes)for(const node of change.addedNodes)if(node.nodeType===1)paintLoading(node);
+  });
+  function trackLoading(media){
+    if(!media)return ()=>{};
+    let owners=loading.get(media);
+    if(!owners){owners=new Set();loading.set(media,owners)}
+    const token={};owners.add(token);
+    paintLoading();
+    loadingObserver.observe(document.body,{childList:true,subtree:true});
+    return ()=>{
+      if(loading.get(media)!==owners||!owners.delete(token))return;
+      if(!owners.size)loading.delete(media);
+      paintLoading();
+      if(!loading.size)loadingObserver.disconnect();
+    };
+  }
+  function loadingIndicator(media){
+    if(!media)return '';
+    const safe=String(media).replace(/[&"<>]/g,c=>({'&':'&amp;','"':'&quot;','<':'&lt;','>':'&gt;'}[c]));
+    return '<span class="zg-gift-loading" data-gift-loading data-gift-loading-media="'+safe+'" role="status" aria-label="Loading gift" aria-busy="true"'+(loading.has(media)?'':' hidden')+'><svg class="zg-loading-spinner" viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle cx="16" cy="16" r="12" stroke-width="3"/><circle cx="16" cy="16" r="12" stroke-width="3" stroke-dasharray="24 76" stroke-linecap="round"/></svg></span>';
+  }
   /* Android builds with the native player (window.ZIMI_NATIVE_GIFTS) draw a
      catalog gift's transparent VAP version above the page with the hardware
      decoder. The app only plays files from its own catalog copy, named here by
@@ -11858,15 +12058,19 @@ window.ZimiGiftPlayback=(()=>{
       if(!entry.ready)entry.controller.abort();
     }
   }
-  function originalFile(media,retain=false,completedImage=false){
+  function originalFile(media,retain=false,completedImage=false,cachedBlob=null){
     let entry=artwork.get(media);
     if(entry){artwork.delete(media);artwork.set(media,entry)}
     else{
       entry={bytes:0,users:0,warm:false,ready:false,controller:new AbortController(),promise:null};
       entry.promise=(async()=>{
-        const response=await fetch(fetchSource(media),{cache:'force-cache',credentials:'omit',signal:entry.controller.signal,priority:retain?'auto':'low'});
-        if(!response.ok||Number(response.headers.get('content-length'))>maxBytes)throw new Error('Gift artwork is unavailable');
-        const blob=await response.blob();
+        let blob=cachedBlob;
+        if(!blob&&window.ZimiGiftCache&&isNetwork(media))blob=await ZimiGiftCache.load(media,{signal:entry.controller.signal,priority:retain?'auto':'low'});
+        if(!blob){
+          const response=await fetch(fetchSource(media),{cache:'force-cache',credentials:'omit',signal:entry.controller.signal,priority:retain?'auto':'low'});
+          if(!response.ok||Number(response.headers.get('content-length'))>maxBytes)throw new Error('Gift artwork is unavailable');
+          blob=await response.blob();
+        }
         if(!blob.size||blob.size>maxBytes)throw new Error('Gift artwork is unavailable');
         entry.bytes=blob.size;entry.ready=true;trim();return blob;
       })().catch(error=>{if(artwork.get(media)===entry)artwork.delete(media);throw error});
@@ -11908,7 +12112,7 @@ window.ZimiGiftPlayback=(()=>{
     const native=nativeMedia(media);
     if(native){Native.send('gift.preload',{mediaUrl:native});return Promise.resolve(true)}
     const video=giftIsVideo(media);
-    if((video||giftIsGif(media))&&matchMedia('(prefers-reduced-motion: reduce)').matches)return Promise.resolve(false);
+    if((video||giftIsAnimatedImage(media))&&matchMedia('(prefers-reduced-motion: reduce)').matches)return Promise.resolve(false);
     // Selecting another gift must not leave several large originals downloading
     // on the call's connection. Active/queued consumers hold explicit leases.
     for(const [key,entry] of artwork)if(key!==media&&!entry.ready&&entry.warm){
@@ -11916,45 +12120,51 @@ window.ZimiGiftPlayback=(()=>{
       if(!entry.users){artwork.delete(key);entry.controller.abort()}
     }
     for(const [key,entry] of warmImages)if(key!==media&&entry.image){warmImages.delete(key);entry.finish(false)}
-    return warmImages.has(media)?warmImage(media):originalFile(media).then(()=>true,error=>video||error?.name==='AbortError'?false:warmImage(media));
+    const done=trackLoading(media);
+    // Prepare the one-play image while the gift is selected, so Send can reuse
+    // both the original bytes and the retimed copy without another scan.
+    const ready=warmImages.has(media)?warmImage(media):originalFile(media).then(async blob=>{if(!video)await playOnce(blob);return true},error=>video||giftIsAnimatedImage(media)||error?.name==='AbortError'?false:warmImage(media));
+    return ready.catch(()=>false).finally(done);
   }
   function duration(value,fallback=6400){
     const time=Number(value);
     return Number.isSafeInteger(time)&&time>0?Math.max(100,Math.min(time,600000)):fallback;
   }
   const knownDuration=value=>{const time=Number(value);return Number.isSafeInteger(time)&&time>0};
-  /* A gift plays once. Animated WebP and GIF files usually ask the browser to
-     loop forever, so a display that outlives one cycle shows the gift again.
-     playOnce() rewrites only that loop field: every frame keeps its original
-     bytes and nothing is re-encoded. A gift without a duration takes its
-     file's own timeline, with the browser's 100 ms for frames of 10 ms or less. */
+  /* Play one complete cycle at 1.25x. Only loop and frame-delay metadata is
+     patched; compressed pixels, transparency and dimensions remain intact.
+     Cumulative rounding keeps long GIFs accurate at their 10 ms granularity. */
   const animationHead=256*1024,playOnceGif=[...'PLAYONCE1.0'].map(letter=>letter.charCodeAt(0)),playOnceFiles=new WeakMap();
   function animation(bytes,whole){
     const text=(at,length)=>String.fromCharCode(...bytes.subarray(at,at+length));
-    const frame=ms=>ms<=10?100:ms;
+    let ideal=0,emitted=0;
+    const frame=(ms,unit=1,minimum=11)=>{ideal+=(ms<=10?100:ms)/GIFT_PLAYBACK_RATE;const time=Math.max(minimum,Math.round(ideal/unit)*unit-emitted);emitted+=time;return time};
     if(bytes.length>=12&&text(0,4)==='RIFF'&&text(8,4)==='WEBP'){
       // Only an extended WebP with its animation flag has frames to time.
       if(bytes.length<21||text(12,4)!=='VP8X'||!(bytes[20]&2))return {patches:[],animated:false,partial:false};
-      const end=Math.min(bytes.length,8+((bytes[4]|bytes[5]<<8|bytes[6]<<16|bytes[7]<<24)>>>0));
-      let at=12,loop=-1,frames=0,durationMs=0,framed=false;
+      if(!whole)return {animated:true,partial:true};
+      const end=8+((bytes[4]|bytes[5]<<8|bytes[6]<<16|bytes[7]<<24)>>>0);
+      if(end>bytes.length)throw new Error('Incomplete gift animation');
+      const patches=[];let at=12,loop=-1,frames=0,durationMs=0;
       while(at+8<=end){
         const type=text(at,4),size=(bytes[at+4]|bytes[at+5]<<8|bytes[at+6]<<16|bytes[at+7]<<24)>>>0,body=at+8;
         if(type==='ANIM'&&size>=6&&body+6<=end)loop=body+4;
+        if(body+size>end)throw new Error('Incomplete gift animation');
         if(type==='ANMF'){
-          framed=true;
-          if(!whole||body+16>end)break;
-          frames++;durationMs+=frame(bytes[body+12]|bytes[body+13]<<8|bytes[body+14]<<16);
+          if(size<16)throw new Error('Invalid gift animation frame');
+          const time=frame(bytes[body+12]|bytes[body+13]<<8|bytes[body+14]<<16);
+          patches.push({at:body+12,bytes:[time&255,time>>8&255,time>>16&255]});frames++;durationMs+=time;
         }
         at=body+size+(size&1);
       }
-      // The loop header precedes every frame. Only an unusually large colour
-      // profile can push it beyond the head, which then needs the whole file.
-      return {patches:loop>=0&&(bytes[loop]|bytes[loop+1]<<8)!==1?[{at:loop,bytes:[1,0]}]:[],animated:true,
-        durationMs:whole&&at>=end&&frames>1?durationMs:undefined,partial:!whole&&loop<0&&!framed};
+      if(at!==end||loop<0||!frames)throw new Error('Invalid gift animation timeline');
+      patches.push({at:loop,bytes:[1,0]});
+      return {patches,animated:true,durationMs};
     }
     if(bytes.length>=13&&/^GIF8[79]a$/.test(text(0,6))){
       // A GIF without a loop extension plays once, so its identifier is renamed.
-      const patches=[];let at=13,frames=0,durationMs=0,delay=100,ended=false;
+      if(!whole)return {animated:true,partial:true};
+      const patches=[];let at=13,frames=0,durationMs=0,delay=100,delayAt=-1,ended=false;
       if(bytes[10]&0x80)at+=3*(2<<(bytes[10]&7));
       const blocks=()=>{while(at<bytes.length){const size=bytes[at++];if(!size)return true;at+=size}return false};
       while(at<bytes.length){
@@ -11962,38 +12172,39 @@ window.ZimiGiftPlayback=(()=>{
         if(marker===0x3b){ended=true;break}
         if(marker===0x21){
           const label=bytes[at++];
-          if(label===0xf9&&bytes[at]===4&&at+3<bytes.length){const centiseconds=bytes[at+2]|bytes[at+3]<<8;delay=centiseconds<2?100:centiseconds*10}
+          if(label===0xf9&&bytes[at]===4&&at+3<bytes.length){const centiseconds=bytes[at+2]|bytes[at+3]<<8;delay=centiseconds<2?100:centiseconds*10;delayAt=at+2}
           else if(label===0xff&&bytes[at]===11&&at+12<=bytes.length&&/^(?:NETSCAPE2\.0|ANIMEXTS1\.0)$/.test(text(at+1,11)))patches.push({at:at+1,bytes:playOnceGif});
           if(!blocks())break;
           continue;
         }
         if(marker!==0x2c||at+9>bytes.length)break;
-        const packed=bytes[at+8];at+=9;
+        const imageAt=at-1,packed=bytes[at+8];at+=9;
         if(packed&0x80)at+=3*(2<<(packed&7));
         at++;
         if(!blocks())break;
-        frames++;durationMs+=delay;delay=100;
+        const time=frame(delay,10,20),centiseconds=time/10;
+        patches.push(delayAt>=0?{at:delayAt,bytes:[centiseconds&255,centiseconds>>8&255]}:{at:imageAt,remove:0,bytes:[0x21,0xf9,4,0,centiseconds&255,centiseconds>>8&255,0,0]});
+        frames++;durationMs+=time;delay=100;delayAt=-1;
       }
-      return {patches,animated:true,durationMs:whole&&ended&&frames>1?durationMs:undefined,partial:false};
+      if(!ended||!frames)throw new Error('Incomplete gift animation');
+      return frames>1?{patches,animated:true,durationMs}:{patches:[],animated:false};
     }
     return null;
   }
-  function playOnce(blob,timeline){
+  function playOnce(blob){
     const known=playOnceFiles.get(blob);
-    if(known&&(known.timeline||!timeline))return known.promise;
+    if(known)return known;
     const promise=(async()=>{
-      try{
         // Read the head first: only an animation that needs it reads the whole file.
         const whole=blob.size<=animationHead;
         let info=animation(new Uint8Array(await(whole?blob:blob.slice(0,animationHead)).arrayBuffer()),whole);
-        if(info?.animated&&!whole&&(info.partial||timeline))info=animation(new Uint8Array(await blob.arrayBuffer()),true);
+        if(info?.animated&&!whole)info=animation(new Uint8Array(await blob.arrayBuffer()),true);
         if(!info)return {blob};
         const parts=[];let at=0;
-        for(const patch of info.patches){parts.push(blob.slice(at,patch.at),new Uint8Array(patch.bytes));at=patch.at+patch.bytes.length}
-        return {blob:parts.length?new Blob([...parts,blob.slice(at)],{type:blob.type}):blob,durationMs:info.durationMs};
-      }catch{return {blob}}
+        for(const patch of info.patches.sort((a,b)=>a.at-b.at)){parts.push(blob.slice(at,patch.at),new Uint8Array(patch.bytes));at=patch.at+(patch.remove??patch.bytes.length)}
+        return {blob:parts.length?new Blob([...parts,blob.slice(at)],{type:blob.type}):blob,durationMs:info.durationMs,animated:info.animated};
     })();
-    playOnceFiles.set(blob,{timeline,promise});
+    playOnceFiles.set(blob,promise);
     return promise;
   }
   function create(options){
@@ -12018,11 +12229,11 @@ window.ZimiGiftPlayback=(()=>{
       if(item?.frameRequest)cancelAnimationFrame(item.frameRequest);
       stopNative(item);
       stopVideo(item);
-      item?.releaseFile?.();item?.releaseWarm?.();
-      if(item){item.releaseFile=null;item.releaseWarm=null}
+      item?.releaseFile?.();item?.releaseWarm?.();item?.releaseCache?.();
+      if(item){item.releaseFile=null;item.releaseWarm=null;item.releaseCache=null}
       if(item?.image){item.image.onload=null;item.image.onerror=null;item.image.removeAttribute('src');item.image=null}
       if(item?.objectUrl){URL.revokeObjectURL(item.objectUrl);item.objectUrl=null}
-      if(item){clearFeedback(item);item.art=null;item.loading=null}
+      if(item){clearFeedback(item);item.art=null}
     }
     function stopVideo(item){
       const video=item?.video;
@@ -12038,8 +12249,7 @@ window.ZimiGiftPlayback=(()=>{
       item.renderer=item.video=item.canvas=null;
     }
     function clearFeedback(item){
-      for(const property of ['background-image','background-size','background-position','background-repeat'])item.art?.style.removeProperty(property);
-      item.loading?.remove();item.loading=null;
+      item.releaseLoading?.();item.releaseLoading=null;
     }
     function clear(reset=false){
       clearTimeout(timer);clearTimeout(loadingTimer);timer=loadingTimer=null;
@@ -12115,32 +12325,39 @@ window.ZimiGiftPlayback=(()=>{
       let lease;
       try{
         const cached=artwork.get(item.media);
-        if(isNetwork(item.media)&&!cached?.ready&&!cached?.completedImage){
+        // A fresh app process has no warm Blobs. Read the persistent original
+        // before choosing the streaming path, so offline first plays work too.
+        const diskBlob=window.ZimiGiftCache&&!cached?.ready&&isNetwork(item.media)?await ZimiGiftCache.read(item.media):null;
+        if(active!==item)return;
+        if(!giftIsAnimatedImage(item.media)&&isNetwork(item.media)&&!cached?.ready&&!cached?.completedImage&&!diskBlob&&!window.ZimiGiftCache?.isPending(item.media)){
           item.releaseWarm?.();item.releaseWarm=null;
-          // A cold animation can paint authored frames as they arrive. Waiting
-          // for a complete Blob would delay a large original by many seconds.
-          // Stop unused selection fetches before the image owns this download.
+          // Known static images can paint while loading. Animated and unknown
+          // formats wait for complete bytes so the loop/timing patch is applied
+          // before their first frame. Stop unused static selection fetches.
           stopUnusedWarm(item.media);
           item.progressive=true;item.motionSource=networkSource(item.media,item.transferId||item.requestId);
           item.image.crossOrigin='anonymous';item.image.fetchPriority='high';item.image.src=item.motionSource;
           stream(item);return;
         }
-        lease=originalFile(item.media,true);item.releaseFile=lease.release;
+        lease=originalFile(item.media,true,false,diskBlob);item.releaseFile=lease.release;
         // Acquire the active lease before releasing the queued one. A pending
         // fill from a fully loaded original must survive this handoff.
         item.releaseWarm?.();item.releaseWarm=null;
         const blob=await lease.promise;
         if(active!==item)return;
-        // A unique Blob URL restarts animation from frame one. Never resize or
-        // re-encode uploads or wait for decoding every animation frame; only
-        // an endless loop field becomes play-once (see playOnce).
-        const once=await playOnce(blob,!knownDuration(item.durationMs));
+        // Complete encoded bytes let us enforce one faster cycle even on a
+        // first download. No frame decoding, resizing or re-encoding occurs.
+        const once=await playOnce(blob);
         if(active!==item)return;
+        if(once.animated&&matchMedia('(prefers-reduced-motion: reduce)').matches){videoStill(item,true);return}
         item.fileDurationMs=once.durationMs;
         item.objectUrl=URL.createObjectURL(once.blob);item.motionSource=item.objectUrl;item.image.src=item.objectUrl;
       }catch(error){
         if(active!==item)return;
         if(error?.name==='AbortError'){finish(item);return}
+        // An image-only host cannot expose timing bytes for safe one-play
+        // rendering. Keep a static gift cover instead of an uncontrolled loop.
+        if(giftIsAnimatedImage(item.media)){videoStill(item,true);return}
         // Public hosts may allow image loading without fetch CORS. Preserve
         // signed URLs and give unsigned playback a fresh resource identity.
         const media=isNetwork(item.media)?networkSource(item.media,item.transferId||item.requestId):item.media;
@@ -12162,7 +12379,10 @@ window.ZimiGiftPlayback=(()=>{
     }
     function videoStill(item,staticPosterOnly=false){
       if(active!==item)return;
+      // Never start another visual cycle after any real frame has played.
+      if(item.at){finish(item);return}
       stopVideo(item);
+      if(item.image){item.image.onload=item.image.onerror=null;item.image.removeAttribute('src');item.image.remove();item.image=null}
       if(item.poster&&!giftIsVideo(item.poster)&&(!staticPosterOnly||item.poster!==item.media&&!giftIsGif(item.poster))){
         const image=item.image=document.createElement('img');
         image.className=options.imageClass||'';image.alt='';image.src=item.poster;
@@ -12171,9 +12391,7 @@ window.ZimiGiftPlayback=(()=>{
         const emoji=document.createElement('span');emoji.textContent=item.emoji||'🎁';item.art.appendChild(emoji);
       }
       item.durationMs=2400;
-      if(!item.at){play(item);return}
-      clearTimeout(timer);
-      item.timer=timer=setTimeout(()=>finish(item),item.durationMs);
+      play(item);
     }
     async function videoSource(item){
       if(matchMedia('(prefers-reduced-motion: reduce)').matches){videoStill(item);return}
@@ -12183,7 +12401,7 @@ window.ZimiGiftPlayback=(()=>{
         const blob=await lease.promise;
         if(active!==item)return;
         const video=item.video=document.createElement('video');
-        video.muted=true;video.playsInline=true;video.preload='auto';
+        video.muted=true;video.playsInline=true;video.preload='auto';video.loop=false;video.defaultPlaybackRate=video.playbackRate=GIFT_PLAYBACK_RATE;
         video.onerror=()=>videoStill(item);
         video.onended=()=>finish(item);
         video.onloadeddata=()=>{
@@ -12200,7 +12418,7 @@ window.ZimiGiftPlayback=(()=>{
             surface.className=options.imageClass||'';
             surface.dataset.mediaUrl=item.media;surface.dataset.transferId=item.transferId||item.requestId||'';
             if(!nativeAlpha){item.renderer=createGiftVideoRenderer(surface,video);item.renderer.draw()}
-            if(Number.isFinite(video.duration)&&video.duration>0)item.durationMs=Math.ceil(video.duration*1000);
+            if(Number.isFinite(video.duration)&&video.duration>0)item.durationMs=Math.ceil(video.duration*1000/GIFT_PLAYBACK_RATE);
             item.art.appendChild(surface);
             play(item);
           }catch{videoStill(item)}
@@ -12248,7 +12466,7 @@ window.ZimiGiftPlayback=(()=>{
         const blob=await lease.promise;
         // A streamed gift without a duration ends one file timeline after it started.
         if(item.guessed&&active===item){
-          const once=await playOnce(blob,true);
+          const once=await playOnce(blob);
           if(item.guessed&&active===item&&once.durationMs){item.guessed=false;item.durationMs=duration(once.durationMs);arm(item)}
         }
       }catch{}
@@ -12257,16 +12475,16 @@ window.ZimiGiftPlayback=(()=>{
     function play(item){
       if(active!==item||item.at)return;
       item.ready=true;
+      clearFeedback(item);
       if(!options.available(item)){clear();return}
-      // Poster time and a stalled download never consume a gift's playback.
+      // Preparation and a stalled download never consume a gift's playback.
       // A stream that is already painting keeps its load watchdog until it ends.
       if(!item.streamed||item.image?.complete){clearTimeout(loadingTimer);loadingTimer=null}
       // A native animation is already running: an obstruction hides it instead.
       if(options.obstructed?.()&&!item.native)return;
-      const timeline=knownDuration(item.durationMs)?item.durationMs:item.fileDurationMs;
+      const timeline=knownDuration(item.fileDurationMs)?item.fileDurationMs:item.durationMs;
       item.guessed=!knownDuration(timeline);
       item.at=Date.now();item.durationMs=duration(timeline,item.media?6400:2400);item.state='playing';
-      clearFeedback(item);
       portal.dataset.state='playing';portal.dataset.startedAt=String(item.at);position();
       arm(item);
       options.onStart?.(item);
@@ -12290,8 +12508,10 @@ window.ZimiGiftPlayback=(()=>{
       if(!options.available(queue[0])){clear();return}
       if(options.obstructed?.())return;
       const item=queue.shift();active=item;item.state='loading';
-      const reducedGif=giftIsGif(item.media)&&matchMedia('(prefers-reduced-motion: reduce)').matches;
-      portal=document.createElement('div');portal.id=options.id;portal.className=options.className||'';
+      item.releaseLoading=trackLoading(item.media);
+      item.releaseCache=window.ZimiGiftCache?.hold(item.media);
+      const reducedGif=(giftIsGif(item.media)||giftIsAnimatedImage(item.media)&&item.poster&&item.poster!==item.media)&&matchMedia('(prefers-reduced-motion: reduce)').matches;
+      portal=document.createElement('div');portal.id=options.id;portal.className='zg-playback-portal '+(options.className||'');
       portal.setAttribute('aria-hidden','true');portal.dataset.state='loading';portal.dataset.transferId=item.transferId||item.requestId||'';
       portal.dataset.provisional=String(!!item.provisional);
       const art=options.artClass?document.createElement('div'):portal;
@@ -12310,30 +12530,16 @@ window.ZimiGiftPlayback=(()=>{
             if(item.awaitingLoad)finish(item);else play(item);
             if(item.progressive&&(active===item||item.state==='done'))cacheCompleted(item);
           }
-          else{item.loading?.remove();item.loading=null}
         };
         image.onerror=()=>{
           if(active!==item||!item.motionSource||image.getAttribute('src')!==item.motionSource)return;
+          if(giftIsAnimatedImage(item.media)){videoStill(item,true);return}
           if(item.progressive&&!item.corsRetried){item.corsRetried=true;image.removeAttribute('crossorigin');image.src=item.motionSource;return}
           finish(item);
         };
         art.appendChild(image);
       }
-      if(item.media){
-        // A separate static still survives while the network image has no
-        // frames. Never load an animation URL again as its own background.
-        if(item.poster&&item.poster!==item.media&&!giftIsVideo(item.poster)){
-          art.style.setProperty('background-image','url('+JSON.stringify(item.poster)+')','important');
-          art.style.setProperty('background-size','contain','important');
-          art.style.setProperty('background-position','center','important');
-          art.style.setProperty('background-repeat','no-repeat','important');
-        }
-        const loading=item.loading=document.createElement('span');
-        loading.className='zg-playback-loading';loading.dataset.giftLoading='';
-        loading.setAttribute('role','status');loading.setAttribute('aria-label','Loading gift');loading.setAttribute('aria-busy','true');
-        loading.innerHTML='<svg class="zg-loading-spinner" viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle cx="16" cy="16" r="12" stroke-width="3"/><circle cx="16" cy="16" r="12" stroke-width="3" stroke-dasharray="24 76" stroke-linecap="round"/></svg>';
-        art.appendChild(loading);
-      }else{
+      if(!item.media){
         const emoji=document.createElement('span');emoji.textContent=item.emoji||'🎁';art.appendChild(emoji);
       }
       document.body.appendChild(portal);position();options.onLoading?.(item);
@@ -12443,8 +12649,9 @@ window.ZimiGiftPlayback=(()=>{
   function resetCache(){
     for(const entry of artwork.values())if(!entry.ready&&!entry.users)entry.controller.abort();artwork.clear();
     for(const entry of warmImages.values())entry.finish(false);warmImages.clear();
+    loading.clear();paintLoading();loadingObserver.disconnect();
   }
-  return {create,duration,preload,resetCache};
+  return {create,duration,preload,resetCache,loadingIndicator};
 })();
 
 /* Host capability is captured only from native account data. Presentation state
@@ -14390,7 +14597,7 @@ function homeGiftDisplayOrder(gifts=Home.gifts){
 function giftPickerTile(gift,{selected,action,label,focusKey,disabled=false,readOnly=false}){
  const id=domId(gift.id);
  const artwork=giftStillUrl(gift.name,gift.mediaUrl,gift.coverUrl);
- const art=`<span class="zg-art">${artwork?`<img src="${artwork}" alt="" loading="lazy" decoding="async">`:`<span class="zg-emoji" aria-hidden="true">${esc(gift.emoji||'🎁')}</span>`}</span><b>${esc(gift.name)}</b><small class="zg-price">${giftIsFree(gift)?'Free':coinIcon(14)+'<span>'+n(gift.coins)+'</span>'}</small>`;
+ const art=`<span class="zg-art">${artwork?`<img src="${artwork}" alt="" loading="lazy" decoding="async">`:`<span class="zg-emoji" aria-hidden="true">${esc(gift.emoji||'🎁')}</span>`}${window.ZimiGiftPlayback?.loadingIndicator(giftMotionUrl(gift.name,gift.mediaUrl))||''}</span><b>${esc(gift.name)}</b><small class="zg-price">${giftIsFree(gift)?'Free':coinIcon(14)+'<span>'+n(gift.coins)+'</span>'}</small>`;
  if(readOnly)return `<div role="listitem" data-gift-id="${id}" aria-label="${esc(label||gift.name+', '+giftPriceLabel(gift))}" class="zg-gift">${art}</div>`;
  return `<button type="button" data-gift-id="${id}" aria-pressed="${selected}" aria-label="${esc(label||gift.name+', '+giftPriceLabel(gift))}" class="zg-gift ${selected?'selected':''}" onclick="${action}('${id}')" ${focusKey?`data-hs-focus="${esc(focusKey)}"`:''} ${disabled?'disabled':''}>${art}</button>`;
 }
@@ -20057,7 +20264,7 @@ function zrSenderGiftRail(){
     if(!DEMO&&contentPending('catalog'))return `<div class="zr-gift-rail hs-gift-loading hs-rail-loading" role="status" aria-label="Loading call gifts" aria-busy="true">${Array.from({length:6},()=>`<span aria-hidden="true">${skeletonLine('30px',30)}${skeletonLine('36px',8)}</span>`).join('')}</div>`;
     return !DEMO&&ContentLoading.catalog.error?`<div class="zr-gift-rail hs-empty" role="alert"><span>Gifts are unavailable right now.</span><button type="button" onclick="contentRetry('catalog')" aria-label="Retry call gifts">Retry</button></div>`:'';
   }
-  return `<div class="zr-gift-rail hs-gift-rail" role="group" aria-label="Send gifts" data-lenis-prevent>${gifts.map(gift=>{const artwork=giftStillUrl(gift.name,gift.mediaUrl,gift.coverUrl);return `<button type="button" aria-label="Choose ${esc(gift.name)}, ${giftPriceLabel(gift)}" onclick="zrChooseCallGift('${domId(gift.id)}')" ${Home.giftBusy?'disabled':''}><span class="hs-gift-art">${artwork?`<img src="${artwork}" alt="" loading="lazy" decoding="async">`:esc(gift.emoji||'🎁')}</span><small>${giftPriceMarkup(gift,9)}</small></button>`}).join('')}</div>`;
+  return `<div class="zr-gift-rail hs-gift-rail" role="group" aria-label="Send gifts" data-lenis-prevent>${gifts.map(gift=>{const artwork=giftStillUrl(gift.name,gift.mediaUrl,gift.coverUrl);return `<button type="button" aria-label="Choose ${esc(gift.name)}, ${giftPriceLabel(gift)}" onclick="zrChooseCallGift('${domId(gift.id)}')" ${Home.giftBusy?'disabled':''}><span class="hs-gift-art">${artwork?`<img src="${artwork}" alt="" loading="lazy" decoding="async">`:esc(gift.emoji||'🎁')}${window.ZimiGiftPlayback?.loadingIndicator(giftMotionUrl(gift.name,gift.mediaUrl))||''}</span><small>${giftPriceMarkup(gift,9)}</small></button>`}).join('')}</div>`;
 }
 function zrChooseCallGift(id){if(!zrIsCall()||zrIsHost()||Home.giftBusy)return;const host=zrPerson();if(host)homeGifts(host.id,id)}
 function zrCallChat(){Room.chatOpen=!Room.chatOpen;r();if(Room.chatOpen)document.getElementById('rmsg')?.focus();else document.querySelector('.zr-call-chat-toggle')?.focus({preventScroll:true})}
@@ -21134,9 +21341,10 @@ function hsTargetGift() {
   // the target stays the same gift by name and then shares its current ID.
   return gifts.find(gift => gift.id === HostStudio.giftId) || (HostStudio.giftName && gifts.find(gift => gift.name === HostStudio.giftName)) || gifts[0] || null;
 }
-function hsGiftArt(gift) {
+function hsGiftArt(gift, loading = false) {
   const src = gift && giftStillUrl(gift.name, gift.mediaUrl, gift.coverUrl);
-  return src ? `<img src="${src}" alt="">` : esc(gift?.emoji || '🎁');
+  const art = src ? `<img src="${src}" alt="">` : esc(gift?.emoji || '🎁');
+  return art + (loading && gift ? window.ZimiGiftPlayback?.loadingIndicator(giftMotionUrl(gift.name, gift.mediaUrl)) || '' : '');
 }
 function hsGiftProgress(gift = hsTargetGift()) {
   if (!gift) return 0;
@@ -21381,7 +21589,7 @@ function hsTargets() {
 }
 function hsGiftRail() {
   if (!hsCatalog().length || !DEMO && contentPending('catalog')) return hsCatalogPlaceholder(true);
-  return `<div class="hs-gift-rail" role="group" aria-label="Gift targets" data-lenis-prevent>${hsCatalog().map(gift => `<button type="button" aria-label="Choose ${esc(gift.name)} as gift target" onclick="hsChooseGift('${domId(gift.id)}',true)"><span class="hs-gift-art">${hsGiftArt(gift)}</span><small>${giftPriceMarkup(gift,9)}</small></button>`).join('')}</div>`;
+  return `<div class="hs-gift-rail" role="group" aria-label="Gift targets" data-lenis-prevent>${hsCatalog().map(gift => `<button type="button" aria-label="Choose ${esc(gift.name)} as gift target" onclick="hsChooseGift('${domId(gift.id)}',true)"><span class="hs-gift-art">${hsGiftArt(gift,true)}</span><small>${giftPriceMarkup(gift,9)}</small></button>`).join('')}</div>`;
 }
 function hsPaintTargets() {
   document.querySelectorAll('.hs-targets').forEach(node => { node.outerHTML = hsTargets(); });
@@ -21981,7 +22189,7 @@ function zcThreadGifts(h){
  if(!gifts.length)return '';
  return `<div class="zc-gift-strip" role="${canSend?'group':'list'}" ${canSend?'':'tabindex="0"'} aria-label="${canSend?'Quick gifts':'Gifts members can send'}">${gifts.map(x=>{
   const still=giftStillUrl(x.name,x.mediaUrl,x.coverUrl),label=`${esc(x.name)}, ${giftPriceLabel(x)}`;
-  const art=`<span class="zc-quick-gift-art">${still?`<img src="${still}" alt="" loading="lazy" decoding="async">`:`<span aria-hidden="true">${esc(x.emoji||String.fromCodePoint(0x1f381))}</span>`}</span><span class="zc-quick-gift-name">${esc(x.name)}</span><b>${giftPriceMarkup(x,11)}</b>`;
+  const art=`<span class="zc-quick-gift-art">${still?`<img src="${still}" alt="" loading="lazy" decoding="async">`:`<span aria-hidden="true">${esc(x.emoji||String.fromCodePoint(0x1f381))}</span>`}${window.ZimiGiftPlayback?.loadingIndicator(giftMotionUrl(x.name,x.mediaUrl))||''}</span><span class="zc-quick-gift-name">${esc(x.name)}</span><b>${giftPriceMarkup(x,11)}</b>`;
   return canSend?`<button type="button" class="zc-quick-gift" data-quick-gift="${domId(x.id)}" onclick="zcQuickGift('${domId(x.id)}')" aria-label="Send ${label}" ${blocked?'disabled':''}>${art}</button>`:`<div class="zc-quick-gift" role="listitem" data-gift-id="${domId(x.id)}" aria-label="${label}" title="${label}">${art}</div>`;
  }).join('')}</div>`;
 }

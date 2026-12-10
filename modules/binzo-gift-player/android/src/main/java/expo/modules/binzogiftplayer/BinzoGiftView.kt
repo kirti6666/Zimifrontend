@@ -46,8 +46,11 @@ class BinzoGiftView(context: Context, appContext: AppContext) : ExpoView(context
   private var playingId: String? = null
   private var canvas: VapLayout? = null
 
-  private class Request(val playId: String, val path: String, val sha256: String?, val requestedAt: Long) {
+  private class Request(val playId: String, val path: String, val sha256: String?, val requestedAt: Long, val playbackRate: Float) {
     val pinned = AtomicBoolean(false)
+    var consumed = false
+    val started = AtomicBoolean(false)
+    val finished = AtomicBoolean(false)
   }
 
   init {
@@ -57,25 +60,29 @@ class BinzoGiftView(context: Context, appContext: AppContext) : ExpoView(context
     addView(textureView)
   }
 
-  /** `source`: { playId, path, sha256 }. A new playId starts that animation once. */
+  /** `source`: { playId, path, sha256, playbackRate? }. A new playId plays once. */
   fun setSource(source: Map<String, Any?>?) {
     val playId = source?.get("playId") as? String
     val path = source?.get("path") as? String
     if (playId == null || path == null) { stopPlayback(); request = null; return }
     if (playId == request?.playId) return
     stopPlayback()
-    request = Request(playId, path, source["sha256"] as? String, SystemClock.elapsedRealtime())
+    val rate = (source["playbackRate"] as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0.5f, 2f) ?: 1f
+    request = Request(playId, path, source["sha256"] as? String, SystemClock.elapsedRealtime(), rate)
     startIfReady()
   }
 
   private fun startIfReady() {
     val next = request ?: return
     val output = surface ?: return
-    if (playingId == next.playId) return
+    if (playingId == next.playId || next.consumed) return
+    // A recreated TextureView must never restart an already consumed gift.
+    // A new server event supplies a new playId and therefore a new Request.
+    next.consumed = true
     playingId = next.playId
     val file = File(next.path)
     val layout = try { VapLayout.read(file) } catch (error: Exception) {
-      emit(next.playId, "error", mapOf("code" to "invalid-file", "message" to (error.message ?: "Not a VAP file")))
+      finish(next, "error", mapOf("code" to "invalid-file", "message" to (error.message ?: "Not a VAP file")))
       return
     }
     canvas = layout
@@ -83,16 +90,18 @@ class BinzoGiftView(context: Context, appContext: AppContext) : ExpoView(context
     // A playing file is never evicted from the cache.
     next.sha256?.let { BinzoGiftPlayerModule.cache?.pin(it); next.pinned.set(true) }
     val created = GiftPlayer(object : GiftPlayer.Listener {
-      override fun onStarted(info: Map<String, Any>) = emit(next.playId, "started", info)
-      override fun onEnded(info: Map<String, Any>) { release(next); emit(next.playId, "ended", info) }
+      override fun onStarted(info: Map<String, Any>) {
+        next.started.set(true)
+        if (!next.finished.get()) emit(next.playId, "started", info)
+      }
+      override fun onEnded(info: Map<String, Any>) = finish(next, "ended", info)
       override fun onError(code: String, message: String) {
-        release(next)
         Log.w(TAG, "gift ${next.playId} failed: $code $message")
-        emit(next.playId, "error", mapOf("code" to code, "message" to message))
+        finish(next, "error", mapOf("code" to code, "message" to message))
       }
     })
     player = created
-    created.start(output, file, layout, next.requestedAt, after = retiring)
+    created.start(output, file, layout, next.requestedAt, after = retiring, playbackRate = next.playbackRate)
   }
 
   /** Smaller buffers only when this view has the animation's proportions;
@@ -116,13 +125,25 @@ class BinzoGiftView(context: Context, appContext: AppContext) : ExpoView(context
     post { onGiftEvent(mapOf("playId" to playId, "type" to type) + info) }
   }
 
+  private fun finish(request: Request, type: String, info: Map<String, Any>) {
+    if (!request.finished.compareAndSet(false, true)) return
+    release(request)
+    post {
+      // The first-frame JS event may still be queued when a surface disappears.
+      // Report the native fact at dispatch time so the page cannot replay it
+      // through a fallback just because its started callback arrived late.
+      val status = if (type == "error") mapOf("started" to request.started.get()) else emptyMap()
+      onGiftEvent(mapOf("playId" to request.playId, "type" to type) + info + status)
+    }
+  }
+
   private fun stopPlayback() {
     val current = player ?: return
     player = null
     playingId = null
     retiring = current
     current.stop()
-    request?.let(::release)
+    request?.let { it.finished.set(true); release(it) }
   }
 
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -147,6 +168,9 @@ class BinzoGiftView(context: Context, appContext: AppContext) : ExpoView(context
   override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
     // Stop and wait briefly so the decoder never draws into a released surface.
     val current = player ?: retiring
+    request?.takeIf { it.consumed }?.let {
+      finish(it, "error", mapOf("code" to "playback-failed", "message" to "The gift surface was destroyed"))
+    }
     stopPlayback()
     current?.stop(waitMs = 300)
     retiring = null

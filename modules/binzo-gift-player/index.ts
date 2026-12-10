@@ -20,11 +20,11 @@ export type GiftCacheStats = { files: number; bytes: number; limitBytes: number;
 
 /** One event from the native player view. */
 export type GiftViewEvent =
-  | { playId: string; type: "started"; firstFrameMs: number; decoder: string; videoWidth: number; videoHeight: number }
+  | { playId: string; type: "started"; firstFrameMs: number; decoder: string; videoWidth: number; videoHeight: number; playbackRate?: number }
   | { playId: string; type: "ended"; frames: number; dropped: number; playedMs: number; maxLateMs: number }
-  | { playId: string; type: "error"; code: string; message: string };
+  | { playId: string; type: "error"; code: string; message: string; started?: boolean };
 
-export type GiftViewSource = { playId: string; path: string; sha256: string };
+export type GiftViewSource = { playId: string; path: string; sha256: string; playbackRate?: number };
 
 export type GiftViewProps = ViewProps & {
   source: GiftViewSource | null;
@@ -35,6 +35,7 @@ declare class BinzoGiftPlayerNative extends NativeModule {
   capabilities(): GiftDeviceCapabilities;
   supportsVideo(width: number, height: number, fps: number): boolean;
   cachedAsset(sha256: string): string | null;
+  cachedAssetChecked?(sha256: string, bytes: number): string | null;
   ensureAsset(url: string, sha256: string, bytes: number): Promise<string>;
   cancelAsset(sha256: string): void;
   pruneAssets(keep: string[]): Promise<GiftCacheStats | null>;
@@ -71,8 +72,11 @@ export function giftVideoSupported(width: number, height: number, fps: number): 
 }
 
 /** A verified local file for this hash, or null. Never downloads. */
-export function cachedGiftAsset(sha256: string): string | null {
-  try { return native?.cachedAsset(sha256) ?? null; } catch { return null; }
+export function cachedGiftAsset(sha256: string, bytes?: number): string | null {
+  try {
+    if (bytes !== undefined && native?.cachedAssetChecked) return native.cachedAssetChecked(sha256, bytes);
+    return native?.cachedAsset(sha256) ?? null;
+  } catch { return null; }
 }
 
 /** Resolves with the verified local path; rejects with code GIFT_ASSET_*. */
@@ -92,6 +96,12 @@ export async function pruneGiftAssets(keep: string[]): Promise<void> {
 
 export function giftCacheStats(): GiftCacheStats | null {
   try { return native ? native.cacheStats() : null; } catch { return null; }
+}
+
+/** Catalog-sized disk budget; native clamps it between 16 MiB and 1 GiB. */
+export function setGiftCacheLimit(bytes: number): void {
+  if (!Number.isFinite(bytes) || bytes <= 0) return;
+  try { native?.setCacheLimit(bytes); } catch { /* Older builds keep their default limit. */ }
 }
 
 /** True on mobile data and other metered links; unknown counts as metered. */

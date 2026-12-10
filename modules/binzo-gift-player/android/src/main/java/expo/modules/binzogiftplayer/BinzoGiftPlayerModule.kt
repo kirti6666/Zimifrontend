@@ -36,6 +36,7 @@ class BinzoGiftPlayerModule : Module() {
 
     /** Local path of a verified file, or null (never downloads). */
     Function("cachedAsset") { sha256: String -> cache?.cached(sha256)?.path }
+    Function("cachedAssetChecked") { sha256: String, bytes: Double -> cache?.cached(sha256, bytes.toLong())?.path }
 
     /** Downloads (or joins the download of) one VAP file and resolves its local path. */
     AsyncFunction("ensureAsset") { url: String, sha256: String, bytes: Double, promise: Promise ->
@@ -67,7 +68,7 @@ class BinzoGiftPlayerModule : Module() {
 
     Function("cacheStats") { cache?.stats() ?: emptyMap<String, Any>() }
 
-    /** Background preloading waits for Wi-Fi; an unknown network counts as metered. */
+    /** Network cost information for callers; an unknown network counts as metered. */
     Function("networkMetered") {
       val context = appContext.reactContext?.applicationContext
       val connectivity = context?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager

@@ -34,9 +34,13 @@ html:root :is(#zc-gift-playback,#zr-gift-playback)::before,html:root :is(#zc-gif
 html:root #zc-gift-playback{padding:0}
 html:root :is(#zc-gift-playback>.zc-gift-playback-art,#zr-gift-playback .zr-gift-stage-art>:is(img,canvas,video)){display:block;width:100%;height:100%;min-width:0;min-height:0;max-width:none;max-height:none;object-fit:contain;object-position:center;pointer-events:none!important;background:transparent!important;border:0!important;border-radius:0!important;box-shadow:none!important;filter:none!important;animation:none!important;opacity:1}
 html:root #zr-gift-playback .zr-gift-stage-art>span{font-size:clamp(100px,40vmin,240px);line-height:1}
-/* A small loading ring replaces playback text without covering the conversation. */
-.zg-playback-loading{position:absolute;display:grid;place-items:center;width:44px;height:44px;color:var(--accent-ink);pointer-events:none}
-.zg-loading-spinner{display:block;width:36px;height:36px;animation:zg-loading-spin .85s linear infinite}
+/* Keep preparation out of the full-screen layer; only ready artwork appears. */
+.zg-playback-portal[data-state="loading"]{visibility:hidden!important}
+/* The small ring stays over the listed artwork through screen redraws. */
+html:root :is(.zg-art,.zc-quick-gift-art,.hs-gift-art){position:relative}
+.zg-gift-loading{position:absolute;top:0;right:0;z-index:1;display:grid;place-items:center;width:24px;height:24px;color:var(--accent-ink);background:var(--canvas);border-radius:50%;pointer-events:none}
+.zg-gift-loading[hidden]{display:none!important}
+.zg-loading-spinner{display:block;width:18px;height:18px;animation:zg-loading-spin .85s linear infinite}
 .zg-loading-spinner>circle:first-child{stroke:color-mix(in srgb,var(--ink) 20%,var(--canvas))}
 .zg-loading-spinner>circle:last-child{stroke:currentColor}
 @keyframes zg-loading-spin{to{transform:rotate(360deg)}}

@@ -20,9 +20,10 @@ function hsTargetGift() {
   // the target stays the same gift by name and then shares its current ID.
   return gifts.find(gift => gift.id === HostStudio.giftId) || (HostStudio.giftName && gifts.find(gift => gift.name === HostStudio.giftName)) || gifts[0] || null;
 }
-function hsGiftArt(gift) {
+function hsGiftArt(gift, loading = false) {
   const src = gift && giftStillUrl(gift.name, gift.mediaUrl, gift.coverUrl);
-  return src ? `<img src="${src}" alt="">` : esc(gift?.emoji || '🎁');
+  const art = src ? `<img src="${src}" alt="">` : esc(gift?.emoji || '🎁');
+  return art + (loading && gift ? window.ZimiGiftPlayback?.loadingIndicator(giftMotionUrl(gift.name, gift.mediaUrl)) || '' : '');
 }
 function hsGiftProgress(gift = hsTargetGift()) {
   if (!gift) return 0;
@@ -267,7 +268,7 @@ function hsTargets() {
 }
 function hsGiftRail() {
   if (!hsCatalog().length || !DEMO && contentPending('catalog')) return hsCatalogPlaceholder(true);
-  return `<div class="hs-gift-rail" role="group" aria-label="Gift targets" data-lenis-prevent>${hsCatalog().map(gift => `<button type="button" aria-label="Choose ${esc(gift.name)} as gift target" onclick="hsChooseGift('${domId(gift.id)}',true)"><span class="hs-gift-art">${hsGiftArt(gift)}</span><small>${giftPriceMarkup(gift,9)}</small></button>`).join('')}</div>`;
+  return `<div class="hs-gift-rail" role="group" aria-label="Gift targets" data-lenis-prevent>${hsCatalog().map(gift => `<button type="button" aria-label="Choose ${esc(gift.name)} as gift target" onclick="hsChooseGift('${domId(gift.id)}',true)"><span class="hs-gift-art">${hsGiftArt(gift,true)}</span><small>${giftPriceMarkup(gift,9)}</small></button>`).join('')}</div>`;
 }
 function hsPaintTargets() {
   document.querySelectorAll('.hs-targets').forEach(node => { node.outerHTML = hsTargets(); });

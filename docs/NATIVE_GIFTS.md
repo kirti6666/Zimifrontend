@@ -30,13 +30,22 @@ The layer sits above the WebView and the native call video, never takes touches 
 
 A variant is used only when a hardware decoder accepts its video size and frame rate (`giftVideoSupported`). Dropping more than 12% of frames, a decoder error, a stall or a GL error moves later gifts of that session one step down (two at most).
 
+Gift presentation now requests **1.25x speed** from `GIFT_PLAYBACK_RATE` in `src/gifts/protocol.ts`, matching the web player. Native timestamps and the final frame interval are divided by the rate; the decoder traverses the file once. Hardware support is checked for the faster effective frame rate. Started events report the actual rate so older installed native modules retain correct 1x completion/watchdog timing until upgraded. Duplicate play IDs and started callbacks are ignored; a destroyed surface cannot start the same request again. An interruption after the first rendered frame ends the gift without replaying a web fallback.
+
 ## Cache (`GiftAssetCache.kt`)
 
 - `cacheDir/gift-vap/<sha256>.mp4`: content-addressed, so a changed file is a new file and a cached one is never re-downloaded.
 - HTTPS only, at most 20 MB. Size and SHA-256 are checked while streaming; a file becomes visible only after both match.
 - Two downloads at a time; requests for the same file share one download; three attempts (0.5 s, then 2 s apart) except for HTTP 4xx and cancellation.
 - Trimmed to 200 MB, least recently used first. Files that are playing are pinned and never evicted. Files no longer in the catalog are removed when a catalog arrives.
-- Preloading runs one file at a time, only on unmetered networks, never during a call, up to 60% of the cache, choosing the size a call would use.
+- After the authenticated startup catalog arrives, `src/gifts/preload.ts` queues every gift's device-compatible call variant, then the sharper chat variant on capable phones. It runs one background transfer at a time on Wi-Fi **or mobile data**, without blocking launch. Cached files are reused across app launches; a changed SHA-256 downloads a new version.
+- The disk budget starts at 200 MiB and grows to the selected catalog's byte size plus 20 MiB, capped at 1 GiB. Catalogs beyond that cap keep a stable fitting subset instead of repeatedly evicting and downloading their own files; remaining gifts download on selection/playback. The native cache retains 32 MiB of free device storage and refuses a download that cannot fit.
+- Bulk work pauses/cancels when the app backgrounds, a call starts, connectivity is lost or an animation plays. The active animation's shared download is protected. Work resumes after the call, on foreground return or network recovery. Each failed file gets the native retry policy plus one delayed background round; later recovery allows another attempt. Sign-out clears queued catalog work, retaining useful disk files.
+- Local cache hits check the catalog byte length without hashing the whole file on the UI thread. A truncated cache file is fetched and verified again. A request made immediately after cancellation waits for old writer cleanup before starting a replacement.
+
+The gift catalog requires authentication. On a fresh installation preloading therefore starts after sign-in/onboarding supplies the catalog, not on the unauthenticated login screen. Existing signed-in installations warm as the app's normal startup catalog arrives. First-use download time still depends on network speed; cache files can also be removed by the OS under storage pressure.
+
+The renderer resolves GL bindings once per program and uses high-precision packed texture coordinates where supported, reducing per-frame allocations and coordinate rounding on large canvases. Older GLES2 hardware falls back to its supported precision. Original authored pixels and canvas proportions are preserved; runtime scaling cannot restore missing source detail.
 
 ## Logging
 
@@ -79,7 +88,10 @@ Catalog field (optional; older apps ignore it), largest size first:
 ## Tests
 
 - `npm run test:native-gifts`: catalog parsing, message validation, quality choice, controller timing, fallbacks, downgrades, preloading and the page's native path.
+- `node scripts/test-native-gift-cache.cjs`: 12 deterministic tests against the compiled native cache, including immediate retry after cancellation, file repair, deduplication and pinned LRU behavior. Compile first with `android/gradlew :binzo-gift-player:bundleLibRuntimeToJarDebug`.
+- `npm run test:gift-playback`: includes browser tests for whole-catalog caching, offline playback after document restart, call/background pauses and foreground recovery.
 - `node scripts/test-native-gift-player.cjs <serial> [vap-dir]`: on a USB-connected phone. Builds a small self-instrumented APK (`com.binzolive.giftsmoke`) from the module's compiled classes, plays synthetic and real VAP files, reads back composited pixels, measures first frame, dropped frames, CPU and memory, checks stop and replace, two decoders at once and the verified HTTPS cache, then uninstalls itself. The installed BinzoLive app is not touched. Build the app once first (`npx expo run:android` or `gradlew :app:assembleDebug`). The report is saved to `artifacts/native-gift-player-device.log`.
+- `node scripts/test-native-gift-speed.cjs <serial> [vap-dir]`: the same pixel/decoder checks at 1.25x, requiring one started/ended lifecycle and the shorter complete timeline. The isolated speed test does not alter the original smoke runner or installed BinzoLive app.
 - Backend: `npx tsx --test tests/gift-vap.test.ts tests/gift-video-processing.test.ts` (real ffmpeg; production uses Debian's ffmpeg 5.1).
 - Admin dashboard: `npm test` includes `tests/gift-vap.test.ts`.
 
@@ -101,3 +113,13 @@ realme RMX2001, Android 11, 5.7 GB RAM, 8 cores, 1080 × 2285, decoder `OMX.MTK.
 - Cache: 1.5 MB HTTPS download in 1.9 s, SHA-256 verified.
 
 Not measured yet: the in-app overlay above a live call on real accounts. That needs the backend deployed (so the catalog carries `media.animation`) and an APK containing the module.
+
+### Optimization regression, 2026-12-10
+
+The updated module compiled and passed 169 checks on the same realme RMX2001, including exact colour, alpha and orientation for seven synthetic files through 1080p. Three cached Tencent demo plays started in 212/180/212 ms, showed all 80 frames with zero drops, and ran for 3203/3203/3202 ms against a 3200 ms source. Process PSS was 36 MB before, during and after this short test. The 1,519,065-byte HTTPS cache fixture downloaded in 943 ms and passed integrity/failure checks. Report: `artifacts/native-gift-player-device.log`.
+
+An initial cold timing failure exposed decoder/GL initialization consuming the animation timeline. The player now anchors that timeline to the first presented frame; the final run passed. These measurements are a device regression check, not proof of sub-200-ms startup on every gift/device or of live-call, long-session or thermal performance. Existing low-resolution sources still require better originals for additional detail.
+
+Build the updated web bundle with `npm run build:web`, then use `npm run android:rebuild` for an Android development build containing the native changes. A web bundle update alone cannot update the native renderer/cache. This work did not publish a release APK or change the installed BinzoLive app.
+
+The subsequent 1.25x speed regression passed 189 physical-device checks on the same phone: the 3.2-second Tencent source completed in 2.563-2.564 seconds, all 80 frames once, zero dropped frames and exactly one start/end callback. First-frame startup was 160-182 ms and process PSS remained 36 MB in the short run. Seven colour/alpha fixtures through 1080p passed. Report: `artifacts/native-gift-speed-device.log`. The Expo view's surface-recreation guard compiled; this isolated test directly exercises the player, not a full live-call view lifecycle.

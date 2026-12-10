@@ -100,13 +100,14 @@ function createFixture() {
       const ctx = canvas.getContext('2d'); ctx.drawImage(video, 0, 0);
       const pixel = (x, y) => [...ctx.getImageData(x, y, 1, 1).data];
       const bounds = video.getBoundingClientRect(), control = document.getElementById('control').getBoundingClientRect();
-      return { size: [video.videoWidth, video.videoHeight], duration: video.duration, corner: pixel(8, 8), green: pixel(110, 100),
+      return { size: [video.videoWidth, video.videoHeight], duration: video.duration, rate:video.playbackRate, loop:video.loop, corner: pixel(8, 8), green: pixel(110, 100),
         pink: pixel(40, 100), partial: pixel(80, 160), fit: getComputedStyle(video).objectFit,
         bounds: [bounds.x, bounds.y, bounds.width, bounds.height], control: document.elementFromPoint(control.x + 5, control.y + 5).id,
         gl: __glCalls, callbacks: __frameCallbacks, canvas: __player.element.querySelectorAll('canvas').length };
     });
     assert.deepEqual(decoded.size, [width, height], 'Native video retains encoded dimensions');
     assert.ok(decoded.duration >= 3.9 && decoded.duration <= 4.1, 'The complete encoded timeline overrides stale receipt duration');
+    assert.equal(decoded.rate,1.25,'Video plays 25 percent faster without modifying source frames');assert.equal(decoded.loop,false,'Native alpha video plays once');
     assert.equal(decoded.corner[3], 0, 'Actual decoded WebM pixels have transparent background');
     near(decoded.green, [20, 220, 30, 255], 5, 'Legitimate opaque green artwork survives without a second chroma key');
     near(decoded.pink, [230, 45, 130, 255], 5, 'Opaque artwork retains its colors');
@@ -151,7 +152,7 @@ function createFixture() {
       const box = video.getBoundingClientRect(); return [box.width, box.height, getComputedStyle(video).objectFit];
     }), [320, 480, 'contain'], 'Call playback uses the same full-surface native video placement');
     await page.locator('#zr-gift-playback').waitFor({ state: 'detached' });
-    assert.ok(await page.evaluate(() => __callElapsed >= 3700), 'Playback reaches the actual video end despite a shorter receipt duration');
+    assert.ok(await page.evaluate(() => __callElapsed >= 3000 && __callElapsed < 4000), 'Playback reaches the actual video end at 1.25x despite a shorter receipt duration');
     assert.equal(await page.evaluate(() => !__callVideo.isConnected && __callVideo.paused && !__callVideo.getAttribute('src')), true);
     assert.equal(requests.filter(url => url === media).length, 1, 'Chat and call reuse original processed bytes and preserve signed queries');
 

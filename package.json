@@ -26,7 +26,7 @@
     "test:gift-chroma": "node scripts/test-gift-chroma.cjs",
     "test:gift-video": "npm run build:web && node scripts/test-gift-chroma.cjs && node scripts/test-gift-video.cjs && node scripts/test-gift-webm.cjs",
     "test:gift-webm": "node scripts/test-gift-webm.cjs",
-    "test:gift-playback": "npm run build:web && node scripts/test-gift-chroma.cjs && node scripts/test-gift-playback-core.cjs && node scripts/test-gift-playback-progressive.cjs && node scripts/test-gift-play-once.cjs && node scripts/test-gift-originals.cjs && node scripts/test-gift-motion.cjs && node scripts/test-call-gift-sync.cjs && node scripts/test-chat-gift-playback.cjs && node scripts/test-gift-native-web.cjs",
+    "test:gift-playback": "npm run build:web && node scripts/test-gift-cache.cjs && node scripts/test-gift-chroma.cjs && node scripts/test-gift-playback-core.cjs && node scripts/test-gift-playback-progressive.cjs && node scripts/test-gift-list-loading.cjs && node scripts/test-gift-play-once.cjs && node scripts/test-gift-originals.cjs && node scripts/test-gift-motion.cjs && node scripts/test-call-gift-sync.cjs && node scripts/test-chat-gift-playback.cjs && node scripts/test-gift-native-web.cjs",
     "test:native-gifts": "npm run build:web && node --test scripts/test-native-gifts.cjs && node scripts/test-gift-native-web.cjs",
     "test:call-gift-sync": "npm run build:web && node scripts/test-call-gift-sync.cjs",
     "test:api-adapter": "node scripts/test-api-adapter.cjs",

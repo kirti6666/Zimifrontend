@@ -6,6 +6,8 @@
 
 export type VapQuality = "high" | "standard" | "low";
 export const VAP_QUALITIES: readonly VapQuality[] = ["high", "standard", "low"];
+/** A small speed increase, shared with the web gift player's presentation policy. */
+export const GIFT_PLAYBACK_RATE = 1.25;
 
 /** One encoded size of a VAP animation (the server's media.animation.variants). */
 export interface GiftAnimationVariant {

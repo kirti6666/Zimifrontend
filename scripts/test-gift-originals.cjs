@@ -76,7 +76,7 @@ const root = path.resolve(__dirname, '..');
           sha256: [...new Uint8Array(hash)].map(n => n.toString(16).padStart(2, '0')).join('') };
       });
       assert.match(proof.url, /^blob:/, 'Warmed playback reuses original bytes through the existing player');
-      // The authored frames play once: only the original's loop field changes.
+      // Authored frame payloads stay intact; only loop and delay metadata changes.
       const once = createHash('sha256').update(playOnceBytes(bytes)).digest('hex');
       assert.notEqual(once, entry.sha256, 'The authored original asks to loop forever');
       assert.deepEqual({ width: proof.width, height: proof.height, bytes: proof.bytes, sha256: proof.sha256 }, { width: entry.width, height: entry.height, bytes: entry.bytes, sha256: once });

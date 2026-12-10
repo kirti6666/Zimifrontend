@@ -93,14 +93,26 @@ test('quality follows the device class, calls and session downgrades', () => {
 });
 
 function harness(options = {}) {
-  const posts = [], shows = [], diagnostics = [], ensures = [], pruned = [], timers = [];
+  const posts = [], shows = [], diagnostics = [], ensures = [], pruned = [], timers = [], cancelled = [], limits = [];
   const files = new Map(options.cached || []);
+  const inflight = new Map();
+  let cacheLimit = options.limitBytes ?? 200 * 1024 * 1024;
   const native = {
     cachedGiftAsset: hash => files.get(hash) ?? null,
-    ensureGiftAsset: (url, hash, bytes) => new Promise((resolve, reject) => ensures.push({ url, hash, bytes, resolve: value => { files.set(hash, value); resolve(value); }, reject })),
-    giftCacheStats: () => ({ files: 0, bytes: 0, limitBytes: options.limitBytes ?? 200 * 1024 * 1024, pinned: 0, downloading: 0 }),
-    giftCapabilities: () => ({ version: 1, sdk: 34, lowRam: false, totalRamMb: 3700, memoryClassMb: 256, cores: 8, screenWidth: 1080, screenHeight: 2400, hardwareAvc: true, decoders: [] }),
+    ensureGiftAsset: (url, hash, bytes) => {
+      if (inflight.has(hash)) return inflight.get(hash).promise;
+      const job = { url, hash, bytes };
+      job.promise = new Promise((resolve, reject) => {
+        job.resolve = value => { if (inflight.get(hash) === job) inflight.delete(hash); files.set(hash, value); resolve(value); };
+        job.reject = error => { if (inflight.get(hash) === job) inflight.delete(hash); reject(error); };
+      });
+      inflight.set(hash, job); ensures.push(job); return job.promise;
+    },
+    giftCacheStats: () => ({ files: 0, bytes: 0, limitBytes: cacheLimit, pinned: 0, downloading: 0 }),
+    giftCapabilities: () => ({ version: 1, sdk: 34, lowRam: false, totalRamMb: options.high ? 7600 : 3700, memoryClassMb: 256, cores: 8, screenWidth: 1080, screenHeight: 2400, hardwareAvc: true, decoders: [] }),
     giftNetworkMetered: () => options.metered ?? true,
+    cancelGiftAsset: hash => { cancelled.push(hash); inflight.get(hash)?.reject(new Error('cancelled')); },
+    setGiftCacheLimit: bytes => { limits.push(bytes); if (!options.limitBytes) cacheLimit = bytes; },
     giftVideoSupported: () => true,
     pruneGiftAssets: async keep => { pruned.push(keep); },
   };
@@ -112,7 +124,7 @@ function harness(options = {}) {
   }, { setTimeout: fakeTimeout, clearTimeout: fakeClear });
   const playback = controller.createGiftPlayback(message => posts.push(plain(message)), state => shows.push(state && plain(state)));
   const fire = ms => timers.filter(timer => !timer.cleared && timer.ms === ms).forEach(timer => { timer.cleared = true; timer.fn(); });
-  return { playback, posts, shows, diagnostics, ensures, pruned, timers, fire, files, controller };
+  return { playback, posts, shows, diagnostics, ensures, pruned, timers, fire, files, controller, cancelled, limits };
 }
 const media = 'https://cdn.example.test/gifts/rose.webm';
 const catalog = (extra = {}) => ({ gifts: [{ id: 'g1', name: 'Rose', emoji: '🌹', coins: 10, mediaUrl: media, animation: protocol.giftAnimationFrom(animation()), ...extra }, { id: 'g2', name: 'Kiss', emoji: '💋', coins: 5, mediaUrl: 'https://cdn.example.test/gifts/kiss.webp' }], packs: [], paymentsAvailable: false });
@@ -137,6 +149,51 @@ test('a cached VAP plays at once and reports start and end with its quality', as
   assert.equal(h.playback.history().at(-1).frames, 120);
   h.playback.viewEvent({ playId: 'gift-1', type: 'ended', frames: 1, dropped: 0, playedMs: 1, maxLateMs: 0 });
   assert.equal(h.posts.filter(post => post.data.type === 'ended').length, 1, 'Late native events never repeat an end');
+});
+
+test('a gift plays only once despite duplicate requests, started callbacks and late delivery', () => {
+  const h = harness({ cached: [[sha('b'), '/cache/b.mp4']] });
+  h.playback.catalog(catalog());
+  h.playback.handle(playMessage('once'));
+  const count = h.shows.length;
+  h.playback.handle(playMessage('once'));
+  assert.equal(h.shows.length, count, 'Duplicate delivery cannot tear down and restart the decoder');
+  const started = { playId: 'once', type: 'started', firstFrameMs: 50, decoder: 'hardware', videoWidth: 1456, videoHeight: 1280, playbackRate: 1.25 };
+  h.playback.viewEvent(started); h.playback.viewEvent(started);
+  assert.equal(h.posts.filter(item => item.data.type === 'started').length, 1);
+  assert.equal(h.posts.at(-1).data.durationMs, 4000, 'The 5-second source is reported as a complete 4-second play');
+  assert.equal(h.playback.history().at(-1).playbackRate, 1.25);
+  h.playback.viewEvent({ playId: 'once', type: 'ended', frames: 120, dropped: 0, playedMs: 4000, maxLateMs: 0 });
+  const finished = h.shows.length;
+  h.playback.handle(playMessage('once'));
+  assert.equal(h.shows.length, finished, 'A completed transfer cannot replay');
+  h.playback.handle(playMessage('new-send'));
+  assert.equal(h.shows.at(-1).playId, 'new-send', 'A new gift send may play the same artwork once again');
+});
+
+test('native layer passes the faster rate and watchdog follows the actual decoder rate', () => {
+  const { GiftAnimationLayer } = load('src/gifts/view.tsx', {
+    react: { useState: () => [390, () => {}] },
+    'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
+    'react-native': { StyleSheet: { absoluteFill: {} }, View: 'View' },
+    '../../modules/binzo-gift-player': { BinzoGiftView: 'BinzoGiftView', giftPlayerAvailable: true },
+  });
+  const state = { playId: 'fast', path: '/cache/b.mp4', sha256: sha('b'), rect: playMessage().data.rect, viewport: playMessage().data.viewport, hidden: false, width: 720, height: 1280 };
+  assert.equal(GiftAnimationLayer({ state, onEvent() {} }).props.children.props.source.playbackRate, 1.25);
+  const h = harness({ cached: [[sha('b'), '/cache/b.mp4']] });
+  h.playback.catalog(catalog()); h.playback.handle(playMessage('fast'));
+  h.playback.viewEvent({ playId: 'fast', type: 'started', firstFrameMs: 50, decoder: 'hardware', videoWidth: 1456, videoHeight: 1280, playbackRate: 1.25 });
+  h.fire(9000);
+  assert.equal(h.posts.at(-1).data.code, 'decoder-stalled', 'A stalled 4-second play is stopped after its safety margin');
+});
+
+test('an interrupted first native frame cannot replay through the web fallback', () => {
+  const h = harness({ cached: [[sha('b'), '/cache/b.mp4']] });
+  h.playback.catalog(catalog()); h.playback.handle(playMessage('surface'));
+  h.playback.viewEvent({ playId: 'surface', type: 'error', code: 'playback-failed', message: 'surface removed', started: true });
+  assert.equal(h.posts.at(-1).data.started, true, 'The page finishes a partially displayed native gift instead of replaying it');
+  h.playback.viewEvent({ playId: 'surface', type: 'started', firstFrameMs: 50, decoder: 'hardware', videoWidth: 1456, videoHeight: 1280, playbackRate: 1.25 });
+  assert.equal(h.posts.length, 1, 'A queued stale first-frame event cannot restart the lifecycle');
 });
 
 test('cold files download, and slow or failed downloads hand playback back to the page', async () => {
@@ -230,12 +287,12 @@ test('decoder failures fall back once and later gifts use a lower quality', () =
   assert.deepEqual(running.posts.at(-1).data, { playId: 'gift-run', type: 'error', code: 'decoder-stalled', started: true }, 'A stall after the first frame ends the gift instead of replaying it');
 });
 
-test('background preloading runs one file at a time on unmetered networks and pauses for calls', async () => {
+test('whole catalog preloading runs serially on mobile data and pauses for calls', async () => {
   const metered = harness({ metered: true });
   metered.playback.catalog(catalog());
-  assert.equal(metered.ensures.length, 0, 'Mobile data downloads gifts only when one is chosen or received');
-  metered.playback.handle({ type: 'gift.preload', data: { mediaUrl: media } });
-  assert.equal(metered.ensures.length, 1, 'Selecting a gift preloads its file');
+  assert.equal(metered.ensures.length, 0, 'Catalog handling does not start heavy work synchronously');
+  metered.fire(100);
+  assert.equal(metered.ensures.length, 1, 'Background preload includes mobile data');
   assert.equal(metered.ensures[0].hash, sha('b'), 'Preloading picks the variant a call would play');
 
   const twoGifts = { ...catalog(), gifts: [catalog().gifts[0], { ...catalog().gifts[0], id: 'g3', mediaUrl: 'https://cdn.example.test/gifts/castle.webm', animation: protocol.giftAnimationFrom(animation([variant('standard', [720, 1280], { sha256: sha('d') })])) }] };
@@ -244,16 +301,185 @@ test('background preloading runs one file at a time on unmetered networks and pa
   wifi.playback.catalog(twoGifts);
   assert.equal(wifi.ensures.length, 0, 'No background downloads during a call');
   wifi.playback.event({ type: 'call.ended' });
+  wifi.fire(100);
   assert.equal(wifi.ensures.length, 1, 'Preloading resumes after the call, one file at a time');
   wifi.ensures[0].resolve('/cache/b.mp4');
   await new Promise(resolve => setImmediate(resolve));
   await new Promise(resolve => setImmediate(resolve));
+  wifi.fire(100);
   assert.equal(wifi.ensures.length, 2);
   assert.equal(wifi.ensures[1].hash, sha('d'));
 
   const small = harness({ metered: false, limitBytes: 5 * 1024 * 1024 });
   small.playback.catalog(twoGifts);
-  assert.equal(small.ensures.length, 0, 'Preloading never fills more than part of the cache');
+  small.fire(100);
+  assert.equal(small.ensures.length, 1, 'A small cache still fits one gift');
+  assert.equal(small.playback.preloadStatus().deferred, 1, 'Oversized catalogs do not churn through the LRU');
+});
+
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const twoGifts = () => ({ ...catalog(), gifts: [catalog().gifts[0], { ...catalog().gifts[0], id: 'other', mediaUrl: 'https://cdn.example.test/other.webm', animation: protocol.giftAnimationFrom(animation([variant('standard', [720, 1280], { sha256: sha('d') })])) }] });
+
+const preloadMessage = mediaUrl => ({ type: 'gift.preload', data: { mediaUrl } });
+
+test('selection keeps one speculative transfer and a committed gift supersedes it', async () => {
+  const h = harness(), other = twoGifts().gifts[1].mediaUrl;
+  h.playback.catalog(twoGifts());
+  h.playback.handle(preloadMessage(media));
+  h.playback.handle(preloadMessage(media));
+  assert.equal(h.ensures.length, 1, 'Repeated selection reuses the same transfer');
+  h.playback.handle(preloadMessage(other));
+  assert.deepEqual(h.cancelled, [sha('b')], 'Changing selection cancels the obsolete speculative asset');
+  assert.equal(h.ensures.length, 2);
+  await tick();
+  h.playback.handle(preloadMessage(other));
+  assert.equal(h.ensures.length, 2, 'The old cancellation callback cannot clear the newer selection');
+  h.playback.handle(playMessage('commit'));
+  assert.deepEqual(h.cancelled, [sha('b'), sha('d')], 'The committed gift replaces a different selected download');
+  assert.equal(h.ensures.at(-1).hash, sha('b'));
+  h.ensures.at(-1).resolve('/cache/b.mp4'); await tick();
+  assert.equal(h.shows.at(-1).playId, 'commit');
+});
+
+test('selection hands a matching transfer to playback without cancelling or duplicating it', async () => {
+  const h = harness(), other = twoGifts().gifts[1].mediaUrl;
+  h.playback.catalog(twoGifts());
+  h.playback.handle(preloadMessage(media));
+  h.playback.handle(playMessage('matching'));
+  assert.equal(h.ensures.length, 1, 'A committed send joins its selected file');
+  assert.deepEqual(h.cancelled, []);
+  h.playback.handle(preloadMessage(other));
+  h.playback.handle(preloadMessage(media));
+  assert.deepEqual(h.cancelled, [sha('d')], 'Selecting the active gift cancels only the obsolete speculative transfer');
+  assert.equal(h.ensures.length, 2, 'Selecting an active file does not create another download');
+  h.ensures[0].resolve('/cache/b.mp4'); await tick();
+  assert.equal(h.shows.at(-1).playId, 'matching', 'Active playback survives picker changes');
+});
+
+test('selection cancellation preserves shared catalog downloads and retirement cannot steal ownership', async () => {
+  const h = harness(), other = twoGifts().gifts[1].mediaUrl;
+  h.playback.catalog(twoGifts()); h.fire(100);
+  h.playback.handle(preloadMessage(media));
+  assert.equal(h.ensures.length, 1, 'Selecting a catalog-owned flight joins it');
+  h.playback.handle(preloadMessage(other));
+  assert.deepEqual(h.cancelled, [], 'The catalog still owns the first file');
+  h.ensures[0].resolve('/cache/b.mp4'); await tick(); h.fire(100);
+  assert.equal(h.ensures.length, 2, 'The catalog joins the current selected asset too');
+  h.playback.handle(preloadMessage(media));
+  assert.deepEqual(h.cancelled, [], 'A newly shared catalog flight is not cancelled by selection changes');
+  h.ensures[1].resolve('/cache/d.mp4'); await tick();
+  h.playback.handle(playMessage('warm-other', { mediaUrl: other }));
+  assert.equal(h.shows.at(-1).path, '/cache/d.mp4');
+});
+
+test('speculative selection is cleared on background, disconnect, sign-out, reload and close', async () => {
+  const actions = [
+    h => h.playback.event({ type: 'app.background' }),
+    h => h.playback.event({ type: 'connection.status', data: { connected: false } }),
+    h => h.playback.event({ type: 'session.none' }),
+    h => h.playback.stop(),
+    h => h.playback.close(),
+  ];
+  for (const stop of actions) {
+    const h = harness(); h.playback.catalog(catalog()); h.playback.handle(preloadMessage(media));
+    stop(h); await tick();
+    assert.deepEqual(h.cancelled, [sha('b')], 'Retirement cancels an unshared selected transfer');
+    assert.equal(h.shows.length, 0, 'Cancelled preloading never starts an animation');
+  }
+  const offline = harness(); offline.playback.catalog(catalog());
+  offline.playback.event({ type: 'connection.status', data: { connected: false } });
+  offline.playback.handle(preloadMessage(media));
+  assert.equal(offline.ensures.length, 0, 'Offline selection does not fill the native executor queue');
+});
+
+test('background and call suspension cancel only background work, then resume the queue', async () => {
+  const h = harness();
+  h.playback.catalog(twoGifts()); h.fire(100);
+  h.playback.event({ type: 'app.background' });
+  assert.deepEqual(h.cancelled, [sha('b')]);
+  await tick(); h.fire(100);
+  assert.equal(h.ensures.length, 1);
+  h.playback.event({ type: 'app.foreground' }); h.fire(100);
+  assert.equal(h.ensures.length, 2);
+  h.ensures[1].resolve('/b.mp4'); await tick();
+  h.playback.event({ type: 'call.connected', data: { callId: 'current' } });
+  h.playback.event({ type: 'call.ended', data: { callId: 'previous' } }); h.fire(100);
+  assert.equal(h.ensures.length, 2, 'Ending an old call cannot resume downloads during the current call');
+  h.playback.event({ type: 'call.ended', data: { callId: 'current' } }); h.fire(100);
+  assert.equal(h.ensures[2].hash, sha('d'));
+  h.playback.close(); await tick(); h.fire(100);
+  assert.equal(h.ensures.length, 3);
+});
+
+test('an offline first asset retries even when the tail was already cached; retries are bounded', async () => {
+  const h = harness({ cached: [[sha('d'), '/d.mp4']] });
+  h.playback.catalog(twoGifts()); h.fire(100);
+  h.ensures[0].reject(new Error('offline')); await tick(); h.fire(100);
+  h.fire(30000);
+  assert.equal(h.ensures.length, 2, 'Cached tail does not strand the failed first download');
+  h.ensures[1].reject(new Error('offline')); await tick(); h.fire(100); h.fire(30000);
+  assert.equal(h.ensures.length, 2, 'Broken assets do not retry forever');
+  h.playback.event({ type: 'app.foreground' }); h.fire(100);
+  assert.equal(h.ensures.length, 3, 'Foreground provides a new retry opportunity');
+});
+
+test('catalog replacement and sign-out cancel obsolete work without clearing useful disk files', async () => {
+  const h = harness();
+  h.playback.catalog(twoGifts()); h.fire(100);
+  h.playback.event({ type: 'session.none' }); await tick(); h.fire(100);
+  assert.equal(h.ensures.length, 1);
+  assert.equal(h.playback.preloadStatus().total, 0);
+  h.playback.handle(playMessage());
+  assert.equal(h.posts.at(-1).data.code, 'no-animation');
+  h.playback.catalog({ ...catalog(), gifts: [twoGifts().gifts[1], twoGifts().gifts[1]] }); h.fire(100);
+  h.ensures[1].resolve('/d.mp4'); await tick(); h.fire(100);
+  assert.equal(h.ensures.length, 2, 'Duplicate catalog assets are downloaded once');
+  h.playback.catalog({ ...catalog(), gifts: [twoGifts().gifts[1]] }); h.fire(100);
+  assert.equal(h.ensures.length, 2, 'Refresh uses existing disk files');
+});
+
+test('all device-compatible gifts fit beyond the old 60 percent budget; chat quality is warmed too', async () => {
+  const h = harness();
+  const gifts = Array.from({ length: 55 }, (_, index) => ({ ...catalog().gifts[0], id: String(index), mediaUrl: `https://cdn.example.test/${index}.webm`,
+    animation: protocol.giftAnimationFrom(animation([variant('standard', [720, 1280], { sha256: index.toString(16).padStart(64, '0') })])) }));
+  h.playback.catalog({ ...catalog(), gifts });
+  assert.ok(h.limits[0] > 200 * 1024 * 1024, 'Disk budget grows to fit the catalog rather than omitting later gifts');
+  for (let index = 0; index < gifts.length; index++) {
+    h.fire(100);
+    assert.equal(h.ensures.length, index + 1, 'Only one background request is active');
+    h.ensures[index].resolve(`/cache/${index}.mp4`); await tick();
+  }
+  h.fire(100); h.fire(30000);
+  assert.equal(h.ensures.length, gifts.length);
+  assert.equal(h.playback.preloadStatus().deferred, 0);
+  const high = harness({ high: true }); high.playback.catalog(catalog()); high.fire(100);
+  assert.equal(high.ensures[0].hash, sha('b'), 'Calls get their compatible 720p variant first');
+  high.ensures[0].resolve('/b.mp4'); await tick(); high.fire(100);
+  assert.equal(high.ensures[1].hash, sha('a'), 'High-end chat playback also has its 1080p variant ready');
+});
+
+test('a foreground retry does not wait behind an old retry timer', async () => {
+  const h = harness(); h.playback.catalog(catalog()); h.fire(100);
+  h.ensures[0].reject(new Error('offline')); await tick();
+  h.playback.event({ type: 'app.foreground' }); h.fire(100);
+  assert.equal(h.ensures.length, 2);
+  h.fire(30000);
+  assert.equal(h.ensures.length, 2, 'Retired retry timer does not start duplicate work');
+});
+
+test('network recovery resumes failed preload without restarting the application', async () => {
+  const h = harness(); h.playback.catalog(catalog());
+  h.playback.event({ type: 'connection.status', data: { connected: false } }); h.fire(100);
+  assert.equal(h.ensures.length, 0);
+  h.playback.event({ type: 'connection.status', data: { connected: true } }); h.fire(100);
+  assert.equal(h.ensures.length, 1);
+  h.ensures[0].reject(new Error('network')); await tick(); h.fire(30000);
+  h.ensures[1].reject(new Error('network')); await tick();
+  h.playback.event({ type: 'connection.status', data: { connected: true } }); h.fire(100);
+  assert.equal(h.ensures.length, 2, 'Ordinary successful API requests do not reset the retry limit');
+  h.playback.event({ type: 'connection.status', data: { connected: false } });
+  h.playback.event({ type: 'connection.status', data: { connected: true } }); h.fire(100);
+  assert.equal(h.ensures.length, 3);
 });
 
 test('the native layer keeps the animation shape inside the page box', () => {

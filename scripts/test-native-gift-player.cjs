@@ -225,8 +225,14 @@ function download(url) {
     run(path.join(build, exe('aapt')), ['package', '-f', '-0', 'mp4', '-M', manifest, '-I', androidJar, '-A', assets, '-F', unsigned]);
     run(path.join(build, exe('aapt')), ['add', unsigned, ...fs.readdirSync(dex).filter(file => file.endsWith('.dex'))], { cwd: dex });
     run(path.join(build, exe('zipalign')), ['-f', '-p', '4', unsigned, aligned]);
-    run(path.join(javaBin, exe('java')), ['-jar', path.join(build, 'lib/apksigner.jar'), 'sign', '--ks', path.join(root, 'android/app/debug.keystore'),
-      '--ks-key-alias', 'androiddebugkey', '--ks-pass', 'pass:android', '--key-pass', 'pass:android', '--out', apk, aligned]);
+    // A throwaway key per run: the app's own keystore signs only the app.
+    const keystore = path.join(temp, 'smoke.p12');
+    run(path.join(javaBin, exe('keytool')), ['-genkeypair', '-keystore', keystore, '-storetype', 'PKCS12', '-storepass', 'giftsmoke', '-keypass', 'giftsmoke',
+      '-alias', 'giftsmoke', '-keyalg', 'RSA', '-keysize', '2048', '-validity', '2', '-dname', 'CN=BinzoLive gift player smoke test', '-noprompt']);
+    run(path.join(javaBin, exe('java')), ['-jar', path.join(build, 'lib/apksigner.jar'), 'sign', '--ks', keystore,
+      '--ks-key-alias', 'giftsmoke', '--ks-pass', 'pass:giftsmoke', '--key-pass', 'pass:giftsmoke', '--out', apk, aligned]);
+    // A copy left by an interrupted run has another key and would block the install.
+    spawnSync(adb, ['-s', serial, 'uninstall', packageName], { encoding: 'utf8', windowsHide: true, timeout: 30_000 });
     run(adb, ['-s', serial, 'install', '-r', apk]);
     installed = true;
 
