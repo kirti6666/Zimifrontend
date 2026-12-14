@@ -2,6 +2,15 @@
 
 A React Native (Expo) app with creator discovery, private 1:1 video and voice calls, gifts, coin recharge, chats, profiles, settings, and Lenis-powered smooth scrolling.
 
+## Privacy Policy
+
+The Privacy Policy opens from welcome/sign-up and Settings > Privacy & Terms.
+Its plain-text content in `web/privacy-policy.json` is bundled for offline
+reading by `npm run build:web`. Keep it identical to the website's
+`content/privacy-policy.json` when revising the published policy at
+`https://binzolive.com/privacy-policy`, then rebuild the web bundle and app.
+Reading the policy does not grant device permissions or submit consent.
+
 ## Facebetter face effects
 
 Private video calls process outgoing camera frames with Facebetter 2.2.1:
