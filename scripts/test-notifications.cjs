@@ -77,6 +77,9 @@ async function requestAfter(page, type, action) {
   return last(page, type);
 }
 const loadAfter = (page, action) => requestAfter(page, 'notifications.load', action);
+const loads = async page => (await sent(page, 'notifications.load')).length;
+const scrollToEnd = page => page.locator('#scroll-root').evaluate(el => el.scrollTo(0, el.scrollHeight));
+const noticeId = number => `507f1f77bcf86cd799${String(number).padStart(6, '0')}`;
 
 async function result(page, request, items = notices, extra = {}) {
   const data = { items, total: items.length, totalCount: items.length, unreadCount: items.filter(item => !item.read).length, page: request.page || 1, limit: 20, requestId: request.requestId, ...extra };
@@ -207,23 +210,29 @@ async function filters(page, initial) {
 
 async function pagination(page) {
   let request = await loadAfter(page, () => pullToRefresh(page));
-  await result(page, request, notices, { total: 5, totalCount: 5 });
-  request = await loadAfter(page, () => button(page, 'Load more notifications').click());
-  assert.equal(request.page, 2);
+  // A short page leaves the end of the list on screen, so the next page loads by itself.
+  request = await loadAfter(page, () => result(page, request, notices, { total: 5, totalCount: 5 }));
+  assert.equal(request.page, 2, 'The end of a short inbox loads the next page without any button');
+  assert.equal(await button(page, 'Load more notifications').count(), 0, 'There is no Load more button');
   assert.equal(await rows(page).count(), 3, 'Pagination keeps the existing notifications visible');
-  await result(page, request, [notices[2], moreNotice], { total: 5, totalCount: 5 });
+  assert.equal(await page.getByRole('status', { name: 'Loading more notifications', exact: true }).count(), 1, 'The next page shows a loading placeholder');
+  request = await loadAfter(page, () => result(page, request, [notices[2], moreNotice], { total: 5, totalCount: 5 }));
   assert.equal(await rows(page).count(), 4, 'Overlapping result pages are deduplicated by notification ID');
-  request = await loadAfter(page, () => button(page, 'Load more notifications').click());
   assert.equal(request.page, 3);
   await failLoad(page, request, 'The next updates could not be loaded.');
   assert.equal(await rows(page).count(), 4, 'A pagination failure preserves the loaded inbox');
   assert.match(await page.locator('.zn-page').innerText(), /The next updates could not be loaded/);
+  const failed = await loads(page);
+  await scrollToEnd(page); await page.waitForTimeout(200);
+  assert.equal(await loads(page), failed, 'A failed page waits for Retry instead of retrying on scroll');
   const retry = await loadAfter(page, () => button(page, 'Retry loading more').click());
   assert.equal(retry.page, 3, 'Retry requests the failed page, without skipping ahead');
   const finalNotice = { ...moreNotice, id: '507f1f77bcf86cd799439015', title: 'All your updates, together' };
   await result(page, retry, [finalNotice], { total: 5, totalCount: 5 });
   assert.equal(await rows(page).count(), 5);
-  assert.equal(await button(page, 'Load more notifications').count(), 0, 'Pagination stops at the server total');
+  await scrollToEnd(page); await page.waitForTimeout(200);
+  assert.equal(await loads(page), failed + 1, 'Pagination stops at the server total');
+  assert.equal(await page.locator('#zn-next').count(), 0, 'The last page removes the scroll trigger');
 
   request = await loadAfter(page, () => pullToRefresh(page));
   await failLoad(page, request, 'Notifications are temporarily unavailable.');
@@ -234,7 +243,38 @@ async function pagination(page) {
   await page.getByRole('heading', { name: "You're all caught up", exact: true }).waitFor();
   request = await loadAfter(page, () => pullToRefresh(page));
   await result(page, request);
-  console.log('PASS notifications: retained pagination, overlap deduplication, failed-page retry, initial failure/retry and true empty inbox');
+  console.log('PASS notifications: automatic next pages, retained pagination, overlap deduplication, failed-page retry, initial failure/retry and true empty inbox');
+}
+
+async function scrollPaging(page) {
+  const notice = number => ({ id: noticeId(number), title: `Inbox update ${number}`, body: 'A longer inbox loads more updates as you scroll.', read: true, createdAt: new Date(now - number * 600000).toISOString(), audience: 'personal' });
+  const first = Array.from({ length: 25 }, (_, index) => notice(100 + index)), second = Array.from({ length: 10 }, (_, index) => notice(200 + index));
+  let request = await loadAfter(page, () => pullToRefresh(page));
+  await result(page, request, first, { total: 35, totalCount: 35 });
+  const settled = await loads(page);
+  await page.waitForTimeout(200);
+  assert.equal(await loads(page), settled, 'A screenful of notifications waits for scrolling before loading more');
+  assert.equal(await page.locator('#zn-next').count(), 1);
+  request = await loadAfter(page, () => scrollToEnd(page));
+  assert.equal(request.page, 2, 'Scrolling near the end loads the next page automatically');
+  await page.locator('#scroll-root').evaluate(el => { el.scrollTo(0, 0); el.scrollTo(0, el.scrollHeight) }); await page.waitForTimeout(200);
+  assert.equal(await loads(page), settled + 1, 'Only one page request is in flight');
+  await result(page, request, second, { total: 35, totalCount: 35 });
+  assert.equal(await rows(page).count(), 35, 'The next page is appended below the loaded notifications');
+  assert.equal(await page.locator('#zn-next').count(), 0, 'The last page removes the scroll trigger');
+
+  request = await loadAfter(page, () => pullToRefresh(page));
+  await result(page, request, first, { total: 60, totalCount: 60, hasMore: true });
+  request = await loadAfter(page, () => scrollToEnd(page));
+  await result(page, request, first, { total: 60, totalCount: 60, hasMore: true });
+  const repeated = await loads(page);
+  await scrollToEnd(page); await page.waitForTimeout(200);
+  assert.equal(await loads(page), repeated, 'A page without new notifications stops automatic paging');
+  assert.equal(await page.locator('#zn-next').count(), 0);
+  await page.locator('#scroll-root').evaluate(el => el.scrollTo(0, 0));
+  request = await loadAfter(page, () => pullToRefresh(page));
+  await result(page, request);
+  console.log('PASS notifications: a long inbox loads its next page only near the end, one request at a time, and stops on a repeated page');
 }
 
 async function dateChips(page) {
@@ -585,24 +625,21 @@ async function activityCategories(page) {
   const category=name=>page.getByRole('group',{name:'Notification categories',exact:true}).getByRole('button',{name,exact:true});
   request=await loadAfter(page,()=>category('Gifts').click());assert.equal(request.category,'gifts');
   const stale=request;
-  await result(page,request,[activity[2]],{total:60,totalCount:60,hasMore:true});
+  const before=(await sent(page,'notifications.load')).length;
+  request=await loadAfter(page,()=>result(page,request,[activity[2]],{total:60,totalCount:60,hasMore:true}));
   assert.equal(await page.evaluate(()=>document.activeElement.id),'zn-category-gifts','Keyboard focus survives the category result render');
   assert.equal(await rows(page).count(),0);
-  assert.equal(await page.getByRole('heading',{name:'No matching updates loaded yet',exact:true}).isVisible(),true);
+  assert.equal(request.page,2);assert.equal(request.category,'gifts');assert.equal((await sent(page,'notifications.load')).length,before+1,'An unmatched older page checks the next one automatically, one bounded request at a time');
   assert.equal(await page.getByRole('heading',{name:'No matching notifications',exact:true}).count(),0,'An unchecked older page never implies a truly empty category');
-  const before=(await sent(page,'notifications.load')).length;
-  request=await loadAfter(page,()=>button(page,'Load more notifications').click());
-  assert.equal(request.page,2);assert.equal(request.category,'gifts');assert.equal((await sent(page,'notifications.load')).length,before+1,'One action performs one bounded page request');
-  await result(page,request,[activity[0]],{total:60,totalCount:60,hasMore:true});
-  assert.equal(await rows(page).count(),1);
+  assert.equal(await page.getByRole('status',{name:'Loading more notifications',exact:true}).count(),1,'The legacy scan shows its loading placeholder');
+  request=await loadAfter(page,()=>result(page,request,[activity[0]],{total:60,totalCount:60,hasMore:true}));
+  assert.equal(await rows(page).count(),1);assert.equal(request.page,3);
+  await result(page,request,[],{total:60,totalCount:60,hasMore:false});assert.equal(await rows(page).count(),1);assert.equal(await page.locator('#zn-next').count(),0);
   await showFilters(page);assert.match(await page.locator('.zn-summary').textContent(),/1 loaded/);assert.doesNotMatch(await page.locator('.zn-summary').textContent(),/60 matching/);
-  request=await loadAfter(page,()=>button(page,'Load more notifications').click());assert.equal(request.page,3);
-  await result(page,request,[],{total:60,totalCount:60,hasMore:false});assert.equal(await rows(page).count(),1);assert.equal(await button(page,'Load more notifications').count(),0);
   request=await loadAfter(page,()=>category('Payments').click());assert.equal(request.category,'payments');assert.equal(request.page,1);
   await result(page,stale,[activity[0]],{filterCategory:'gifts'});assert.equal(await rows(page).count(),0,'A retired category response stays hidden');
-  await result(page,request,[{...activity[0],category:'earningsAlerts',event:'earnings.inspiration'}],{total:2,hasMore:true});
-  assert.equal(await rows(page).count(),0,'Earning inspiration is not a payment');
-  request=await loadAfter(page,()=>button(page,'Load more notifications').click());
+  request=await loadAfter(page,()=>result(page,request,[{...activity[0],category:'earningsAlerts',event:'earnings.inspiration'}],{total:2,hasMore:true}));
+  assert.equal(await rows(page).count(),0,'Earning inspiration is not a payment');assert.equal(request.page,2);
   const payment={...activity[4],id:'507f1f77bcf86cd799439066',category:'earningsAlerts',event:'payment.completed',title:'Payment completed'};
   await result(page,request,[payment],{total:2,hasMore:false});assert.equal(await rows(page).count(),1);assert.equal(await rows(page).locator('h3').textContent(),'Payment completed');
   request=await loadAfter(page,()=>category('Followers').click());assert.equal(request.category,'follows');
@@ -785,6 +822,7 @@ async function run() {
     await filters(page, initial);
     await dateChips(page);
     await pagination(page);
+    await scrollPaging(page);
     await debounceAndRealtime(page);
     await mutations(page);
     await detailAndSafety(page);

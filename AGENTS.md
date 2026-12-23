@@ -258,10 +258,16 @@ keeps it identical to the original Next.js version.
   avatars and gift snapshots when supplied. The header
   contains only Back and the centered title; the user explicitly removed the
   three-dot menu. Do not restore an overflow or replacement filter button.
-  Category filtering belongs before server pagination. For older servers that
-  omit `filterCategory`, retain the server cursor, filter each fetched page,
-  and offer Load more until exhausted; never label a partial scan as empty or
-  show an unfiltered total as a category count. Payments includes actual
+  Category filtering belongs before server pagination. The inbox has no Load
+  more button: like Home, Search and Chats, scrolling near the end loads the
+  next page (`ZnInfinite` and the `#zn-next` sentinel in `web/notifications.js`).
+  It keeps one page request in flight and waits for an explicit Retry after a
+  failed page. Nothing loads while the app is hidden or offline, a read update
+  is saving, or a search is pending. Paging stops at the server's last page or
+  at a page with no new notification IDs. For older servers that omit
+  `filterCategory`, retain the server cursor, filter each fetched page, and
+  keep loading pages this way until exhausted; never label a partial scan as
+  empty or show an unfiltered total as a category count. Payments includes actual
   transaction events only, never creator earnings reminders. Do not fabricate
   Follow back or Call back actions from incomplete availability/relationship data.
   Use 40px avatars/gift tiles, 14px activity copy with inline 12px times, and

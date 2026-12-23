@@ -73,7 +73,7 @@
 .zn-empty h3{font-size:1.2em;font-weight:600;margin:0 0 10px;color:var(--ink)}
 .zn-empty p{font-size:.9em;line-height:1.8;color:var(--muted);max-width:280px;margin:0 auto 20px}
 .zn-primary{min-height:44px;padding:9px 18px;border:0;border-radius:22px;background:var(--ink);color:var(--canvas)!important;font-weight:500!important;font-size:.9em!important}
-.zn-load-more{display:flex;align-items:center;justify-content:center;gap:10px;min-height:44px;border:0;border-radius:12px;background:transparent;width:100%;margin:16px 0;color:var(--accent-ink)!important;font-size:.85em!important}
+.zn-next{height:1px;width:100%;pointer-events:none}
 .zn-preview-note{text-align:center;color:var(--muted);font-size:.75em;margin:24px 0}
 .zn-page .zh-skeleton-row{border:0;border-radius:10px;margin:4px 0;min-height:76px;padding:11px 0;background:transparent}
 .zn-page .zh-skeleton-avatar{width:40px;height:40px;flex-basis:40px;border-radius:50%}
