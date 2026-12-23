@@ -196,9 +196,11 @@ function profileSearchAvatar(profile){
   const src=imageSrc(profile.avatarUrl);
   return `<span class="zh-user-avatar" aria-hidden="true">${hi('person-fill',48)}${src?`<img src="${src}" alt="" loading="lazy" decoding="async" onerror="this.remove()">`:''}${profile.on?'<i class="is-online"></i>':''}</span>`;
 }
+/* Rows show the photo and name only: no account ID or Online/Offline text. The
+   green avatar dot marks who is online, and the Online pill lists only them. */
 function profileSearchRow(profile){
   const id=domId(profile.id),name=esc(profile.n);
-  return `<article class="zh-user-row" data-user-id="${esc(profile.id)}" data-profile-role="${profile.serverRole==='host'?'host':'user'}"><button type="button" class="zh-user-person" onclick="profileSearchOpen('${id}')" aria-label="View ${name} profile" aria-description="ID ${esc(profile.id)} · ${profile.on?'Online':'Offline'}">${profileSearchAvatar(profile)}<span class="zh-user-identity"><strong>${name}</strong><small><span class="zh-user-id" title="${esc(profile.id)}">ID ${esc(profile.id)}</span><span class="zh-user-status"> · ${profile.on?'Online':'Offline'}</span></small></span></button></article>`;
+  return `<article class="zh-user-row" data-user-id="${esc(profile.id)}" data-profile-role="${profile.serverRole==='host'?'host':'user'}"><button type="button" class="zh-user-person" onclick="profileSearchOpen('${id}')" aria-label="View ${name} profile" aria-description="${profile.on?'Online':'Offline'}">${profileSearchAvatar(profile)}<span class="zh-user-identity"><strong>${name}</strong></span></button></article>`;
 }
 function profileSearchList(rows){return `<div class="zh-user-list" aria-label="Users and hosts">${rows.map(profileSearchRow).join('')}</div>`}
 Native.on('session',()=>profileSearchScope());Native.on('auth.ok',()=>profileSearchScope());

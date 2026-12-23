@@ -114,8 +114,10 @@ keeps it identical to the original Next.js version.
 - Approved hosts use the same Following, Explore, For You and New Home feeds as
   members. Search is the shared, server-paginated public profile directory for
   both account roles. Its reference layout uses the shared Back button, filled search
-  field, All/Online pills, and unboxed avatar rows with name, actual account ID
-  and presence. Recent contains only profiles this account opened from Search
+  field, All/Online pills, and unboxed avatar rows with the photo and name only:
+  no account ID or Online/Offline text (the user removed them). The green avatar
+  dot marks online profiles, the Online pill lists only them, and presence stays
+  in the row's accessible description. Recent contains only profiles this account opened from Search
   during the current session, is bounded to eight entries, and clears on logout
   or account change. Hide it while searching or filtering Online. Never seed
   recent identities or invent numeric public IDs. Include offline profiles in
@@ -202,8 +204,13 @@ keeps it identical to the original Next.js version.
 - Settings follows the simple reference layout: no visible header or Back button
   on the root Settings tab, compact profile, balance card and one compact list
   of plain icon/title rows. Keep its accessible heading and bottom tabs; detail
-  pages retain Back. Use 16px gutters, a 56px avatar, compact wallet card, rounded
-  balance action and 48px menu rows. Members see "Refer a
+  pages retain Back. Use 16px gutters, a 56px avatar, the wallet card from the
+  user's reference and 48px menu rows. The 72px card leads with a 36px coin
+  (members) or a faceted gem in the theme accent (hosts, `zpGemIcon`), then the
+  muted 12px label over the 24px bold ink balance. On the right sits a 38px golden
+  pill: #FFD246 to #F6A603, bold #3A2600 text, a leading + (Add coins) or ₹
+  (Withdraw, hidden from the button name), no border or shadow. It is golden on
+  every theme and in Dark Mode (a scoped exception to the accent rule). Members see "Refer a
   Friend & Earn 1,000 Coins" first; all host states omit Coin promotions. The Dark
   Mode switch follows General. Account, Payments, Privacy & Terms and General open their
   detailed options; Appearance & Theme lives under General. Call availability,
@@ -245,8 +252,10 @@ keeps it identical to the original Next.js version.
   Deduplicate a gift's notice, transfer and chat copies by transfer ID, respect
   saved notification preferences, and never duplicate incoming-call UI.
 - The Notifications reference uses a centered heading, category pills
-  (All/Gifts/Calls/Followers/Payments), and New/Today/Yesterday/This week/Older
-  activity groups with real avatars and gift snapshots when supplied. The header
+  (All/Gifts/Calls/Followers/Payments), and only Today/Yesterday/Last Week
+  activity groups (everything before yesterday is Last Week; unread items are
+  not promoted to a group and carry no pink dot or other unread mark) with real
+  avatars and gift snapshots when supplied. The header
   contains only Back and the centered title; the user explicitly removed the
   three-dot menu. Do not restore an overflow or replacement filter button.
   Category filtering belongs before server pagination. For older servers that
@@ -298,7 +307,11 @@ keeps it identical to the original Next.js version.
   A conversation also shows the account's calls with that person at their time
   (`zcCallBubble` in `web/chats.js`, from `data.calls`): outgoing on the right,
   incoming on the left, with the duration or how it ended (missed in red). They
-  are not messages: no menu, reply or read ticks.
+  are not messages: no menu, reply or read ticks. Messages and gifts sent during
+  a call stay in that call's feed (`callFeedMessage` in `web/aurora-runtime.js`,
+  also while the call is minimized): never the chat list preview, thread or
+  unread count. The server keeps them with their `callId` and leaves them out of
+  chat history; a conversation that only ever had call messages is not listed.
 - Approved hosts may message any member or another approved host at any time;
   members message approved hosts. Approved hosts may also call any member by
   voice or video at any time (there is no member permission switch), and can
@@ -407,8 +420,12 @@ keeps it identical to the original Next.js version.
   app plays only VAP files from the catalog it fetched itself, verified by size
   and SHA-256 in a content-addressed cache (200 MiB default, catalog-sized up to
   1 GiB). Reduced motion, iOS, older
-  builds, gifts without VAP, a cold download over 8 s and any failure before the
-  first frame keep the WebM/MP4/image playback above. Animations never affect
+  builds, gifts without VAP, a cold chat download over 8 s and any failure before
+  the first frame keep the WebM/MP4/image playback above. Background preloading
+  stops during calls, so a call gift plays a size already on disk (never larger
+  than the device's choice) or downloads its smallest size, waits up to 30 s, and
+  on that timeout skips the larger WebM instead of fetching it on the call's
+  connection. Animations never affect
   wallets, receipts or earnings. Run `npm run test:native-gifts`; on a phone,
   `node scripts/test-native-gift-player.cjs <serial> [vap-dir]`. See
   `docs/NATIVE_GIFTS.md`.

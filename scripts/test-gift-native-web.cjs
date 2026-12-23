@@ -117,12 +117,23 @@ const animation = { type: 'vap', version: 1, width: 720, height: 1280, fps: 24, 
     await receive({ playId: play.data.playId, type: 'ended', frames: 120, dropped: 0, playedMs: 5010 });
     assert.equal(await page.evaluate(() => __events.filter(event => event.type === 'finish').length), 1, 'A repeated native event never finishes twice');
 
-    // 5. A native failure before the first frame falls back to the page's own copy.
+    // 5a. In a call, a native file still downloading after the app's wait is not
+    // fetched again as the larger WebM on the call's connection.
+    await page.evaluate(origin => __player.enqueue({ transferId: 't-slow', media: origin + '/rose.webm', poster: origin + '/rose-cover.svg', durationMs: 4000 }), origin);
+    play = (await sent('gift.play')).at(-1);
+    await receive({ playId: play.data.playId, type: 'error', code: 'download-timeout', started: false });
+    await page.waitForFunction(() => !__player.active);
+    await page.waitForTimeout(100);
+    assert.equal(requests.includes('/rose.webm'), false, 'A slow call download does not start the WebM copy');
+    assert.equal(await roseLoading.isVisible(), false, 'Giving up clears the listed spinner');
+    assert.equal(await page.locator('#zr-gift-playback').count(), 0);
+
+    // 5b. A native failure before the first frame falls back to the page's own copy.
     await page.evaluate(origin => __player.enqueue({ transferId: 't2', media: origin + '/rose.webm', poster: origin + '/rose-cover.svg', durationMs: 4000 }), origin);
     play = (await sent('gift.play')).at(-1);
     assert.equal(requests.includes('/rose.webm'), false);
     holdWebm = true;
-    await receive({ playId: play.data.playId, type: 'error', code: 'download-timeout', started: false });
+    await receive({ playId: play.data.playId, type: 'error', code: 'download-failed', started: false });
     await page.waitForFunction(() => __player.element?.dataset.renderer === 'web');
     await page.waitForFunction(() => document.querySelector('#gift-row-rose [data-gift-loading]')?.hidden === false);
     assert.equal(await roseLoading.isVisible(), true, 'A native failure keeps feedback on the listed gift while its fallback loads');

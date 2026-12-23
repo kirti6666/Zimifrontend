@@ -575,7 +575,7 @@ The server persists configured host welcomes as normal chat messages with
 | `call.ended` | `{callId, coins?, reason?}` | Call ends and the summary opens with the coins charged; a ringing call becomes a missed call |
 | `call.targets` | `{callId, gift, giftCount, giftProgress, goalCoins, earnedCoins, progressSource?, revision?, updatedAt?}` | Reconciles host/member gift and mission counters from the committed snapshot |
 | `gift.received` | `{gift, coins, from}` | Gift animation and earnings on the host's call screen |
-| `chat.message` | `{from, name, text, inCall?, automated?}` | Adds to the call chat or the open chat; automated welcomes are labeled |
+| `chat.message` | `{from, name, text, inCall?, callId?, automated?}` | Adds to the call chat or the open chat; a message or gift sent during a call (`inCall`/`callId`/`giftCallId`) stays in the call feed and never enters the chat list, thread or unread count; automated welcomes are labeled |
 | `wallet.balance` | `{coins?, earned?}` | Updates balances everywhere |
 | `verification.status` | `{status}` | Moves the verification screen on |
 

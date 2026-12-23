@@ -25,9 +25,6 @@
 .zh-user-avatar>i.is-online{background:var(--search-online)}
 .zh-user-identity{display:flex;flex:1;flex-direction:column;gap:4px;min-width:0}
 .zh-user-identity strong{font-size:calc(14px * var(--theme-font-scale,1));line-height:18px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.zh-user-identity small{display:flex;min-width:0;font-size:calc(12px * var(--theme-font-scale,1));line-height:16px;color:var(--muted);white-space:nowrap}
-.zh-user-id{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.zh-user-status{flex:none;white-space:pre}
 .zh-user-person:focus-visible{outline:2px solid var(--accent-ink);outline-offset:2px}
 /* Home header, after the reference: Following, Explore, For You and New in place of the app
    name, the selected feed larger and bolder, followed by Search and Notifications. */

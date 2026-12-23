@@ -43,9 +43,14 @@ function zpWallet(){
       loading=checking||contentPending('wallet')||(!wallet&&!error),ready=!loading&&!error&&diamondReady(wallet),
       units=Number.isSafeInteger(wallet?.profileDiamondUnits)&&wallet.profileDiamondUnits>=0?wallet.profileDiamondUnits:wallet?.diamondUnits;
     const amount=loading?`<span class="zh-skeleton" role="status" aria-label="Loading diamond balance" aria-busy="true">${skeletonLine('110px',24)}</span>`:ready?diamondFormat(units):'—';
-    return `<section class="zp-wallet" aria-label="Wallet balance"><div class="zp-wallet-top"><div><h2>Diamond balance</h2><div class="zp-balance">${diamondIcon(23)}<strong>${amount}</strong></div></div>${isApprovedHost()?`<button type="button" class="zp-topup" onclick="zpGo('payout')"><span>Withdraw</span></button>`:''}</div>${!loading&&!ready?`<p class="zp-wallet-note" ${error?'role="alert"':''}>${esc(error||'Diamond balance unavailable.')} <button type="button" onclick="contentRetry('wallet')">Retry</button></p>`:''}</section>`;
+    return `<section class="zp-wallet" aria-label="Wallet balance"><div class="zp-wallet-top"><span class="zp-wallet-icon">${zpGemIcon(36)}</span><div class="zp-wallet-copy"><h2>Diamond balance</h2><div class="zp-balance"><strong>${amount}</strong></div></div>${isApprovedHost()?`<button type="button" class="zp-topup" onclick="zpGo('payout')"><span><i aria-hidden="true">&#8377;</i>Withdraw</span></button>`:''}</div>${!loading&&!ready?`<p class="zp-wallet-note" ${error?'role="alert"':''}>${esc(error||'Diamond balance unavailable.')} <button type="button" onclick="contentRetry('wallet')">Retry</button></p>`:''}</section>`;
   }
-  return `<section class="zp-wallet" aria-label="Wallet balance"><div class="zp-wallet-top"><div><h2>Coin balance</h2><div class="zp-balance">${coinIcon(23)}<strong>${contentBalance()}</strong></div></div><button type="button" class="zp-topup" onclick="zpGo('coins')"><span>Add coins</span></button></div></section>`;
+  return `<section class="zp-wallet" aria-label="Wallet balance"><div class="zp-wallet-top"><span class="zp-wallet-icon">${coinIcon(36)}</span><div class="zp-wallet-copy"><h2>Coin balance</h2><div class="zp-balance"><strong>${contentBalance()}</strong></div></div><button type="button" class="zp-topup" onclick="zpGo('coins')"><span>${hi('plus',15)}Add coins</span></button></div></section>`;
+}
+/* The faceted gem from the user's Settings reference: the pavilion is the theme
+   accent, with lighter crown, table and centre facets. */
+function zpGemIcon(size=36){
+  return `<svg class="zi-icon zp-gem" data-icon="diamond" width="${size}" height="${size}" viewBox="0 0 36 36" aria-hidden="true"><path d="M9 5h18l6 8.5L18 31 3 13.5z" fill="currentColor"/><path d="M9 5h18l6 8.5H3z" fill="#fff" fill-opacity=".28"/><path d="M10.5 5h15l-3 8.5h-9z" fill="#fff" fill-opacity=".3"/><path d="M14 13.5h8L18 31z" fill="#fff" fill-opacity=".22"/></svg>`;
 }
 function zpAccountSummary(){
   const p=ZProfile.data?.profile||{},name=p.name||S.user?.name||me.n||'Your profile',avatar=S.avatarData||(DEMO?OB_MEDIA[0]:''),stats=ZProfile.data?.stats||{};

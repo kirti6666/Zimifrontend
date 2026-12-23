@@ -40,6 +40,10 @@ export type GiftPlaybackRecord = {
 /* A cold download longer than this falls back to the page's own playback,
    while the file keeps downloading for the next time. */
 export const GIFT_DOWNLOAD_WAIT_MS = 8000;
+/* In a call the page's copy is a WebM about three times larger, on the call's
+   own connection, so a cold call gift waits longer for its smaller native file
+   (the page still stops waiting after its own 60-second limit). */
+export const GIFT_CALL_DOWNLOAD_WAIT_MS = 30_000;
 /* A shown surface that never paints its first frame is abandoned. */
 export const GIFT_START_LIMIT_MS = 4000;
 /* Dropping more than this share of frames moves later gifts one quality down. */
@@ -87,6 +91,21 @@ export function createGiftPlayback(post: (message: GiftAppMessage) => void, show
   const supported = (variant: GiftAnimationVariant) => giftVideoSupported(variant.videoWidth, variant.videoHeight, Math.ceil(variant.fps * GIFT_PLAYBACK_RATE));
   const variantFor = (animation: GiftAnimation, inCall: boolean) => chooseGiftVariant(animation, device(), { inCall, downgrade, supported });
   const syncPreload = () => preloader.pause(!foreground || !connected || callActive || !!active, active?.variant.sha256);
+
+  /** The size a call plays. Background preloading stops during calls, so a
+   * member's first gifts are often not on disk yet: use a size that already is,
+   * or join one that is downloading, else fetch the smallest size, which
+   * arrives about twice as fast on the call's shared connection. Never larger
+   * than the device/session choice, so downgrades still hold. */
+  function callVariant(animation: GiftAnimation) {
+    const preferred = variantFor(animation, true);
+    if (!preferred || cachedGiftAsset(preferred.sha256, preferred.bytes)) return preferred;
+    const usable = animation.variants.filter(item => item.bytes <= preferred.bytes && supported(item));
+    const downloading = [selected?.variant.sha256, preloader.activeHash()];
+    return usable.find(item => cachedGiftAsset(item.sha256, item.bytes))
+      ?? usable.find(item => downloading.includes(item.sha256))
+      ?? usable.reduce((smallest, item) => item.bytes < smallest.bytes ? item : smallest, preferred);
+  }
 
   function cancelSelected(keepHash?: string) {
     const previous = selected;
@@ -163,7 +182,7 @@ export function createGiftPlayback(post: (message: GiftAppMessage) => void, show
     const reply = (code: GiftPlaybackErrorCode) => post({ type: "gift.playback", data: { playId: data.playId, type: "error", code, started: false } });
     const animation = animations.get(data.mediaUrl);
     if (!animation) { cancelSelected(); reply("no-animation"); return; }
-    const variant = variantFor(animation, data.context === "call");
+    const variant = data.context === "call" ? callVariant(animation) : variantFor(animation, false);
     if (!variant) {
       cancelSelected();
       record({ quality: "none", bytes: 0, cached: false, error: "unsupported" });
@@ -183,7 +202,7 @@ export function createGiftPlayback(post: (message: GiftAppMessage) => void, show
     active = current;
     syncPreload();
     if (path) { present(current, path); return; }
-    current.timer = setTimeout(() => fail(current, "download-timeout", false), GIFT_DOWNLOAD_WAIT_MS);
+    current.timer = setTimeout(() => fail(current, "download-timeout", false), data.context === "call" ? GIFT_CALL_DOWNLOAD_WAIT_MS : GIFT_DOWNLOAD_WAIT_MS);
     ensureGiftAsset(variant.url, variant.sha256, variant.bytes).then(
       file => { if (active === current && !current.path) present(current, file); },
       () => fail(current, "download-failed"),
@@ -249,7 +268,8 @@ export function createGiftPlayback(post: (message: GiftAppMessage) => void, show
         case "gift.stop": if (active?.playId === message.data.playId) end(active); break;
         case "gift.preload": {
           const animation = animations.get(message.data.mediaUrl);
-          const variant = animation && variantFor(animation, true);
+          // During a call, warm exactly the size a committed call gift will play.
+          const variant = animation && (callActive ? callVariant(animation) : variantFor(animation, true));
           preloadSelected(variant || undefined);
           break;
         }

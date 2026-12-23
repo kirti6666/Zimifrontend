@@ -358,7 +358,7 @@ const homeData = { hosts: [mira], stage: [mira], featured: mira, total: 1, page:
     const datedTimelineMarkers = await page.locator('#tf .zc-thread-time').allTextContents();
     assert.ok(datedTimelineMarkers.some(label => /Yesterday/.test(label)) && datedTimelineMarkers.some(label => /Today/.test(label)), 'Conversation time markers retain both dated sections');
     assert.deepEqual(await page.locator('#tf .zc-msg').evaluateAll(nodes => nodes.map(node => node.classList.contains('zc-msg-call') ? node.getAttribute('aria-label') : node.querySelector('.zc-text-content').innerText.trim())),
-      ['A real thread response', 'A new message in the active thread', 'An in-call message', 'Outgoing video call, Declined', 'Outgoing video call, 7:05', 'Seen already', 'Not seen yet', 'Reply from Mira'], 'Calls sit between dated messages by time');
+      ['A real thread response', 'A new message in the active thread', 'Outgoing video call, Declined', 'Outgoing video call, 7:05', 'Seen already', 'Not seen yet', 'Reply from Mira'], 'Calls sit between dated messages by time; messages sent during a call never enter the thread');
     assert.equal(await page.locator('#tf .zc-msg-call [data-message-id], #tf .zc-msg-call .zc-tick').count(), 0, 'Call entries are not messages: no menu, reply or ticks');
     assert.equal(await page.locator('.zc-voice, .zc-gift-card, .zc-thread-live').count(), 0, 'Production threads show only server history, without preview content');
     assert.equal(await page.locator('.zc-thread-header small').textContent(), 'Online', 'An unknown call rate is never presented as a price');

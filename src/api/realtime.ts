@@ -114,7 +114,8 @@ export function connectRealtime(_initialToken: string, onEvent: (event: ServerEv
         ...(normalized.reply ? { reply: normalized.reply } : {}),
         ...(idOf(message.callId) ? { callId: idOf(message.callId), inCall: true } : message.inCall === true ? { inCall: true } : {}),
       });
-      else if (normalized.id) emit("chat.updated", { with: to, message: normalized });
+      // An own message sent during a call belongs to the call feed, not the chat thread.
+      else if (normalized.id && !idOf(message.callId) && message.inCall !== true) emit("chat.updated", { with: to, message: normalized });
       // Sender echoes also update the list, including messages sent on another device.
       emit("chats.updated", {});
     } catch { /* Ignore malformed events. */ }

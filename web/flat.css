@@ -102,15 +102,35 @@ html,body,.app,#top,#scroll-root,#screen {
 .zp-summary-stats>span {display:inline-flex;align-items:center;gap:5px}
 .zp-summary-stats svg {color:color-mix(in srgb,var(--muted) 57%,var(--canvas));flex:none}
 .zp-simple-settings .zp-account-summary>svg {width:18px;height:18px;color:color-mix(in srgb,var(--muted) 55%,var(--canvas))}
-:root[data-theme-id] .zp-simple-settings .zp-wallet {padding:13px 14px;min-height:70px;background:var(--raised);background-image:none;border:0}
+/* The wallet card follows the user's Settings reference: a 36px coin (members)
+   or accent gem (hosts) leads the label and the ink-coloured balance, and a
+   38px golden pill with a leading + or rupee sign sits on the right. */
+:root[data-theme-id] .zp-simple-settings .zp-wallet {padding:14px 16px;min-height:72px;background:var(--raised);background-image:none;border:0}
 :root[data-theme-id][data-theme=dark] .zp-simple-settings .zp-wallet {background:var(--surface)}
 .zp-simple-settings .zp-wallet-top {gap:12px;min-height:44px}
-.zp-simple-settings .zp-wallet h2 {font-size:calc(11px * var(--theme-font-scale,1));line-height:15px;font-weight:400;letter-spacing:0;color:var(--muted)}
-.zp-simple-settings .zp-balance {margin-top:2px;gap:0}
-.zp-simple-settings .zp-balance>svg {display:none}
-.zp-simple-settings .zp-balance strong {font-size:calc(22px * var(--theme-font-scale,1));line-height:26px;letter-spacing:-.3px;font-weight:600;color:var(--accent-ink)}
-:root[data-theme-id] .zp-page.zp-simple-settings .zp-topup {min-height:44px;padding:0;background:transparent!important;font-size:calc(12px * var(--theme-font-scale,1));font-weight:600}
-.zp-simple-settings .zp-topup>span {display:flex;align-items:center;justify-content:center;min-width:84px;min-height:36px;padding:6px 12px;background:var(--accent);color:var(--cta-ink)}
+.zp-simple-settings .zp-wallet-icon {display:grid;place-items:center;flex:none;width:36px;height:36px}
+.zp-simple-settings .zp-wallet-icon>svg {display:block;width:100%;height:100%}
+.zp-simple-settings .zp-wallet-icon>.zp-gem {color:var(--accent)}
+.zp-simple-settings .zp-wallet-top>.zp-wallet-copy {flex:1 1 auto;min-width:0}
+:root[data-theme-id] .zp-simple-settings .zp-wallet h2 {font-size:calc(12px * var(--theme-font-scale,1));line-height:16px;font-weight:400;letter-spacing:0;color:var(--muted)}
+.zp-simple-settings .zp-balance {margin-top:0;gap:0;flex-wrap:nowrap}
+.zp-simple-settings .zp-balance strong {font-size:calc(24px * var(--theme-font-scale,1));line-height:28px;letter-spacing:-.3px;font-weight:700;color:var(--ink)}
+:root[data-theme-id] .zp-page.zp-simple-settings .zp-topup {min-height:44px;padding:0;background:transparent!important;font-size:calc(15px * var(--theme-font-scale,1));font-weight:700}
+.zp-simple-settings .zp-topup>span {display:flex;align-items:center;justify-content:center;gap:6px;min-width:84px;min-height:38px;padding:0 16px 0 13px;line-height:20px;background:var(--accent);color:var(--cta-ink)}
+.zp-simple-settings .zp-topup>span>svg {flex:none;width:15px;height:15px;stroke-width:2.4}
+.zp-simple-settings .zp-topup>span>i {font-style:normal}
+/* Scoped exception (user's reference): the Settings wallet card's Add coins and
+   Withdraw action is golden, on every theme and in Dark Mode: #FFD246 to
+   #F6A603 with a 1px lighter top edge drawn by the gradient itself. Dark brown
+   text keeps at least 7:1 contrast; no border, shadow or glow. */
+.zp-page.zp-simple-settings .zp-topup>span {background:linear-gradient(180deg,#FFD960 0,#FFD246 1px,#F6A603 100%);color:#3A2600;border:0}
+@media(max-width:359px) {
+  .zp-simple-settings .zp-wallet-top {gap:10px}
+  .zp-simple-settings .zp-wallet-icon {width:32px;height:32px}
+  .zp-simple-settings .zp-balance strong {font-size:calc(20px * var(--theme-font-scale,1))}
+  :root[data-theme-id] .zp-page.zp-simple-settings .zp-topup {font-size:calc(14px * var(--theme-font-scale,1))}
+  .zp-simple-settings .zp-topup>span {gap:5px;padding:0 12px 0 10px}
+}
 .zp-simple-settings .zp-simple-section {margin-top:12px}
 .zp-simple-settings .zp-simple-row {display:flex;align-items:center;width:100%;min-height:48px;gap:12px;padding:8px 0;background:transparent;border:0;color:var(--ink);text-align:left;font-size:calc(14px * var(--theme-font-scale,1));font-weight:500;line-height:1.5}
 .zp-simple-settings .zp-simple-icon {display:grid;place-items:center;width:20px;height:24px;flex:none;color:var(--ink)}
@@ -417,7 +437,7 @@ html:root :is(.zu-tabs>button,.zh-feed-tabs>button,.zh-nav>button,.zc-row)::afte
   .zu-reference-page.zu-user-page .zu-message {background:var(--accent);border-color:var(--accent);color:var(--cta-ink)}
 }
 /* Reference inbox: compact category pills and circular person/system avatars. */
-html:root .zn-avatar,html:root .zn-avatar>img,html:root .zn-unread-dot,html:root .zn-header .zn-filter-toggle{border-radius:999px!important}
+html:root .zn-avatar,html:root .zn-avatar>img,html:root .zn-header .zn-filter-toggle{border-radius:999px!important}
 html:root[data-theme-id] .zn-header h1{font-size:calc(16px * var(--theme-font-scale,1));line-height:1.3;letter-spacing:0}
 /* Search and inbox use the compact corners in the supplied reference. */
 html:root .zh-search-header>.zh-search-field{border-radius:11px!important}

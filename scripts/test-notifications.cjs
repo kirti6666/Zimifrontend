@@ -551,7 +551,10 @@ async function activityCategories(page) {
   ];
   await page.route('https://inbox-fixtures.test/**', route => route.fulfill({contentType:'image/svg+xml',body:route.request().url().includes('avatar')?'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#9e7579"/><circle cx="32" cy="24" r="12" fill="#f5d7c6"/><ellipse cx="32" cy="60" rx="24" ry="22" fill="#403a52"/></svg>':'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><path d="M32 55V25m0 21L19 35m13 6 12-11" stroke="#80a865" stroke-width="4"/><circle cx="32" cy="20" r="14" fill="#dd5777"/><circle cx="32" cy="20" r="7" fill="#a83257"/></svg>'}));
   await result(page,request,activity,{filterCategory:'all',hasMore:false});
-  assert.deepEqual(await page.locator('.zn-activity-group>h2').allTextContents(),['New','Today','Yesterday','This week','Older']);
+  assert.deepEqual(await page.locator('.zn-activity-group>h2').allTextContents(),['Today','Yesterday','Last Week'],'Only the three reference activity labels are used');
+  const groupOf=item=>row(page,item).evaluate(el=>el.closest('.zn-activity-group').getAttribute('aria-label'));
+  assert.deepEqual([await groupOf(activity[1]),await groupOf(activity[2]),await groupOf(activity[3]),await groupOf(activity[4])],['Today','Yesterday','Last Week','Last Week'],'Unread items are not promoted to a separate group, and everything before yesterday is Last Week');
+  assert.equal(await page.locator('.zh-notification .zn-unread-dot, .zh-notification .zn-notice-meta>span').count(),0,'Unread notifications carry no pink mark');
   assert.match(await row(page,activity[0]).locator('h3').textContent(),/Asha sent you Rose ×2 · 50 coins/);
   assert.equal(await row(page,activity[0]).locator('h3 strong').textContent(),'Asha');
   assert.match(await row(page,activity[2]).locator('h3').textContent(),/Asha · Missed call/);
@@ -575,7 +578,7 @@ async function activityCategories(page) {
   const unreadYesterday={...activity[2],id:'507f1f77bcf86cd799439067',read:false,createdAt:new Date(new Date(dates.yesterday).setHours(23,59,59)).toISOString()};
   const oldest=[...activity,unreadYesterday].sort((a,b)=>Date.parse(a.createdAt)-Date.parse(b.createdAt));
   await result(page,request,oldest,{filterCategory:'all',hasMore:false});
-  assert.equal(await page.getByRole('heading',{name:'New',exact:true}).count(),0,'Oldest first uses chronological date groups without promoting recent unread items');
+  assert.deepEqual(await page.locator('.zn-activity-group>h2').allTextContents(),['Last Week','Yesterday','Today'],'Oldest first uses the same three date groups in chronological order');
   assert.deepEqual(await rows(page).evaluateAll(elements=>elements.map(el=>el.dataset.notificationId)),oldest.map(item=>item.id),'Oldest sorting stays chronological across unread yesterday and read today');
   request=await loadAfter(page,()=>page.getByLabel('Sort notifications',{exact:true}).selectOption('newest'));await result(page,request,activity,{filterCategory:'all',hasMore:false});
   await toggleLegacyFilters(page);
