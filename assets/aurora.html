@@ -5077,21 +5077,23 @@ html:root .zu-comments{border-radius:10px 10px 0 0!important}
 .zh-subheader.zn-header h1{margin:0;text-align:center;font-size:18px;line-height:1.3;font-weight:600;letter-spacing:-.3px}
 .zn-header button:focus-visible{outline:2px solid var(--accent-ink);outline-offset:2px}
 .zn-header .zn-filter-toggle{width:44px}
-.zn-categories{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 0 9px;padding:0 0 1px}
+.zn-categories{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -16px 15px 0;padding:0 16px 1px 0}
 .zn-categories::-webkit-scrollbar{display:none}
 .zn-page .zn-categories button{flex:none;display:grid;place-items:center;min-height:44px;padding:0;border:0;background:transparent;font-size:calc(14px * var(--theme-font-scale,1));font-weight:600}
-.zn-categories button>span{display:block;padding:6px 12px;background:var(--raised);white-space:nowrap;line-height:18px}
+.zn-categories button>span{display:block;padding:6px 14px;background:var(--raised);white-space:nowrap;line-height:18px}
 .zn-categories button.on>span{background:var(--ink);color:var(--canvas)}
-.zn-activity-group{margin:0 0 10px}
-.zn-activity-group>h2,:root[data-theme-id] .zn-activity-group>h2{margin:0 0 4px;font-size:14px;line-height:24px;font-weight:700;color:var(--ink);letter-spacing:0}
-.zn-avatar{display:grid;place-items:center;flex:none;width:40px;height:40px;overflow:hidden;background:var(--raised);color:var(--muted);font-size:16px;font-weight:600}
+.zn-activity-group{margin:0 0 15px}
+.zn-activity-group>h2,:root[data-theme-id] .zn-activity-group>h2{margin:0 0 4px;font-size:calc(16px * var(--theme-font-scale,1));line-height:22px;font-weight:700;color:var(--ink);letter-spacing:0}
+.zn-avatar{display:grid;place-items:center;flex:none;width:44px;height:44px;overflow:hidden;background:var(--raised);color:var(--muted);font-size:16px;font-weight:600}
 .zn-avatar img{display:block;width:100%;height:100%;object-fit:cover}
 .zn-person-avatar{color:color-mix(in srgb,var(--ink) 48%,var(--canvas))}
-:root[data-theme=dark] .zn-person-avatar{background:color-mix(in srgb,var(--ink) 22%,var(--canvas))}
+:root[data-theme=dark] .zn-person-avatar{background:color-mix(in srgb,var(--ink) 22%,var(--canvas));color:color-mix(in srgb,var(--ink) 56%,var(--canvas))}
+.zn-avatar.zn-system-avatar{color:var(--ink)}
 .zn-person-avatar [data-icon="person-fill"]{display:block;fill:currentColor;stroke:none}
 .zn-avatar img[hidden],.zn-gift-art img[hidden]{display:none}
-.zn-gift-art{display:grid;place-items:center;flex:none;width:40px;height:40px;overflow:hidden;background:var(--raised);font-size:26px;color:var(--muted);margin-left:2px}
-.zn-gift-art img{width:100%;height:100%;object-fit:contain;padding:5px}
+.zn-gift-art{display:grid;place-items:center;flex:none;width:44px;height:44px;overflow:hidden;background:var(--raised);font-size:26px;color:var(--muted);margin-left:2px}
+.zn-gift-art img{width:100%;height:100%;object-fit:contain;padding:8px}
+:root[data-theme=dark] .zn-gift-art{background:var(--surface)}
 .zn-notice-meta{display:inline;white-space:nowrap;margin-left:3px}
 .zn-page button,.zn-dialog button{font:inherit;cursor:pointer;color:inherit}
 .zn-page button:disabled,.zn-dialog button:disabled{opacity:.4;cursor:default}
@@ -5108,20 +5110,21 @@ html:root .zu-comments{border-radius:10px 10px 0 0!important}
 .zn-summary button{border:0;background:transparent;min-height:40px;font-size:inherit;padding:4px 0;color:var(--muted)}
 .zn-summary .zn-mark-all{color:var(--accent-ink)}
 .zn-summary button:last-child{color:var(--ink)}
-:root[data-theme-id] .zn-page .zh-notification,.zn-page .zh-notification{display:flex;align-items:center;flex-wrap:wrap;gap:0;padding:0;margin:0 0 3px;width:100%;border:0;border-radius:10px;background:transparent;color:var(--ink);text-align:left;transition:background .15s}
+:root[data-theme-id] .zn-page .zh-notification,.zn-page .zh-notification{display:flex;align-items:center;flex-wrap:wrap;gap:0;padding:0;margin:0;width:100%;border:0;border-radius:10px;background:transparent;color:var(--ink);text-align:left;transition:background .15s}
 :root[data-theme-id] .zn-page .zh-notification.unread,.zn-page .zh-notification.unread{background:transparent}
 :root[data-theme-id] .zn-page .zh-notification.zn-selected{background:color-mix(in srgb,var(--accent) 13%,var(--canvas));outline:1px solid color-mix(in srgb,var(--accent) 35%,var(--line))}
-.zn-notice-main{display:flex;align-items:center;gap:10px;flex:1;min-width:0;min-height:52px;padding:6px 0;border:0;background:transparent;text-align:left;border-radius:10px}
+.zn-notice-main{display:flex;align-items:center;gap:12px;flex:1;min-width:0;min-height:60px;padding:8px 0;border:0;background:transparent;text-align:left;border-radius:10px}
 .zn-notice-icon{display:grid;place-items:center;flex:none;width:34px;height:34px;background:color-mix(in srgb,var(--accent) 12%,var(--canvas));color:var(--accent-ink);border-radius:50%;margin-top:2px}
 .zn-notice-content{display:block;position:relative;min-width:0;flex:1}
 .zn-notice-heading{display:flex;align-items:baseline;gap:12px;justify-content:space-between}
-.zn-page .zh-notification h3{display:inline;font-size:1em;font-weight:400;line-height:1.45;letter-spacing:0;color:var(--ink);margin:0;overflow-wrap:anywhere}
+.zn-page .zh-notification h3{display:inline;font-size:1em;font-weight:400;line-height:1.4;letter-spacing:0;color:var(--ink);margin:0;overflow-wrap:anywhere}
 :root[data-theme-id] .zn-page .zh-notification h3,:root[data-theme-id] .zn-page .zh-notification.unread h3,.zn-page .zh-notification.unread h3{font-weight:400}
-.zn-page .zh-notification h3 strong{font-weight:650}
+.zn-page .zh-notification h3 strong{font-weight:700}
+.zn-page .zh-notification h3.zn-stop::after{content:'.'}
 .zn-notice-copy{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-.zn-page .zh-notification p{display:inline;font-size:1em;line-height:1.45;margin:0;padding:0;color:var(--ink);overflow-wrap:anywhere}
+.zn-page .zh-notification p,:root[data-theme-id] .zn-page .zh-notification p{display:inline;font-size:1em;line-height:1.4;margin:0;padding:0;color:var(--ink);overflow-wrap:anywhere}
 .zn-page .zh-notification time{display:inline;margin:0;font-size:calc(12px * var(--theme-font-scale,1));font-weight:400;color:var(--muted);white-space:nowrap;line-height:1.5}
-.zn-row-action{display:grid;place-items:center;flex:none;width:95px;min-height:44px;margin-left:10px;padding:0;border:0;background:transparent}
+.zn-row-action{display:grid;place-items:center;flex:none;width:102px;min-height:44px;margin-left:10px;padding:0;border:0;background:transparent}
 .zn-row-action>span{display:grid;place-items:center;min-height:30px;width:100%;padding:5px 7px;border-radius:7px;background:var(--raised);color:var(--ink);font-size:calc(14px * var(--theme-font-scale,1));font-weight:600;line-height:20px;white-space:nowrap}
 .zn-follow-back>span{background:var(--accent);color:var(--cta-ink)}
 .zn-page .zh-notification>.zn-row-error{display:block;flex-basis:100%;margin:0 0 6px 50px;font-size:12px;color:var(--theme-danger);line-height:1.4}
@@ -5146,8 +5149,8 @@ html:root .zu-comments{border-radius:10px 10px 0 0!important}
 .zn-primary{min-height:44px;padding:9px 18px;border:0;border-radius:22px;background:var(--ink);color:var(--canvas)!important;font-weight:500!important;font-size:.9em!important}
 .zn-next{height:1px;width:100%;pointer-events:none}
 .zn-preview-note{text-align:center;color:var(--muted);font-size:.75em;margin:24px 0}
-.zn-page .zh-skeleton-row{border:0;border-radius:10px;margin:4px 0;min-height:76px;padding:11px 0;background:transparent}
-.zn-page .zh-skeleton-avatar{width:40px;height:40px;flex-basis:40px;border-radius:50%}
+.zn-page .zh-skeleton-row{border:0;border-radius:10px;margin:0;min-height:60px;padding:8px 0;background:transparent}
+.zn-page .zh-skeleton-avatar{width:44px;height:44px;flex-basis:44px;border-radius:50%}
 .zn-controls{padding:16px;background:var(--surface);border:1px solid var(--line);border-radius:14px;margin:8px 0 14px}
 .zn-controls[hidden]{display:none}
 .zn-search{display:flex;align-items:center;gap:9px;min-height:44px;background:var(--canvas);border:1px solid var(--line);border-radius:10px;padding:0 11px;color:var(--muted)}
@@ -5189,6 +5192,7 @@ html:root .zu-comments{border-radius:10px 10px 0 0!important}
 .zn-reference .zn-categories button>span,.zn-reference .zn-gift-art{border-radius:8px}
 html:root[data-theme-id] .zn-header.zn-reference-header h1{font-size:calc(16px * var(--theme-font-scale,1));font-weight:700;letter-spacing:0}
 @media(min-width:761px){.zn-page{padding-top:12px}.zn-notice-main{padding-block:11px}}
+@media(max-width:359px){.zn-row-action{width:92px}}
 @media(max-width:360px){.zn-period-tabs{gap:5px}.zn-period-tabs button{padding:7px 9px;font-size:.75em}.zn-controls{padding:12px}.zn-audience button{padding:7px 9px}.zn-filter-row{gap:8px}}
 @media(prefers-reduced-motion:reduce){.zn-page *,.zn-dialog *{animation:none!important;transition:none!important}}
 /* Withdraw follows "Withdrawal Page.html": inverse balance card, one UPI field, one action, Host rules. Colors stay theme tokens. */
@@ -13240,7 +13244,11 @@ const homeIcons = {
   pulse:'<circle cx="12" cy="12" r="9"/><path d="M16 17a6 6 0 1 1 2-5c0 4-5 4-5 1V9m0 0a3 3 0 1 0 0 5"/>',
   broadcast:'<rect x="2" y="5" width="14" height="15" rx="2"/><path d="m16 10 6-4v13l-6-4M9 8v9M5 12.5h8"/>',
   trophy:'<path fill="currentColor" d="M7 3.5h10V9a5 5 0 0 1-10 0z"/><path d="M7 5.5H4.5V7a3 3 0 0 0 3 3M17 5.5h2.5V7a3 3 0 0 1-3 3M12 14v4.5M8.5 20.5h7"/>',
-  crown:'<path fill="currentColor" stroke="none" d="M3.2 7.4a1 1 0 0 1 1.5-.9l3.8 2.7 2.6-5a1 1 0 0 1 1.8 0l2.6 5 3.8-2.7a1 1 0 0 1 1.5.9l-1.3 9.1h-15zM5 18h14v2H5z"/>'
+  crown:'<path fill="currentColor" stroke="none" d="M3.2 7.4a1 1 0 0 1 1.5-.9l3.8 2.7 2.6-5a1 1 0 0 1 1.8 0l2.6 5 3.8-2.7a1 1 0 0 1 1.5.9l-1.3 9.1h-15zM5 18h14v2H5z"/>',
+  // Solid glyphs for the Notifications reference's system rows.
+  'wallet-fill':'<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M5.5 6h13A2.5 2.5 0 0 1 21 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-9A2.5 2.5 0 0 1 5.5 6Zm11 4.5a2.5 2.5 0 0 0 0 5H21v-5z"/><path fill="currentColor" stroke="none" d="M6.5 3.5h9A1.5 1.5 0 0 1 17 5H5a1.5 1.5 0 0 1 1.5-1.5Z"/><circle fill="currentColor" stroke="none" cx="16.75" cy="13" r="1.1"/>',
+  'bell-fill':'<path fill="currentColor" stroke="none" d="M12 2.8a6.2 6.2 0 0 0-6.2 6.2v3.2c0 .6-.2 1.2-.6 1.6l-1.1 1.4A1 1 0 0 0 4.9 17h14.2a1 1 0 0 0 .8-1.6l-1.1-1.4c-.4-.4-.6-1-.6-1.6V9A6.2 6.2 0 0 0 12 2.8Zm-2.8 15.7a2.9 2.9 0 0 0 5.6 0z"/>',
+  'update-fill':'<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19Zm-1 4.75v5.6l-2.2-2.2-1.4 1.4 4.6 4.6 4.6-4.6-1.4-1.4-2.2 2.2v-5.6z"/>'
 };
 function hi(name,size=20){if(['coin','rings'].includes(name))return coinIcon(size);return `<svg class="zi-icon" data-icon="${name}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${homeIcons[name]||P[name]||P.star}</svg>`}
 function homeCompact(value){const x=Math.max(0,Number(value)||0);return x>=1000?(x/1000).toFixed(x>=10000?0:1).replace(/\.0$/,'')+'k':n(x)}
@@ -24053,14 +24061,20 @@ function znAudience(item){return item.audience==='announcements'?'Announcements'
 function znDate(item){const date=new Date(item.createdAt);return Number.isNaN(date.getTime())?'Date unavailable':date.toLocaleString('en-IN',{day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'})}
 function znHeader(){return `<header class="zh-subheader zn-header zn-reference-header">${backButton("go('home')",{label:'Back to home'})}<h1>Notifications</h1></header>`}
 function znArtwork(value){if(typeof value!=='string'||!/^https:\/\/[^\s"'<>\\]+$/.test(value))return '';try{const url=new URL(value);return url.username||url.password?'':value}catch{return ''}}
+/* Reference rows read as sentences: the known person events use its wording, and
+   the stop is visual (.zn-stop) so the heading text stays the server's words. */
+function znCallKind(item){const kind=item.actions?.callKind||(/\bvoice\b/i.test(item.title||'')?'audio':/\bvideo\b/i.test(item.title||'')?'video':'');return kind==='audio'?'voice ':kind==='video'?'video ':''}
 function znActivity(item){
   const person=znPerson(item),actor=item.actor?.id===person?item.actor:null,name=actor?.name||'',title=String(item.title||'');
-  const category=znCategory(item),gift=category==='gifts'?item.gift:null;
-  let heading=name&&title.toLocaleLowerCase().startsWith(name.toLocaleLowerCase())?`<strong>${esc(title.slice(0,name.length))}</strong>${esc(title.slice(name.length))}`:name?`<strong>${esc(name)}</strong> · ${esc(title)}`:esc(title);
-  if(name&&gift)heading=`<strong>${esc(name)}</strong> sent you ${esc(gift.name)}${gift.quantity>1?' ×'+n(gift.quantity):''} · ${n(gift.coins)} coins`;
-  const icon={gifts:'gift',calls:'vid',follows:'user',payments:'coin',likes:'heart',comments:'chat',appUpdates:'broadcast'}[category]||'bell';
-  const avatar=znArtwork(actor?.avatarUrl),fallback=person?hi('person-fill',40):hi(icon,20);
-  return {heading,person,showBody:!name||(category==='gifts'&&!gift),avatar:`<span class="zn-avatar ${person?'zn-person-avatar':'zn-system-avatar'}" aria-hidden="true">${avatar?`<img src="${esc(avatar)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span hidden>${fallback}</span>`:fallback}</span>`};
+  const category=znCategory(item),gift=category==='gifts'?item.gift:null,who=`<strong>${esc(name)}</strong>`;
+  let heading=name&&title.toLocaleLowerCase().startsWith(name.toLocaleLowerCase())?`<strong>${esc(title.slice(0,name.length))}</strong>${esc(title.slice(name.length))}`:name?`${who} · ${esc(title)}`:esc(title);
+  if(name&&gift)heading=`${who} sent you ${esc(gift.name)}${gift.quantity>1?' ×'+n(gift.quantity):''} · ${n(gift.coins)} coins`;
+  else if(name&&item.event==='profile.followed')heading=`${who} started following you`;
+  else if(name&&item.event==='call.missed')heading=`${who} tried to ${znCallKind(item)}call you`;
+  else if(name&&item.event==='call.incoming')heading=`${who} ${znCallKind(item)}called you`;
+  const icon={gifts:'gift',calls:'vid',follows:'user',payments:'wallet-fill',likes:'heart',comments:'chat',appUpdates:'update-fill',earningsAlerts:'trophy'}[category]||'bell-fill';
+  const avatar=znArtwork(actor?.avatarUrl),fallback=person?hi('person-fill',44):hi(icon,20);
+  return {heading,stop:!/[.!?…]$/.test(heading.trim()),person,showBody:!name||(category==='gifts'&&!gift),avatar:`<span class="zn-avatar ${person?'zn-person-avatar':'zn-system-avatar'}" aria-hidden="true">${avatar?`<img src="${esc(avatar)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span hidden>${fallback}</span>`:fallback}</span>`};
 }
 function znCallBusy(){return !!S.bgCall||!!Home.preparingCall||!!S.answering||!!S.connecting||!!S.inc||znTargetBusy()}
 function znActionKind(item){
@@ -24119,7 +24133,7 @@ function znRow(item){
   return `<article class="zh-notification ${item.read?'':'unread'} ${selected?'zn-selected':''}" data-notification-id="${id}">
     ${ZNotices.selecting?`<label class="zn-checkbox"><input type="checkbox" aria-label="Select notification: ${esc(item.title)}" ${selected?'checked':''} ${disabled} onchange="znSelection(this.closest('[data-notification-id]').dataset.notificationId,this.checked)"></label>`:''}
     <button class="zn-notice-main" onclick="znOpenNotice(this.closest('[data-notification-id]').dataset.notificationId)" aria-label="${znPerson(item)?'Open profile':'Open notification'}: ${esc(item.title)}">
-      ${activity.avatar}<span class="zn-notice-content"><span class="zn-notice-copy"><h3>${activity.heading}</h3>${activity.showBody&&item.body?` <p>${esc(item.body)}</p>`:''} <span class="zn-notice-meta"><time datetime="${esc(item.createdAt||'')}" title="${esc(znDate(item))}">${esc(znRelative(item))}</time></span></span></span>${giftArt}
+      ${activity.avatar}<span class="zn-notice-content"><span class="zn-notice-copy"><h3${activity.stop?' class="zn-stop"':''}>${activity.heading}</h3>${activity.showBody&&item.body?` <p>${esc(item.body)}</p>`:''} <span class="zn-notice-meta"><time datetime="${esc(item.createdAt||'')}" title="${esc(znDate(item))}">${esc(znRelative(item))}</time></span></span></span>${giftArt}
     </button>${znRowAction(item)}${ZNotices.actionError?.id===item.id?`<p class="zn-row-error" role="alert">${esc(ZNotices.actionError.message)}</p>`:''}</article>`;
 }
 /* The reference keeps exactly three activity labels; everything before yesterday is Last Week. */

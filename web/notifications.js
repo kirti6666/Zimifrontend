@@ -114,14 +114,20 @@ function znAudience(item){return item.audience==='announcements'?'Announcements'
 function znDate(item){const date=new Date(item.createdAt);return Number.isNaN(date.getTime())?'Date unavailable':date.toLocaleString('en-IN',{day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'})}
 function znHeader(){return `<header class="zh-subheader zn-header zn-reference-header">${backButton("go('home')",{label:'Back to home'})}<h1>Notifications</h1></header>`}
 function znArtwork(value){if(typeof value!=='string'||!/^https:\/\/[^\s"'<>\\]+$/.test(value))return '';try{const url=new URL(value);return url.username||url.password?'':value}catch{return ''}}
+/* Reference rows read as sentences: the known person events use its wording, and
+   the stop is visual (.zn-stop) so the heading text stays the server's words. */
+function znCallKind(item){const kind=item.actions?.callKind||(/\bvoice\b/i.test(item.title||'')?'audio':/\bvideo\b/i.test(item.title||'')?'video':'');return kind==='audio'?'voice ':kind==='video'?'video ':''}
 function znActivity(item){
   const person=znPerson(item),actor=item.actor?.id===person?item.actor:null,name=actor?.name||'',title=String(item.title||'');
-  const category=znCategory(item),gift=category==='gifts'?item.gift:null;
-  let heading=name&&title.toLocaleLowerCase().startsWith(name.toLocaleLowerCase())?`<strong>${esc(title.slice(0,name.length))}</strong>${esc(title.slice(name.length))}`:name?`<strong>${esc(name)}</strong> · ${esc(title)}`:esc(title);
-  if(name&&gift)heading=`<strong>${esc(name)}</strong> sent you ${esc(gift.name)}${gift.quantity>1?' ×'+n(gift.quantity):''} · ${n(gift.coins)} coins`;
-  const icon={gifts:'gift',calls:'vid',follows:'user',payments:'coin',likes:'heart',comments:'chat',appUpdates:'broadcast'}[category]||'bell';
-  const avatar=znArtwork(actor?.avatarUrl),fallback=person?hi('person-fill',40):hi(icon,20);
-  return {heading,person,showBody:!name||(category==='gifts'&&!gift),avatar:`<span class="zn-avatar ${person?'zn-person-avatar':'zn-system-avatar'}" aria-hidden="true">${avatar?`<img src="${esc(avatar)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span hidden>${fallback}</span>`:fallback}</span>`};
+  const category=znCategory(item),gift=category==='gifts'?item.gift:null,who=`<strong>${esc(name)}</strong>`;
+  let heading=name&&title.toLocaleLowerCase().startsWith(name.toLocaleLowerCase())?`<strong>${esc(title.slice(0,name.length))}</strong>${esc(title.slice(name.length))}`:name?`${who} · ${esc(title)}`:esc(title);
+  if(name&&gift)heading=`${who} sent you ${esc(gift.name)}${gift.quantity>1?' ×'+n(gift.quantity):''} · ${n(gift.coins)} coins`;
+  else if(name&&item.event==='profile.followed')heading=`${who} started following you`;
+  else if(name&&item.event==='call.missed')heading=`${who} tried to ${znCallKind(item)}call you`;
+  else if(name&&item.event==='call.incoming')heading=`${who} ${znCallKind(item)}called you`;
+  const icon={gifts:'gift',calls:'vid',follows:'user',payments:'wallet-fill',likes:'heart',comments:'chat',appUpdates:'update-fill',earningsAlerts:'trophy'}[category]||'bell-fill';
+  const avatar=znArtwork(actor?.avatarUrl),fallback=person?hi('person-fill',44):hi(icon,20);
+  return {heading,stop:!/[.!?…]$/.test(heading.trim()),person,showBody:!name||(category==='gifts'&&!gift),avatar:`<span class="zn-avatar ${person?'zn-person-avatar':'zn-system-avatar'}" aria-hidden="true">${avatar?`<img src="${esc(avatar)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span hidden>${fallback}</span>`:fallback}</span>`};
 }
 function znCallBusy(){return !!S.bgCall||!!Home.preparingCall||!!S.answering||!!S.connecting||!!S.inc||znTargetBusy()}
 function znActionKind(item){
@@ -180,7 +186,7 @@ function znRow(item){
   return `<article class="zh-notification ${item.read?'':'unread'} ${selected?'zn-selected':''}" data-notification-id="${id}">
     ${ZNotices.selecting?`<label class="zn-checkbox"><input type="checkbox" aria-label="Select notification: ${esc(item.title)}" ${selected?'checked':''} ${disabled} onchange="znSelection(this.closest('[data-notification-id]').dataset.notificationId,this.checked)"></label>`:''}
     <button class="zn-notice-main" onclick="znOpenNotice(this.closest('[data-notification-id]').dataset.notificationId)" aria-label="${znPerson(item)?'Open profile':'Open notification'}: ${esc(item.title)}">
-      ${activity.avatar}<span class="zn-notice-content"><span class="zn-notice-copy"><h3>${activity.heading}</h3>${activity.showBody&&item.body?` <p>${esc(item.body)}</p>`:''} <span class="zn-notice-meta"><time datetime="${esc(item.createdAt||'')}" title="${esc(znDate(item))}">${esc(znRelative(item))}</time></span></span></span>${giftArt}
+      ${activity.avatar}<span class="zn-notice-content"><span class="zn-notice-copy"><h3${activity.stop?' class="zn-stop"':''}>${activity.heading}</h3>${activity.showBody&&item.body?` <p>${esc(item.body)}</p>`:''} <span class="zn-notice-meta"><time datetime="${esc(item.createdAt||'')}" title="${esc(znDate(item))}">${esc(znRelative(item))}</time></span></span></span>${giftArt}
     </button>${znRowAction(item)}${ZNotices.actionError?.id===item.id?`<p class="zn-row-error" role="alert">${esc(ZNotices.actionError.message)}</p>`:''}</article>`;
 }
 /* The reference keeps exactly three activity labels; everything before yesterday is Last Week. */

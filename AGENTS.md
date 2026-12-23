@@ -270,10 +270,20 @@ keeps it identical to the original Next.js version.
   empty or show an unfiltered total as a category count. Payments includes actual
   transaction events only, never creator earnings reminders. Do not fabricate
   Follow back or Call back actions from incomplete availability/relationship data.
-  Use 40px avatars/gift tiles, 14px activity copy with inline 12px times, and
-  30px category chips with 8px corners. Explicit optional server `actions`
-  metadata enables compact Follow back/Call back controls (7px visible corners,
-  44px touch areas); existing follow/call endpoints still authorize the action.
+  Match the user's dark reference board (2026-12-23): 16px bold centered title,
+  30px category chips (14px side padding, 8px corners) that scroll to the screen
+  edge, 16px bold group headings, 60px rows with 44px avatars (neutral
+  silhouettes) and 44px gift tiles, and 14px ink activity copy with inline 12px
+  muted times. Rows read as sentences: known person events use the reference
+  wording ("started following you", "tried to video call you", naming the call
+  kind only when the server supplies it), and the full stop is visual
+  (`.zn-stop`) so the heading text stays the server's words. System rows show
+  solid ink glyphs on a raised circle (wallet for payments, trophy for earnings
+  alerts, update, bell). Back stays the shared bordered circle, not the
+  reference's bare chevron. Explicit optional server `actions` metadata enables
+  Follow back/Call back controls (102px wide, 92px below 360px, 30px tall, 7px
+  visible corners, 44px touch areas); existing follow/call endpoints still
+  authorize the action.
   Missing metadata keeps legacy notices navigable without inventing a CTA.
 - Tapping a notification about another person (message, gift, call, follow,
   like, comment, creator online), in the tray or the Notifications inbox, opens

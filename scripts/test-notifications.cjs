@@ -209,6 +209,8 @@ async function filters(page, initial) {
 }
 
 async function pagination(page) {
+  // Page in the production layout: the test-only legacy filter panel stays closed.
+  if (await search(page).isVisible()) await toggleLegacyFilters(page);
   let request = await loadAfter(page, () => pullToRefresh(page));
   // A short page leaves the end of the list on screen, so the next page loads by itself.
   request = await loadAfter(page, () => result(page, request, notices, { total: 5, totalCount: 5 }));
@@ -292,6 +294,7 @@ async function dateChips(page) {
 }
 
 async function debounceAndRealtime(page) {
+  await showFilters(page);
   let request = await loadAfter(page, () => audience(page, 'For you').click());
   await result(page, request, [notices[0], notices[2]], { totalCount: 3, unreadCount: 2 });
   const previous = request;
@@ -597,7 +600,7 @@ async function activityCategories(page) {
   assert.equal(await page.locator('.zh-notification .zn-unread-dot, .zh-notification .zn-notice-meta>span').count(),0,'Unread notifications carry no pink mark');
   assert.match(await row(page,activity[0]).locator('h3').textContent(),/Asha sent you Rose ×2 · 50 coins/);
   assert.equal(await row(page,activity[0]).locator('h3 strong').textContent(),'Asha');
-  assert.match(await row(page,activity[2]).locator('h3').textContent(),/Asha · Missed call/);
+  assert.match(await row(page,activity[2]).locator('h3').textContent(),/^Asha tried to call you$/,'A missed call reads as a sentence; its kind is shown only when the server supplies it');
   assert.match(await row(page,activity[3]).locator('p').textContent(),/Star worth 25 coins/,'Older servers retain meaningful gift details');
   assert.equal(await row(page,activity[4]).locator('.zn-system-avatar').count(),1);
   await toggleLegacyFilters(page);
@@ -607,9 +610,9 @@ async function activityCategories(page) {
       await page.setViewportSize({width,height:844});await layout(page,`${mode} reference activity ${width}`);
       await page.locator('#scroll-root').evaluate(el=>el.scrollTop=0);
       await page.waitForFunction(()=>[...document.querySelectorAll('.zn-avatar img,.zn-gift-art img')].every(img=>img.complete&&img.naturalWidth>0));
-      const geometry=await page.evaluate(()=>{const heading=document.querySelector('.zn-header h1'),title=heading.getBoundingClientRect(),avatar=document.querySelector('.zn-avatar'),pill=document.querySelector('.zn-categories .on>span'),back=document.querySelector('.zn-header .zb-back'),copy=document.querySelector('.zn-notice-content h3'),time=document.querySelector('.zn-notice-content time');return {centered:Math.abs(title.x+title.width/2-innerWidth/2)<1,title:parseFloat(getComputedStyle(heading).fontSize),avatar:avatar.getBoundingClientRect().width,round:parseFloat(getComputedStyle(avatar).borderRadius)>=20,pill:parseFloat(getComputedStyle(pill).borderRadius),pillHeight:pill.getBoundingClientRect().height,copy:parseFloat(getComputedStyle(copy).fontSize),time:parseFloat(getComputedStyle(time).fontSize),inlineTime:getComputedStyle(time.parentElement).display==='inline',bareBack:parseFloat(getComputedStyle(back).borderWidth)===0,backTarget:back.getBoundingClientRect().width}});
-      assert.deepEqual(geometry,{centered:true,title:16,avatar:40,round:true,pill:8,pillHeight:30,copy:14,time:12,inlineTime:true,bareBack:true,backTarget:44});
-      assert.deepEqual(await page.evaluate(()=>{const title=document.querySelector('.zn-header h1').getBoundingClientRect(),pill=document.querySelector('.zn-categories button>span');return {headerCenter:Number((title.y+title.height/2).toFixed(1)),pillTop:pill.getBoundingClientRect().top,pillFont:parseFloat(getComputedStyle(pill).fontSize),groupTop:document.querySelector('.zn-activity-group>h2').getBoundingClientRect().top}}),{headerCenter:31.5,pillTop:61,pillFont:14,groupTop:108},'The compact rail moves up without moving the header title');
+      const geometry=await page.evaluate(()=>{const heading=document.querySelector('.zn-header h1'),title=heading.getBoundingClientRect(),avatar=document.querySelector('.zn-avatar'),pill=document.querySelector('.zn-categories .on>span'),back=document.querySelector('.zn-header .zb-back'),copy=document.querySelector('.zn-notice-content h3'),time=document.querySelector('.zn-notice-content time');return {centered:Math.abs(title.x+title.width/2-innerWidth/2)<1,title:parseFloat(getComputedStyle(heading).fontSize),avatar:avatar.getBoundingClientRect().width,round:parseFloat(getComputedStyle(avatar).borderRadius)>=20,pill:parseFloat(getComputedStyle(pill).borderRadius),pillHeight:pill.getBoundingClientRect().height,copy:parseFloat(getComputedStyle(copy).fontSize),time:parseFloat(getComputedStyle(time).fontSize),inlineTime:getComputedStyle(time.parentElement).display==='inline',bareBack:parseFloat(getComputedStyle(back).borderWidth)===0,backTarget:back.getBoundingClientRect().width,group:parseFloat(getComputedStyle(document.querySelector('.zn-activity-group>h2')).fontSize),row:document.querySelector('.zn-notice-main').getBoundingClientRect().height,gift:document.querySelector('.zn-gift-art').getBoundingClientRect().width,stop:getComputedStyle(document.querySelector('.zn-notice-content h3.zn-stop'),'::after').content,body:getComputedStyle(document.querySelector('.zn-notice-content p')).color===getComputedStyle(document.querySelector('.zn-notice-content h3')).color,systemIcon:getComputedStyle(document.querySelector('.zn-system-avatar')).color===getComputedStyle(document.querySelector('.zn-notice-content h3')).color}});
+      assert.deepEqual(geometry,{centered:true,title:16,avatar:44,round:true,pill:8,pillHeight:30,copy:14,time:12,inlineTime:true,bareBack:false,backTarget:44,group:16,row:60,gift:44,stop:'"."',body:true,systemIcon:true},'Reference rows: 44px avatars and gift tiles, 60px rows, 16px group headings, sentence stops, ink body copy and system icons; Back stays the shared bordered circle');
+      assert.deepEqual(await page.evaluate(()=>{const title=document.querySelector('.zn-header h1').getBoundingClientRect(),pill=document.querySelector('.zn-categories button>span');return {headerCenter:Number((title.y+title.height/2).toFixed(1)),pillTop:pill.getBoundingClientRect().top,pillFont:parseFloat(getComputedStyle(pill).fontSize),groupTop:document.querySelector('.zn-activity-group>h2').getBoundingClientRect().top}}),{headerCenter:31.5,pillTop:61,pillFont:14,groupTop:114},'The compact rail moves up without moving the header title');
       await page.screenshot({path:path.join(artifacts,`notifications-activity-${width}-${mode}.png`),fullPage:true});
     }
   }
@@ -692,6 +695,8 @@ async function activityActions(page) {
   assert.equal(await row(page,noHints).locator('.zn-row-action').count(),0,'Legacy/missing eligibility never invents a follow button');
   assert.equal(await row(page,call).locator('.zn-row-action').count(),1,'A verified ended incoming-call notification has Call back');
   assert.equal(await row(page,ringing).locator('.zn-row-action').count(),0,'An incoming call without terminal-call proof never invents Call back');
+  assert.deepEqual(await page.evaluate(items=>items.map(item=>{const row=znActivity(item);return row.heading.replace(/<[^>]+>/g,'')+(row.stop?'.':'')}),[follow,call,{...call,event:'call.missed',title:'Missed call',actions:{callBack:true,callKind:'video'}},{...call,event:'call.missed',title:'Missed call',actions:undefined},ringing]),
+    ['Nisha started following you.','Asha voice called you.','Asha tried to video call you.','Asha tried to call you.','Asha called you.'],'Person rows read as the reference sentences and name the call kind only when it is known');
   assert.deepEqual(await page.evaluate(items=>items.map(znActionKind),[
     {...call,event:'call.missed'},
     {...call,actions:undefined},
@@ -704,7 +709,7 @@ async function activityActions(page) {
     await page.evaluate(dark=>ZimiThemes.setDark(dark),mode==='dark');
     for(const width of [320,390]){
       await page.setViewportSize({width,height:844});await layout(page,`${mode} notification actions ${width}`);
-      assert.deepEqual(await row(page,call).locator('.zn-row-action').evaluate(el=>{const pill=el.firstElementChild,box=pill.getBoundingClientRect();return{width:box.width,height:box.height,radius:parseFloat(getComputedStyle(pill).borderRadius),target:el.getBoundingClientRect().height}}),{width:95,height:30,radius:7,target:44});
+      assert.deepEqual(await row(page,call).locator('.zn-row-action').evaluate(el=>{const pill=el.firstElementChild,box=pill.getBoundingClientRect();return{width:box.width,height:box.height,radius:parseFloat(getComputedStyle(pill).borderRadius),target:el.getBoundingClientRect().height}}),{width:width===320?92:102,height:30,radius:7,target:44});
       await page.screenshot({path:path.join(artifacts,`notifications-actions-${width}-${mode}.png`),fullPage:true});
     }
   }
