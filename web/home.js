@@ -12,7 +12,9 @@ const Home = {
   checkout: null, checkoutBusy: false, packId: '', notifyLoading: false
 };
 const homeIcons = {
-  'person-fill':'<circle cx="12" cy="8.5" r="4.5"/><path d="M3.5 23c0-6 3.8-8.5 8.5-8.5s8.5 2.5 8.5 8.5z"/>',
+  // Default profile: the shoulders run past the bottom so the round avatar
+  // clips them into its edge, never a flat-cut bust.
+  'person-fill':'<circle cx="12" cy="9.5" r="4.75"/><path d="M3 25c0-5.5 4-8.5 9-8.5s9 3 9 8.5z"/>',
   signal:'<path d="M4 20v-3"/><path d="M9 20v-7"/><path d="M14 20V9"/><path d="M19 20V4"/>',
   tune:'<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
   pause:'<path d="M8 5v14M16 5v14"/>',

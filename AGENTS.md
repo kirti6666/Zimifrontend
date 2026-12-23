@@ -124,9 +124,12 @@ keeps it identical to the original Next.js version.
   All; retain server privacy/block filtering and distinguish member and host
   identities when opening profiles. Search field and pills are scoped
   geometry exceptions: 36px painted field with 11px corners, 30px filter chips
-  with 7px corners, and invisible 44px touch areas. Rows use 48px avatars,
-  neutral person silhouettes for missing photos, and green online indicators.
-  Keep light/dark and account themes.
+  with 7px corners, and invisible 44px touch areas. Rows use 48px avatars and
+  green online indicators. A missing photo shows the default profile
+  (`person-fill`, shared with Notifications): a visible neutral circle (ink 9%
+  light, 22% dark) holding a head-and-shoulders figure (ink 30%/56%) whose
+  shoulders run into the circle's edge, never a flat-cut bust or a near-white
+  circle lost on the canvas. Keep light/dark and account themes.
 - Host discovery lists (Home grid and All Creators) use the square photo card
   `homeTile` in `web/home.js`, matching the user's reference: an Online tag in
   the photo's top-left corner, then the name with the country flag (India as a
