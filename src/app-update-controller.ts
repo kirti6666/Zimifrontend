@@ -6,6 +6,8 @@ export interface UpdateState {
   deferred: boolean;
   phase: "idle" | "downloading" | "verifying" | "ready" | "permission" | "installer";
   installed?: UpdateIdentity; release?: AppRelease; progress: number; error?: string; checking: boolean;
+  /** Google Play build: the required update comes from Google Play. */
+  store?: { name: string; url: string };
 }
 export interface UpdateDependencies {
   installed(): Promise<UpdateIdentity & { supported: boolean }>;

@@ -34,6 +34,7 @@ import { notificationPerson, notificationTargetFrom, type NotificationTarget } f
 import { notifyAppUpdate } from "./app-update-events";
 import { openDevicePermissionSettings, readDevicePermissions, requestDevicePermissions, type DevicePermissions } from "./device-permissions";
 import { createSupportBridge, type SupportWebMessage, type SupportAppMessage } from "./support-bridge";
+import { createComplianceBridge, type ComplianceWebMessage, type ComplianceAppMessage } from "./compliance-bridge";
 import type { NativeMediaMessage, NativeMediaEvent } from "./native-media/protocol";
 import type { GiftAppMessage, GiftWebMessage } from "./gifts/protocol";
 import { reportDiagnostic, reportDiagnosticError } from "./diagnostics";
@@ -50,6 +51,7 @@ export type WebMessage =
   | NativeMediaMessage
   | GiftWebMessage
   | SupportWebMessage
+  | ComplianceWebMessage
   | OfficialWebMessage
   | { type: "ready"; data: { demo: boolean } }
   | { type: "app.exit.request"; data: Record<string, never> }
@@ -181,6 +183,7 @@ export type AppMessage =
   | GiftAppMessage
   | OfficialAppMessage
   | SupportAppMessage
+  | ComplianceAppMessage
   | { type: "app.background"; data: Record<string, never> }
   | { type: "app.foreground"; data: Record<string, never> }
   | { type: "app.insets"; data: { top: number; right: number; bottom: number; left: number } }
@@ -611,6 +614,13 @@ export function createBridge(post: (msg: AppMessage) => void) {
     available: !closed && sessionAvailable && !!accountId && !!getCachedToken() && webReady && !restoring,
     foreground: appActive,
   }) });
+  const compliance = createComplianceBridge({ api, emit,
+    key: () => `${epoch}:${getSessionVersion()}:${documentRevision}:${accountId ?? ""}`,
+    signedIn: () => !closed && sessionAvailable && !!accountId && !!getCachedToken(),
+    refreshWallet: () => quietly(refreshWallet(), "wallet.load"),
+    reloadThemes: () => quietly(loadThemes(), "themes.load"),
+    logout: async () => { await handle({ type: "auth.logout", data: {} }); },
+  });
   const official = createOfficialBridge({ api, emit, snapshot: () => ({
     key: `${epoch}:${getSessionVersion()}:${documentRevision}:${accountId ?? ""}:${accountRole ?? ""}`,
     available: !closed && sessionAvailable && !!accountId && !!getCachedToken() && webReady && !restoring,
@@ -1422,6 +1432,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
     stopLive();
     liveOnboarding = onboarding;
     sessionAvailable = true;
+    compliance.sessionStarted();
     incomingRecovery?.sync(true);
     const version = epoch;
     let connectedBefore = false;
@@ -1772,6 +1783,8 @@ export function createBridge(post: (msg: AppMessage) => void) {
       case "official.activity": case "official.load": case "official.read": return official.handle(msg);
       case "support.activity": case "support.load": case "support.open": case "support.create": case "support.send": case "support.read": case "support.status":
         return support.handle(msg);
+      case "play.catalog.load": case "play.purchase": case "account.delete": case "account.terms.accept": case "report.submit": case "legal.open":
+        return compliance.handle(msg);
       case "catalog.load": return loadCatalog();
       case "themes.load": return loadThemes();
       case "themes.select": {
@@ -2920,7 +2933,7 @@ export function createBridge(post: (msg: AppMessage) => void) {
       const version = epoch;
       const notificationWrite = (msg.type === "notifications.read" || msg.type === "notifications.unread" || msg.type === "notifications.readAll") && msg.data.requestId !== undefined;
       const serialized = notificationWrite || ((msg.type === "chat.send" || msg.type === "chat.photo") && !!msg.data.clientId) ||
-        (msg.type === "wallet.checkout" && !msg.data.prepareOnly) || ["account.deactivate", "creator.card.save", "profile.cover.save", "media.post.delete", "call.start", "call.invitation.connect", "call.invitation.dismiss", "call.topup.hold", "call.accept", "verify.accept", "call.match", "stream.start", "stream.join", "stream.share", "stream.request", "stream.request.cancel", "stream.request.decline", "stream.request.accept", "stream.react", "themes.premium.checkout", "themes.select", "gift.send", "awards.claim", "chats.readAll", "chat.voice", "chat.photoDownload", "profile.settings.save", "settings.set", "privacy.save", "block.set", "follow.set", "payout.request", "payout.kyc.submit", "host.callRate.save", "host.reward.restart", "ads.click"].includes(msg.type);
+        (msg.type === "wallet.checkout" && !msg.data.prepareOnly) || ["account.deactivate", "account.delete", "account.terms.accept", "play.purchase", "report.submit", "creator.card.save", "profile.cover.save", "media.post.delete", "call.start", "call.invitation.connect", "call.invitation.dismiss", "call.topup.hold", "call.accept", "verify.accept", "call.match", "stream.start", "stream.join", "stream.share", "stream.request", "stream.request.cancel", "stream.request.decline", "stream.request.accept", "stream.react", "themes.premium.checkout", "themes.select", "gift.send", "awards.claim", "chats.readAll", "chat.voice", "chat.photoDownload", "profile.settings.save", "settings.set", "privacy.save", "block.set", "follow.set", "payout.request", "payout.kyc.submit", "host.callRate.save", "host.reward.restart", "ads.click"].includes(msg.type);
       const key = `${version}:${msg.type === "settings.set" ? "profile.settings.save" : msg.type}${notificationWrite ? `:${documentRevision}:${msg.data.requestId}` : msg.type === "block.set" || msg.type === "follow.set" || msg.type === "ads.click" ? `:${msg.data.id}` : msg.type === "gift.send" ? `:${msg.data.idempotencyKey ?? "legacy"}` : msg.type === "chat.voice" || ((msg.type === "chat.send" || msg.type === "chat.photo") && msg.data.clientId) ? `:${msg.data.clientId}` : msg.type === "chat.photoDownload" ? `:${documentRevision}:${msg.data.to}:${msg.data.id}:${msg.data.requestId}` : msg.type === "payout.request" || msg.type === "payout.kyc.submit" || msg.type === "host.callRate.save" || msg.type === "profile.cover.save" || msg.type === "creator.card.save" ? `:${documentRevision}` : ""}`;
       if (serialized && operations.has(key)) {
         if (msg.type === "follow.set") {
@@ -2961,6 +2974,6 @@ export function createBridge(post: (msg: AppMessage) => void) {
       if (verification) void api.endVerificationCall(verification.callId).catch(() => {});
       if (stream) void (stream.hosting ? api.endStream(stream.id) : api.leaveStream(stream.id)).catch(() => {});
     },
-    close: () => { publicLocation.close(); resetPushRegistration(); setChatActivity(); void syncPushConversation(null, null).catch(() => {}); ringing.reset(); support.reset(); official.reset(); callRecovery?.close(); incomingRecovery?.close(); peerPresence?.close(); closed = true; resetUpdateActivities(); epoch++; callGeneration++; resetHomeReads(); unsubscribe(); stopConnection(); activity?.remove(); linkSubscription.remove(); stopPush(); stopIncomingActions(); stopPushToken(); stopLive(); },
+    close: () => { compliance.close(); publicLocation.close(); resetPushRegistration(); setChatActivity(); void syncPushConversation(null, null).catch(() => {}); ringing.reset(); support.reset(); official.reset(); callRecovery?.close(); incomingRecovery?.close(); peerPresence?.close(); closed = true; resetUpdateActivities(); epoch++; callGeneration++; resetHomeReads(); unsubscribe(); stopConnection(); activity?.remove(); linkSubscription.remove(); stopPush(); stopIncomingActions(); stopPushToken(); stopLive(); },
   };
 }

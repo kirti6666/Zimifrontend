@@ -15,6 +15,8 @@ import { getInstallationId } from "../installation";
 import { getAcquisitionContext } from "../acquisition";
 import { validPayoutKycInput, validPayoutQuoteProof } from "../payout-verification";
 import type { PayoutKycInput, PayoutQuoteProof } from "./types";
+import type { PlayCatalog, PlaySettlement, ReportInput } from "./types";
+import { PLAY_DISTRIBUTION } from "../distribution";
 import { memberUsersFrom, profileDirectoryFrom } from "./adapters";
 import { activeHostsFrom, presenceFrom } from "./adapters";
 import type { RelationshipKind, Relationships } from "./types";
@@ -155,6 +157,27 @@ export const api = {
     return request<void>("POST", "/auth/logout", undefined, token ? { auth: false, bearerToken: token, refresh: false } : undefined);
   },
   deactivateAccount: () => request("POST", "/account/deactivate", { confirmed: true }),
+  /** Permanent deletion: the server erases the account and signs out every device. */
+  deleteAccount: () => request<unknown>("POST", "/account/delete", { confirmed: true }),
+  acceptTerms: (version: string) => request<unknown>("POST", "/account/terms", { version }),
+  report: (input: ReportInput) => request<unknown>("POST", "/reports", input),
+  async playCatalog(): Promise<PlayCatalog> {
+    const data = record(await request("GET", "/payments/google-play/catalog"));
+    const products = Array.isArray(data.coinProducts) ? data.coinProducts.map(record) : [];
+    return {
+      enabled: data.enabled === true, coinsAllowed: data.coinsAllowed === true,
+      accountTag: typeof data.accountTag === "string" && /^[a-f0-9]{64}$/.test(data.accountTag) ? data.accountTag : "",
+      premiumProductId: typeof data.premiumProductId === "string" ? data.premiumProductId : "",
+      coinProducts: products.filter(item => typeof item.productId === "string" && typeof item.packId === "string" && Number.isSafeInteger(item.coins))
+        .map(item => ({ productId: String(item.productId), packId: String(item.packId), name: typeof item.name === "string" ? item.name : "",
+          coins: Number(item.coins), bonusCoins: Number.isSafeInteger(item.bonusCoins) ? Number(item.bonusCoins) : 0, pricePaise: Number(item.pricePaise) || 0 })),
+    };
+  },
+  async settlePlayPurchase(productId: string, purchaseToken: string): Promise<PlaySettlement> {
+    const data = record(await request("POST", "/payments/google-play/purchases", { productId, purchaseToken }));
+    const status = data.status === "credited" || data.status === "already_credited" || data.status === "pending" ? data.status : "pending";
+    return { status, kind: data.kind === "premium" ? "premium" : "coins", coins: Number.isSafeInteger(data.coins) ? Number(data.coins) : 0 };
+  },
   /** Followers or following of `ownerId` (default: the signed-in account). */
   async relationships(kind: RelationshipKind, page = 1, ownerId?: string): Promise<Relationships> {
     const version = getSessionVersion(), id = ownerId || await selfId();
@@ -543,7 +566,8 @@ export const api = {
   async leaderboard(period: LeaderboardPeriod, page = 1) {
     if (!Number.isSafeInteger(page) || page < 1 || page > 1000)
       throw new ApiError("Choose a valid leaderboard page.", 400);
-    const query = queryString({ period, limit: 50, includeSamples: "true", page: page === 1 ? undefined : page });
+    // The Google Play build shows only real rankings, never sample scores.
+    const query = queryString({ period, limit: 50, includeSamples: PLAY_DISTRIBUTION ? undefined : "true", page: page === 1 ? undefined : page });
     return leaderboardFrom(await request("GET", `/leaderboard/creators?${query}`), period, page);
   },
   async wallet(): Promise<Wallet> { return walletFrom(await request("GET", "/wallet")); },

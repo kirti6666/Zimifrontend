@@ -63,7 +63,18 @@ export interface User {
   onboardingPreference?: "creator" | "member";
   hostStatus?: string;
   isVerifiedHost?: boolean;
+  /** The Terms version (YYYY-MM-DD) this account last accepted. */
+  termsVersion?: string;
 }
+
+export type ReportTarget = "user" | "message" | "post" | "comment" | "call";
+export type ReportReason = "spam" | "harassment" | "hate" | "sexual" | "nudity" | "underage" | "violence" | "scam" | "impersonation" | "self_harm" | "other";
+export interface ReportInput { targetType: ReportTarget; targetId: string; reason: ReportReason; details?: string }
+export interface PlayCatalog {
+  enabled: boolean; coinsAllowed: boolean; accountTag: string; premiumProductId: string;
+  coinProducts: { productId: string; packId: string; name: string; coins: number; bonusCoins: number; pricePaise: number }[];
+}
+export interface PlaySettlement { status: "credited" | "already_credited" | "pending"; kind: "coins" | "premium"; coins: number }
 
 /* Returned by login and by GET /me. */
 export interface Account {

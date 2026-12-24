@@ -62,6 +62,7 @@ export function accountFrom(value: unknown): Account {
       ...(user.onboardingPreference === "creator" || user.onboardingPreference === "member" ? { onboardingPreference: user.onboardingPreference } : {}),
       hostStatus: string(user.hostStatus),
       isVerifiedHost: user.isVerifiedHost === true,
+      ...(typeof user.termsVersion === "string" && /^\d{4}-\d{2}-\d{2}$/.test(user.termsVersion) ? { termsVersion: user.termsVersion } : {}),
     },
     verification: verificationOf(user.hostStatus), requiresOnboarding: user.onboardingStatus === "pending" || data.requiresOnboarding === true,
   };

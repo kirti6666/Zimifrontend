@@ -14,6 +14,7 @@ import { isTrustedDocument, parseWebMessage } from "./src/web-message";
 import { useAppUpdates } from "./src/app-update";
 import { AppUpdateScreen } from "./src/app-update-screen";
 import { API_URL } from "./src/config";
+import { PLAY_DISTRIBUTION, TERMS_VERSION } from "./src/distribution";
 import { IncomingCallScreen, useIncomingCall } from "./src/incoming-call-screen";
 import { createNativeMedia, type NativeMediaState } from "./src/native-media/controller";
 import { NATIVE_MEDIA_ENABLED, NativeMediaLayer } from "./src/native-media/view";
@@ -72,7 +73,7 @@ true;
 
 /* Part of the page itself: Android may run injected scripts only after the first paint. */
 const withThemeCache = (page: string, cache: ThemeCache) =>
-  page.replace("<head>", `<head><script>window.ZIMI_NATIVE_MEDIA=${NATIVE_MEDIA_ENABLED};window.ZIMI_NATIVE_GIFTS=${NATIVE_GIFTS_ENABLED};window.__zimiThemeCache=${JSON.stringify(cache).replace(/</g, "\\u003c")};window.ZIMI_FACEBETTER_RUNTIME=${JSON.stringify(`${API_URL}/facebetter/runtime/2.2.1/`).replace(/</g, "\\u003c")}</script>`);
+  page.replace("<head>", `<head><script>window.BINZO_PLAY=${PLAY_DISTRIBUTION};window.BINZO_TERMS_VERSION=${JSON.stringify(TERMS_VERSION)};window.ZIMI_NATIVE_MEDIA=${NATIVE_MEDIA_ENABLED};window.ZIMI_NATIVE_GIFTS=${NATIVE_GIFTS_ENABLED};window.__zimiThemeCache=${JSON.stringify(cache).replace(/</g, "\\u003c")};window.ZIMI_FACEBETTER_RUNTIME=${JSON.stringify(`${API_URL}/facebetter/runtime/2.2.1/`).replace(/</g, "\\u003c")}</script>`);
 
 export default function App() {
   useEffect(() => startDiagnostics(), []);

@@ -22,7 +22,7 @@ export function AppUpdateScreen({ state, update, check }: { state: UpdateState; 
   const required = state.status === "required";
   const checking = state.status === "checking" || state.checking;
   const progress = Math.max(0, Math.min(100, Math.round(state.progress * 100)));
-  const label = state.phase === "permission" ? "Continue update" : state.phase === "installer" || state.phase === "ready" ? "Install update" : state.error && required ? "Retry update" : "Update now";
+  const label = state.store ? "Update on Google Play" : state.phase === "permission" ? "Continue update" : state.phase === "installer" || state.phase === "ready" ? "Install update" : state.error && required ? "Retry update" : "Update now";
   const title = busy ? state.phase === "verifying" ? "Verifying your update" : "Downloading your update" : required ? "A new version is ready" : state.status === "error" ? "Unable to check for updates" : "Getting things ready";
   return <SafeAreaProvider><SafeAreaView style={styles.safe} onLayout={onUpdateLayout}>
     <StatusBar style="dark" />
@@ -52,7 +52,7 @@ export function AppUpdateScreen({ state, update, check }: { state: UpdateState; 
           <Pressable accessibilityRole="button" accessibilityState={{ expanded: showDetails }} onPress={() => setShowDetails(value => !value)} style={({ pressed }) => [styles.secondary, pressed && styles.secondaryPressed]}><Text style={styles.detailsLink}>{showDetails ? "Hide details" : "Show details"}</Text></Pressable>
           {showDetails && <View style={styles.notice}><Text style={styles.noticeText} selectable>{state.error}</Text></View>}
         </>}
-        {required && <Text style={styles.footer}>Your account and data stay on your device during the update.</Text>}
+        {required && <Text style={styles.footer}>{state.store ? "Google Play installs the update. Your account and data stay the same." : "Your account and data stay on your device during the update."}</Text>}
         {state.installed && <Text style={styles.installed}>Current version {state.installed.versionName}</Text>}
       </View>
     </ScrollView>

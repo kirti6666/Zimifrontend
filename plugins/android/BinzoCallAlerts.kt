@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -88,6 +89,15 @@ internal object BinzoCallAlerts {
     )
   }
 
+  /** The Google Play build does not declare REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+   * so it opens the battery settings list instead of the one-tap dialog. */
+  private fun declares(context: Context, permission: String): Boolean = runCatching {
+    val info = if (Build.VERSION.SDK_INT >= 33)
+      context.packageManager.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong()))
+    else @Suppress("DEPRECATION") context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
+    info.requestedPermissions?.contains(permission) == true
+  }.getOrDefault(false)
+
   /** Opens the closest screen for one setting. Returns false if nothing opened. */
   fun open(context: Context, activity: Activity?, kind: String): Boolean {
     val pkg = context.packageName
@@ -101,7 +111,9 @@ internal object BinzoCallAlerts {
       "fullScreen" -> if (Build.VERSION.SDK_INT >= 34) listOf(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$pkg"))) else emptyList()
       // "Restricted" battery use is changed on the app's own battery page;
       // otherwise Android shows its one-tap "stop optimizing" dialog.
-      "battery" -> if (restricted) emptyList() else listOf(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$pkg")), Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+      "battery" -> if (restricted) emptyList()
+        else if (declares(context, "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS")) listOf(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$pkg")), Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        else listOf(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
       "autostart" -> autostart.filter { resolves(context, it) }.map { Intent().setComponent(it).putExtra("package_name", pkg).putExtra("packageName", pkg).putExtra("extra_pkgname", pkg) }
       "popups" -> when {
         xiaomi -> listOf(Intent("miui.intent.action.APP_PERM_EDITOR").setClassName("com.miui.securitycenter", "com.miui.permcenter.permissions.PermissionsEditorActivity").putExtra("extra_pkgname", pkg))

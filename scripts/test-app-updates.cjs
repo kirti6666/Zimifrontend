@@ -30,6 +30,7 @@ function modules(overrides = {}, globals = {}) {
     const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
     const requireMock = name => {
       if (Object.hasOwn(overrides, name)) return overrides[name];
+      if (name.startsWith('.') && name.endsWith('.json')) return JSON.parse(fs.readFileSync(path.resolve(path.dirname(filename), name), 'utf8'));
       if (name.startsWith('.')) return load(path.relative(ROOT, path.resolve(path.dirname(filename), `${name}.ts`)));
       throw new Error(`Unexpected updater dependency: ${name}`);
     };

@@ -115,7 +115,8 @@ const homeData = { hosts: [mira], stage: [mira], featured: mira, total: 1, page:
     await loadChats(chatData());
     assert.equal(await rows().count(), 3);
     assert.equal(await rows().filter({ hasText: 'Mira North' }).count(), 1, 'Automated welcomes appear in the inbox');
-    assert.doesNotMatch(await page.locator('.zc-chats').innerText(), /automated/i, 'Inbox rows carry no automation label');
+    assert.match(await rows().filter({ hasText: 'Mira North' }).innerText(), /Automated: Your acoustic song request is ready/, 'An automated last message is labelled in the inbox (Google Play: no automated message passes as typed by the host)');
+    assert.equal((await page.locator('.zc-chats').innerText()).match(/Automated:/g)?.length, 1, 'Only the automated preview carries the label');
     for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 844 });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, 'The welcome preview label fits narrow screens');
@@ -298,7 +299,7 @@ const homeData = { hosts: [mira], stage: [mira], featured: mira, total: 1, page:
     await page.getByRole('status', { name: 'Loading messages', exact: true }).waitFor();
     await settle('data.thread', { with: mira.id, messages: [{ id:id('30'),mine: false, text: 'A real thread response', time: '12:00', automated: true }], readAt: new Date().toISOString() }, 'thread');
     assert.match(await page.locator('#tf').innerText(), /A real thread response/);
-    assert.doesNotMatch(await page.locator('#tf').innerText(), /automated/i, 'Automated welcomes read like any other message');
+    assert.deepEqual(await page.locator('#tf .zc-automated').allInnerTexts(), ['Automated message'], 'An automated welcome is labelled in the thread');
     const draft = page.getByRole('textbox', { name: 'Message Mira North', exact: true });
     const typingBeforeDraft = await sentCount('chat.typing');
     await draft.fill('Keep');
@@ -320,7 +321,7 @@ const homeData = { hosts: [mira], stage: [mira], featured: mira, total: 1, page:
     await receive('chat.message', { from: mira.id, text: 'A new message in the active thread', id: id('31'), createdAt: new Date().toISOString(), automated: true });
     assert.equal(await page.locator('#zc-thread-status').textContent(), 'Online', 'A real message clears stale typing presence immediately');
     assert.match(await page.locator('#tf').innerText(), /A new message in the active thread/, 'Realtime automated messages stay visible');
-    assert.doesNotMatch(await page.locator('#tf').innerText(), /automated/i, 'Realtime automated messages carry no label');
+    assert.equal(await page.locator('#tf .zc-automated').count(), 2, 'Realtime automated messages are labelled too');
     await page.waitForFunction(messageId => window.__sent.some(message => message.type === 'chat.read' && message.data.messageIds.includes(messageId)), id('31'));
     assert.equal(await sentCount('chat.open'), openedBeforeIncoming, 'An incoming message is acknowledged without reloading history');
     assert.equal((await lastSent('chat.read')).with, mira.id);

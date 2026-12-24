@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AppState, Platform } from "react-native";
+import { AppState, Linking, Platform } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import { API_CONFIGURATION_ERROR, API_URL } from "./config";
 import { configureAppUpdates, onAppUpdate } from "./app-update-events";
@@ -10,10 +10,50 @@ import { hasUpdateActivity, isUpdateActivityBusy, onUpdateActivityChanged } from
 import { getSessionVersion, getToken } from "./session";
 import { getIncomingCallAction, getVerifiedIncomingCall } from "./incoming-call-actions";
 import { request } from "./api/client";
+import { PLAY_DISTRIBUTION, PLAY_STORE_URL, PLAY_STORE_WEB_URL } from "./distribution";
+import type { UpdateIdentity } from "./app-update-events";
+import { expo as appExpo } from "../app.json";
 
 const POLICY_KEY = "binzo.app.update-policy.v1";
 const ANDROID = Platform?.OS === "android";
-export function useAppUpdates() {
+
+/* The Google Play build has no APK updater. Its identity comes from the app
+   config it was built with, so every request carries its version. */
+const PLAY_IDENTITY: UpdateIdentity = { packageName: appExpo.android.package, versionName: appExpo.version, versionCode: appExpo.android.versionCode };
+if (PLAY_DISTRIBUTION && ANDROID) configureAppUpdates(PLAY_IDENTITY);
+
+async function playUpdateRequired(): Promise<boolean> {
+  if (API_CONFIGURATION_ERROR) return false;
+  const response = await fetch(`${API_URL}/app/update-check?platform=android&versionCode=${PLAY_IDENTITY.versionCode}&distribution=play`,
+    { headers: { Accept: "application/json" }, credentials: "omit", redirect: "error", cache: "no-store" });
+  if (!response.ok) return false;
+  const body = await response.json() as { data?: { updateRequired?: unknown } };
+  return body?.data?.updateRequired === true;
+}
+
+/** Google Play build: open the app; lock it only when the server's Google Play floor is above this build. */
+function usePlayUpdates() {
+  const [state, setState] = useState<UpdateState>({ ...INITIAL_UPDATE_STATE, status: "allowed", checking: false, installed: PLAY_IDENTITY });
+  const check = useCallback(async () => {
+    try {
+      const required = await playUpdateRequired();
+      setState(previous => required ? { ...previous, status: "required", checking: false, error: undefined, store: { name: "Google Play", url: PLAY_STORE_URL } }
+        : previous.status === "required" ? { ...previous, status: "allowed", store: undefined } : previous);
+    } catch { /* Offline: keep the app open. A 426 reply re-checks. */ }
+  }, []);
+  useEffect(() => {
+    void check();
+    const stop = onAppUpdate(required => { if (required) void check(); });
+    const activity = AppState.addEventListener("change", next => { if (next === "active") void check(); });
+    return () => { stop(); activity.remove(); };
+  }, [check]);
+  const update = useCallback(() => { void Linking.openURL(PLAY_STORE_URL).catch(() => Linking.openURL(PLAY_STORE_WEB_URL)).catch(() => {}); }, []);
+  return { state, resumeIncomingCall: () => {}, check: () => { void check(); }, update };
+}
+
+export const useAppUpdates = PLAY_DISTRIBUTION && ANDROID ? usePlayUpdates : useDirectUpdates;
+
+function useDirectUpdates() {
   const [state, setState] = useState<UpdateState>(ANDROID ? INITIAL_UPDATE_STATE : { ...INITIAL_UPDATE_STATE, status: "allowed", checking: false });
   const controller = useMemo(() => ANDROID ? new AppUpdateController({
     installed: updater.getInstalledApp,

@@ -1,0 +1,15 @@
+/* Report sheet, Terms acceptance and legal links. Corners follow flat.css (10px). */
+.zr-reasons{border:0;margin:0 0 14px;padding:0;display:grid;gap:2px}
+.zr-reason{display:flex;align-items:center;gap:12px;min-height:46px;padding:0 4px;font-size:13px;color:var(--ink);border-top:1px solid var(--line);cursor:pointer}
+.zr-reason:first-of-type{border-top:0}
+.zr-reason input{width:18px;height:18px;flex:none;accent-color:var(--accent)}
+.zr-details{display:block;font-size:11px;color:var(--muted)}
+.zr-details textarea{display:block;width:100%;margin-top:8px;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--raised);color:var(--ink);font:inherit;font-size:13px;resize:vertical;min-height:72px}
+.zr-done{display:grid;gap:10px;font-size:13px;line-height:1.7;color:var(--muted)}
+.zr-done-icon{display:grid;place-items:center;width:48px;height:48px;border-radius:50%;background:var(--raised);color:var(--accent-ink)}
+.zt-terms-dialog .zt-terms{display:grid;gap:12px;font-size:13px;line-height:1.7;color:var(--muted)}
+.zt-terms-dialog .zt-terms ul{margin:0;padding-left:18px;display:grid;gap:6px;color:var(--ink)}
+.zt-link{display:inline;padding:0;border:0;background:none;color:var(--accent-ink);font:inherit;text-decoration:underline;cursor:pointer}
+.zt-terms-dialog .zt-agree{min-height:48px}
+/* Messages sent automatically for a host are labelled, never presented as typed by the host. */
+.zc-automated{display:block;margin:0 0 4px 2px;font-size:11px;line-height:1.3;color:var(--muted)}

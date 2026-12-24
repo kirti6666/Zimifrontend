@@ -152,13 +152,13 @@ keeps it identical to the original Next.js version.
 - Explore includes all approved, active, discoverable hosts regardless of their
   Online choice, app connection or call availability. Approval, blocks and
   discovery privacy are filtered on the server before ranking and pagination.
-  Home cards always display Online, including Following, For You and New; this
-  is a Home-only label and must not overwrite `h.on` or `h.available`. Profiles,
-  chats, Search and All Creators retain server presence: a saved
+  Home cards show each host's real presence (`h.on`: Online or Offline), like
+  profiles, chats, Search and All Creators; never show an offline host as Online
+  (Google Play deceptive-behaviour policy, decided 2026-12-24). A saved
   `onlineForCalls: true` alone never makes an offline app Online, and an explicit
-  false remains an Offline override for older payloads. Approved staff-created
-  dummy hosts remain visible before their first OTP sign-in; their classification
-  stays server-only and calls retain the existing short-ring unavailable behavior.
+  false remains an Offline override for older payloads. Staff-created hosts stay
+  out of every discovery list (Home, Search, posts, leaderboard samples) until
+  their first OTP sign-in; the server filters them (`discoverableHostFilter`).
   Members may still
   manually call an approved Offline host from a profile or chat. Approval, blocks
   and Coins remain server checks. New screens read `h.on` for presence and
@@ -240,7 +240,9 @@ keeps it identical to the original Next.js version.
   platform-default round spinner: it follows the finger, spins while `busy()`
   is true (at least briefly, at most 15s) and then shrinks away. Error states
   keep a text Retry/Try again button.
-- Automated welcome messages show in chats without an automation label.
+- Received automated messages carry a visible "Automated message" label in the
+  thread and an "Automated:" prefix in the inbox preview (`web/chats.js`); never
+  present an automated message as typed by the host (Google Play, 2026-12-24).
   Real incoming foreground `chat.message` events show a tappable top banner
   (`web/chat-banner.js`) for members and hosts, with the server's public sender
   name/avatar, text or media preview, and a reply icon that opens the composer.
@@ -589,3 +591,21 @@ keeps it identical to the original Next.js version.
   replies, sample data) must be behind `DEMO` in `web/`. Every real user action
   calls `Native.send(...)`; every server event is a `Native.on(...)` handler.
   Add new message types to `WebMessage` / `AppMessage` in `src/bridge.ts` too.
+
+## Google Play build (2026-12-24)
+
+- `npm run build:play` builds the Google Play app bundle with
+  `EXPO_PUBLIC_DISTRIBUTION=play` (`src/distribution.ts`, `window.BINZO_PLAY`).
+  It has no APK self-updater and none of REQUEST_INSTALL_PACKAGES,
+  SYSTEM_ALERT_WINDOW, REQUEST_IGNORE_BATTERY_OPTIMIZATIONS or READ_MEDIA_*
+  (`app.config.js`). It sells Coins and premium themes only through Google Play
+  Billing (`modules/binzo-play-billing`, `src/compliance-bridge.ts`); the server
+  verifies, consumes or acknowledges every purchase. Never show PayPlus, UPI or
+  any other payment link in the Play build.
+- The direct APK (`npm run build:apk`) keeps PayPlus/UPI and its updater.
+  The Play app sends `X-App-Distribution: play`; the APK update floor never
+  locks it (its floor is the server's `GOOGLE_PLAY_MINIMUM_VERSION_CODE`).
+- Account deletion (Profile > Account > Delete account and
+  binzolive.com/delete-account), reporting (profiles, messages, calls),
+  Terms acceptance (`TERMS_VERSION`) and the website Terms, Privacy Policy and
+  Child Safety pages are Play requirements: keep them working.

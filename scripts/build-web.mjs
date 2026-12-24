@@ -156,6 +156,7 @@ const page = (demo, hosted = false) =>
   read("web/call-invitations.css") +
   read("web/call-targets.css") +
   read("web/native-media.css") +
+  read("web/compliance.css") +
   BODY +
   read("web/compat.js") +
   read("web/vendor/lenis.min.js") +
@@ -223,6 +224,7 @@ const page = (demo, hosted = false) =>
   "\n" + read("web/icons.js") +
   "\n" + read("web/offline.js") +
   "\n" + read("web/public-profile.js") +
+  "\n" + read("web/compliance.js") +
   "\n" + read("web/peer-presence.js") +
   "\n" + read("web/post-create.js") +
   "\n" + read("web/post-view.js") +

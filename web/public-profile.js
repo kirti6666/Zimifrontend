@@ -367,7 +367,7 @@ function zuDialog(title,body,kind){
 }
 function zuOpenOptions(){
   const p=zuPeer();if(!p||Zu.error)return;
-  zuDialog('Profile options',`<p class="zu-dialog-intro">${esc(p.name||'BinzoLive user')}</p><label class="zu-id-field">Account ID<input id="zu-copy-field" readonly value="${esc(p.id)}" aria-label="Account ID"></label><button class="zu-option" onclick="zuCopyId()">${hi('copy',18)} Copy account ID</button><button class="zu-option zu-danger-text" onclick="zuConfirmBlock()">${zi('shield',18)} Block user</button><p class="zu-dialog-status" role="status"></p>`,'options');
+  zuDialog('Profile options',`<p class="zu-dialog-intro">${esc(p.name||'BinzoLive user')}</p><label class="zu-id-field">Account ID<input id="zu-copy-field" readonly value="${esc(p.id)}" aria-label="Account ID"></label><button class="zu-option" onclick="zuCopyId()">${hi('copy',18)} Copy account ID</button><button class="zu-option zu-danger-text" onclick="window.ZimiReport.open({targetType:'user',targetId:'${domId(p.id)}',name:'${esc(first(p.name||'this user')).replace(/'/g,'&#39;')}'})">${hi('info',18)} Report user</button><button class="zu-option zu-danger-text" onclick="zuConfirmBlock()">${zi('shield',18)} Block user</button><p class="zu-dialog-status" role="status"></p>`,'options');
 }
 
 function zuChooseCover(){

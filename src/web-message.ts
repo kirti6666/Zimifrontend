@@ -184,6 +184,16 @@ export function parseWebMessage(raw: string): WebMessage | null {
     case "auth.verifyOtp": valid = phoneNumber(d) && typeof d.code === "string" && /^\d{4,8}$/.test(d.code) && role(d.role) && boolean(d.signup); break;
     case "auth.google": valid = role(d.role) && boolean(d.signup); break;
     case "auth.emailCheck": valid = text(d.email, 254) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(d.email)) && d.requestId !== undefined && Object.keys(d).every(key => ["email", "requestId"].includes(key)); break;
+    case "account.delete": valid = d.confirmed === true && Number.isSafeInteger(d.requestId) && Number(d.requestId) > 0 && Object.keys(d).every(key => ["confirmed", "requestId"].includes(key)); break;
+    case "account.terms.accept": valid = typeof d.version === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d.version) && Number.isSafeInteger(d.requestId) && Number(d.requestId) > 0 && Object.keys(d).every(key => ["version", "requestId"].includes(key)); break;
+    case "report.submit": valid = ["user", "message", "post", "comment", "call"].includes(String(d.targetType)) && typeof d.targetId === "string" && /^[a-f\d]{24}$/i.test(d.targetId) &&
+      ["spam", "harassment", "hate", "sexual", "nudity", "underage", "violence", "scam", "impersonation", "self_harm", "other"].includes(String(d.reason)) &&
+      (d.details === undefined || (typeof d.details === "string" && d.details.length <= 1000)) && Number.isSafeInteger(d.requestId) && Number(d.requestId) > 0 &&
+      Object.keys(d).every(key => ["targetType", "targetId", "reason", "details", "requestId"].includes(key)); break;
+    case "legal.open": valid = ["terms", "privacy-policy", "child-safety", "delete-account"].includes(String(d.page)) && Object.keys(d).every(key => key === "page"); break;
+    case "play.catalog.load": valid = Number.isSafeInteger(d.requestId) && Number(d.requestId) > 0 && Object.keys(d).every(key => key === "requestId"); break;
+    case "play.purchase": valid = (d.kind === "premium" ? d.packId === undefined : d.kind === "coins" && typeof d.packId === "string" && /^[a-f\d]{24}$/i.test(d.packId)) &&
+      Number.isSafeInteger(d.requestId) && Number(d.requestId) > 0 && Object.keys(d).every(key => ["kind", "packId", "requestId"].includes(key)); break;
     case "account.deactivate": valid = d.confirmed === true && Number.isSafeInteger(d.requestId) && Number(d.requestId) > 0 && Object.keys(d).every(key => ["confirmed", "requestId"].includes(key)); break;
     case "relationships.load": valid = ["followers", "following"].includes(String(d.kind)) && (d.id === undefined || identifier(d.id)) && Number.isSafeInteger(d.requestId) && Number(d.requestId) > 0 && (d.page === undefined || (Number.isSafeInteger(d.page) && Number(d.page) >= 1 && Number(d.page) <= 10000)) && Object.keys(d).every(key => ["id", "kind", "page", "requestId"].includes(key)); break;
     case "creator.card.save": case "profile.cover.save": valid = photoData(d.photo) && Number.isSafeInteger(d.requestId) && Number(d.requestId) > 0 && Object.keys(d).every(key => ["photo", "requestId"].includes(key)); break;

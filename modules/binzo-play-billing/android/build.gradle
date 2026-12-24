@@ -1,0 +1,21 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.binzoplaybilling'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.binzoplaybilling"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+    minSdkVersion 24
+  }
+}
+
+dependencies {
+  // Google Play Billing for coins and premium themes in the Google Play build.
+  implementation "com.android.billingclient:billing:8.3.0"
+}

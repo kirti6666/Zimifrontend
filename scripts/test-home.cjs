@@ -245,7 +245,7 @@ async function testHomeVideoCalls(browser, errors, host, home) {
     assert.equal(await real.locator('.zh-discover article[data-host-id]').count(),4,'Explore displays all approved hosts returned by the server');
     assert.deepEqual(await real.locator('article[data-host-id]').evaluateAll(nodes=>nodes.map(node=>node.dataset.hostId)),[host.id,online.id,busy.id,offline.id],'Explore preserves the server ranking, including offline hosts');
     assert.equal(await real.locator(`article[data-host-id="${offline.id}"]`).count(),1,'An offline approved host is included in Explore');
-    assert.deepEqual(await real.locator('article[data-host-id] :is(.zh-person-status,.zh-creator-status)').allInnerTexts(),['Online','Online','Online','Online'],'Every listed Home host displays Online');
+    assert.deepEqual(await real.locator('article[data-host-id] :is(.zh-person-status,.zh-creator-status)').allInnerTexts(),['Online','Online','Online','Offline'],'Home cards show each host\'s real presence: an offline host is labelled Offline');
     assert.deepEqual(await real.evaluate(id=>({online:!!g(id).on,ready:g(id).ready,available:g(id).available}),offline.id),{online:false,ready:false,available:true},'The Home label preserves offline presence, automatic-call readiness and existing manual-call permission');
     assert.deepEqual(await real.locator('.zh-discover article.zh-creator-card .zh-creator-call').evaluateAll(nodes=>nodes.map(node=>node.disabled)),[false,false,false,false],'Manual video call buttons remain active for every returned approved host');
     assert.equal(await real.getByRole('button',{name:'View '+busy.name+' profile',exact:true}).isEnabled(),true,'Unavailable hosts still open their profile, where chat is offered');
@@ -258,7 +258,7 @@ async function testHomeVideoCalls(browser, errors, host, home) {
     assert.equal(await real.locator('.zh-region-chips').count(),0,'Following has no country chips');
     await receive('data.home',{...home,hosts:[host,offline],stage:[],total:2});
     assert.deepEqual(await real.locator('article[data-host-id]').evaluateAll(nodes=>nodes.map(node=>node.dataset.hostId)),[host.id,offline.id],'Following preserves the server-provided followed users, including offline hosts');
-    assert.deepEqual(await real.locator('.zh-creator-status').allInnerTexts(),['Online','Online'],'Following also displays Online for every listed host');
+    assert.deepEqual(await real.locator('.zh-creator-status').allInnerTexts(),['Online','Offline'],'Following also shows each host\'s real presence');
     await openProfile(offline);
     assert.equal(await real.locator('#zu-call').isEnabled(),true,'An offline followed host still permits an explicit manual call');
     assert.equal(await real.locator('.zu-presence').innerText(),'Currently offline','Profile presence does not borrow manual-call permission');

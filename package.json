@@ -10,6 +10,7 @@
     "build:icons": "node scripts/build-icons.mjs",
     "release:version": "node scripts/bump-android-release.cjs",
     "build:apk": "node scripts/build-release-apk.cjs",
+    "build:play": "npm run build:web && node scripts/build-play-aab.cjs",
     "prestart": "node scripts/connect-android-usb.mjs",
     "start": "expo start",
     "preandroid": "node scripts/connect-android-usb.mjs",

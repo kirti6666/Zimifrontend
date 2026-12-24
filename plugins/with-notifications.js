@@ -33,9 +33,12 @@ const EXPO_FCM_SERVICE = 'expo.modules.notifications.service.ExpoFirebaseMessagi
 function configureManifest(manifest) {
   manifest.$ ||= {};manifest.$['xmlns:tools'] = 'http://schemas.android.com/tools';
   manifest['uses-permission'] ||= [];
-  // Full-screen call screens, and the system "stop optimizing battery" dialog
-  // that keeps FCM call alerts deliverable while the app is closed.
-  for (const name of ['android.permission.USE_FULL_SCREEN_INTENT', 'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'])
+  // Full-screen call screens, and (direct APK only) the system "stop optimizing
+  // battery" dialog that keeps FCM call alerts deliverable while the app is closed.
+  // Google Play allows that dialog only for a few app types, so the Play build
+  // opens the battery settings list instead.
+  const play = process.env.EXPO_PUBLIC_DISTRIBUTION === 'play';
+  for (const name of ['android.permission.USE_FULL_SCREEN_INTENT', ...(play ? [] : ['android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'])])
     if (!manifest['uses-permission'].some(permission => permission.$?.['android:name'] === name)) manifest['uses-permission'].push({ $: { 'android:name': name } });
   manifest.queries ||= [{}];
   const queries = manifest.queries[0];queries.package ||= [];
