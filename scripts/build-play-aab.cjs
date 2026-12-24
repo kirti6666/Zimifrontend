@@ -1,16 +1,22 @@
 /* Builds the Google Play app bundle: npm run build:play
 
-   1. Prebuilds android/ with EXPO_PUBLIC_DISTRIBUTION=play (app.config.js): no
+   1. Generates android/ with EXPO_PUBLIC_DISTRIBUTION=play (app.config.js): no
       APK self-updater, none of the permissions Google Play refuses for this app,
-      and Google Play Billing for Coins and premium themes.
+      and Google Play Billing for Coins and premium themes. `expo prebuild` runs
+      in a temporary copy of the app config, and android/ is then updated file
+      by file to match it: only files whose content differs are written, and
+      Gradle/IDE caches and build outputs stay. A running Gradle daemon (Android
+      Studio, VS Code's Java tooling) keeps files open in those caches and in the
+      unchanged gradle/wrapper, so deleting android/ would stop halfway.
    2. Builds a release bundle signed with the Google Play upload key. The key
       lives outside the repository: ~/.binzolive/upload-keystore.properties
       (storeFile, storePassword, keyAlias, keyPassword), or the file named by
       BINZO_UPLOAD_KEY_PROPERTIES. Google Play re-signs the app for devices.
    3. Checks the bundle's manifest, version and signer, and copies it to
       release/BinzoLive-<version>-play.aab with its SHA-256.
-   4. Prebuilds android/ again as the direct APK, so `npm run build:apk` keeps
-      producing the binzolive.com APK, signed as before. */
+   4. Generates android/ again as the direct APK, so `npm run build:apk` keeps
+      producing the binzolive.com APK, signed as before. Only this step:
+      node scripts/build-play-aab.cjs --restore */
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -67,24 +73,80 @@ function keytool() {
 
 const sha256Line = text => /SHA256:\s*([0-9A-F:]{95})/i.exec(text)?.[1]?.toUpperCase();
 
-/* `prebuild --clean` deletes android/ file by file; a Gradle daemon (Android
-   Studio, the VS Code Java extension or an earlier build) that still holds
-   android/.gradle makes it stop halfway and leaves a broken project. Moving the
-   cache folder first fails cleanly while it is locked, before anything is deleted. */
-function releaseGradleCache() {
-  const cache = path.join(ANDROID, '.gradle');
-  if (!fs.existsSync(cache)) return;
-  const stale = path.join(ROOT, `.gradle-stale-${process.pid}`);
-  try { fs.renameSync(cache, stale); }
-  catch (error) {
-    fail(`android/.gradle is in use (${error.code}). Close Android Studio and VS Code's Java/Gradle tooling, or stop the Gradle daemons (android> gradlew --stop), then run this again. Nothing was changed.`);
+// What `expo prebuild` reads: the app config, its plugins and the icon/splash assets.
+const PREBUILD_INPUTS = ['app.json', 'app.config.js', 'package.json', 'package-lock.json', 'google-services.json', '.env', '.gitignore',
+  'index.js', 'App.tsx', 'tsconfig.json', 'eas.json', 'plugins', 'assets', 'modules', 'src'];
+let androidReplaced = false;
+
+// Caches and build outputs, at any depth of android/: never compared or removed.
+// Gradle tracks the generated sources, so it rebuilds only what they change.
+const ANDROID_CACHES = new Set(['.gradle', '.kotlin', '.cxx', '.idea', 'build']);
+// Machine settings that are not generated (Android SDK path), top level only.
+const ANDROID_LOCAL = new Set(['local.properties']);
+
+function projectFiles(directory, skipCaches, prefix = '') {
+  const files = [];
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    if (skipCaches && (ANDROID_CACHES.has(entry.name) || (!prefix && ANDROID_LOCAL.has(entry.name)))) continue;
+    const relative = prefix ? path.join(prefix, entry.name) : entry.name;
+    if (entry.isDirectory()) files.push(...projectFiles(path.join(directory, entry.name), skipCaches, relative));
+    else files.push(relative);
   }
-  fs.rmSync(stale, { recursive: true, force: true });
+  return files;
 }
 
-function prebuild(env) {
-  releaseGradleCache();
-  run('npx', ['expo', 'prebuild', '--platform', 'android', '--clean', '--no-install'], { env });
+function removeEmptyFolders(directory, top = true) {
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    if (entry.isDirectory() && !ANDROID_CACHES.has(entry.name)) removeEmptyFolders(path.join(directory, entry.name), false);
+  }
+  if (!top && fs.readdirSync(directory).length === 0) fs.rmdirSync(directory);
+}
+
+/* Makes android/ match the generated project. Unchanged files are never
+   touched, so a file another program holds open only matters if it changes. */
+function syncAndroid(generated) {
+  const wanted = projectFiles(generated, false);
+  const keep = new Set(wanted);
+  const stale = fs.existsSync(ANDROID) ? projectFiles(ANDROID, true).filter(file => !keep.has(file)) : [];
+  const changed = wanted.filter(file => {
+    const target = path.join(ANDROID, file);
+    return !fs.existsSync(target) || !fs.readFileSync(target).equals(fs.readFileSync(path.join(generated, file)));
+  });
+  if (stale.length || changed.length) androidReplaced = true;
+  for (const file of stale) fs.rmSync(path.join(ANDROID, file), { force: true, maxRetries: 3 });
+  for (const file of changed) {
+    const target = path.join(ANDROID, file);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(path.join(generated, file), target);
+  }
+  if (fs.existsSync(ANDROID)) removeEmptyFolders(ANDROID);
+  console.log(`android/: ${changed.length} file(s) written, ${stale.length} removed, ${wanted.length - changed.length} unchanged.`);
+}
+
+function generateAndroid(env) {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'binzo-prebuild-'));
+  const link = path.join(temp, 'node_modules');
+  let linked = false;
+  try {
+    for (const entry of PREBUILD_INPUTS) {
+      if (fs.existsSync(path.join(ROOT, entry))) fs.cpSync(path.join(ROOT, entry), path.join(temp, entry), { recursive: true });
+    }
+    fs.symlinkSync(path.join(ROOT, 'node_modules'), link, windows ? 'junction' : 'dir');
+    linked = true;
+    // No telemetry: Expo flushes it from a detached process that keeps the temporary folder open.
+    run('npx', ['expo', 'prebuild', '--platform', 'android', '--clean', '--no-install'], { cwd: temp, env: { ...env, EXPO_NO_TELEMETRY: '1' } });
+    const generated = path.join(temp, 'android');
+    if (!fs.existsSync(path.join(generated, 'app', 'build.gradle'))) fail('expo prebuild did not generate android/app/build.gradle.');
+    syncAndroid(generated);
+  } finally {
+    // Remove the link itself (never through it: it points at the real node_modules).
+    if (linked) { if (windows) fs.rmdirSync(link); else fs.unlinkSync(link); }
+    if (fs.existsSync(link)) console.error(`Left ${temp} in place: its node_modules link could not be removed.`);
+    else {
+      try { fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); }
+      catch (error) { console.warn(`Could not remove ${temp} (${error.code}); delete it later.`); }
+    }
+  }
   // The direct APK must stay signed with the same certificate as every installed copy.
   const signer = sha256Line(capture(keytool(), ['-list', '-v', '-keystore', path.join(ANDROID, 'app', 'debug.keystore'), '-storepass', 'android', '-alias', 'androiddebugkey']));
   if (signer !== DIRECT_SIGNER) fail(`android/app/debug.keystore changed (SHA-256 ${signer}); the direct APK signer must stay ${DIRECT_SIGNER}.`);
@@ -104,18 +166,35 @@ function newestFile(directory, name) {
   return newest;
 }
 
-function main() {
-  const signing = readProperties(KEY_PROPERTIES);
-  const app = JSON.parse(fs.readFileSync(path.join(ROOT, 'app.json'), 'utf8')).expo;
-  const { version } = app, { versionCode, package: packageName } = app.android;
-  const production = {
+function directEnv() {
+  const direct = {
+    ...process.env,
     NODE_ENV: 'production',
     EXPO_PUBLIC_API_URL: 'https://api.binzolive.com/api/v1',
     EXPO_PUBLIC_SOCKET_URL: 'https://api.binzolive.com',
   };
-  const direct = { ...process.env, ...production };
   delete direct.EXPO_PUBLIC_DISTRIBUTION;
   delete direct.CI; // In CI, Expo skips the release bundler's cache reset; every build here must re-inline its variables.
+  return direct;
+}
+
+function updaterFile(packageName) {
+  return path.join(ANDROID, 'app', 'src', 'main', 'java', ...packageName.split('.'), 'BinzoApkUpdaterModule.kt');
+}
+
+// --restore: only step 4, for an android/ that a stopped build left as the Google Play project.
+function restore() {
+  const { package: packageName } = JSON.parse(fs.readFileSync(path.join(ROOT, 'app.json'), 'utf8')).expo.android;
+  generateAndroid(directEnv());
+  if (!fs.existsSync(updaterFile(packageName))) fail('android/ still has no APK updater after the restore.');
+  console.log('android/ is the direct APK project ("npm run build:apk").');
+}
+
+function main() {
+  const signing = readProperties(KEY_PROPERTIES);
+  const app = JSON.parse(fs.readFileSync(path.join(ROOT, 'app.json'), 'utf8')).expo;
+  const { version } = app, { versionCode, package: packageName } = app.android;
+  const direct = directEnv();
   const play = { ...direct, EXPO_PUBLIC_DISTRIBUTION: 'play' };
   const uploadSigner = sha256Line(capture(keytool(), ['-list', '-v', '-keystore', signing.storeFile, '-storepass', signing.storePassword, '-alias', signing.keyAlias]));
   if (!uploadSigner) fail('Could not read the upload key certificate.');
@@ -123,8 +202,8 @@ function main() {
 
   let restored = false;
   try {
-    prebuild(play);
-    if (fs.existsSync(path.join(ANDROID, 'app', 'src', 'main', 'java', ...packageName.split('.'), 'BinzoApkUpdaterModule.kt'))) fail('The Google Play project still contains the APK updater.');
+    generateAndroid(play);
+    if (fs.existsSync(updaterFile(packageName))) fail('The Google Play project still contains the APK updater.');
 
     const gradleEnv = {
       ...play,
@@ -133,8 +212,11 @@ function main() {
       'ORG_GRADLE_PROJECT_android.injected.signing.key.alias': signing.keyAlias,
       'ORG_GRADLE_PROJECT_android.injected.signing.key.password': signing.keyPassword,
     };
-    // No daemon: one left running keeps android/.gradle locked, and the clean prebuild below would fail.
-    const tasks = [':app:bundleRelease', '-PreactNativeArchitectures=armeabi-v7a,arm64-v8a', '--no-daemon', '--console=plain'];
+    // No daemon: this build leaves nothing running that holds the project's files.
+    // The JS bundle task tracks only source files, not EXPO_PUBLIC_DISTRIBUTION:
+    // --rerun bundles again, so the last direct build's bundle is never reused.
+    const tasks = [':app:createBundleReleaseJsAndAssets', '--rerun', ':app:bundleRelease',
+      '-PreactNativeArchitectures=armeabi-v7a,arm64-v8a', '--no-daemon', '--console=plain'];
     run(windows ? '.\\gradlew.bat' : './gradlew', tasks, { cwd: ANDROID, env: gradleEnv });
 
     const bundle = path.join(ANDROID, 'app', 'build', 'outputs', 'bundle', 'release', 'app-release.aab');
@@ -164,14 +246,14 @@ function main() {
     const sizeMb = (fs.statSync(output).size / 1048576).toFixed(1);
     console.log(`\nGoogle Play bundle: release/${name} (${sizeMb} MB)\nSHA-256 ${digest}\nUpload key ${uploadSigner}\nPermissions: ${declared.length}, none of ${PLAY_REFUSED.length} refused; BILLING declared.`);
 
-    prebuild(direct);
+    generateAndroid(direct);
     restored = true;
   } finally {
-    if (!restored) {
+    if (androidReplaced && !restored) {
       console.error('\nRestoring android/ to the direct APK configuration...');
-      try { prebuild(direct); } catch (error) { console.error(`Restore failed: ${error.message}. Run "npx expo prebuild --platform android --clean --no-install" before "npm run build:apk".`); }
+      try { generateAndroid(direct); } catch (error) { console.error(`Restore failed: ${error.message}. Close what holds that file, then run "node scripts/build-play-aab.cjs --restore" before "npm run build:apk".`); }
     }
   }
 }
 
-try { main(); } catch (error) { console.error(`\n${error.message}`); process.exitCode = 1; }
+try { if (process.argv.includes('--restore')) restore(); else main(); } catch (error) { console.error(`\n${error.message}`); process.exitCode = 1; }

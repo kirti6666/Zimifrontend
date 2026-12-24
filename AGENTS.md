@@ -602,6 +602,12 @@ keeps it identical to the original Next.js version.
   Billing (`modules/binzo-play-billing`, `src/compliance-bridge.ts`); the server
   verifies, consumes or acknowledges every purchase. Never show PayPlus, UPI or
   any other payment link in the Play build.
+- `npm run build:play` turns android/ into the Play project and back into the
+  direct APK project file by file. It never deletes Gradle/IDE caches or build
+  outputs, which a running Gradle daemon or VS Code's Java tooling keeps open.
+  If a stopped build leaves the Play project in android/ (no
+  `BinzoApkUpdaterModule.kt`), run `node scripts/build-play-aab.cjs --restore`
+  before `npm run build:apk`.
 - The direct APK (`npm run build:apk`) keeps PayPlus/UPI and its updater.
   The Play app sends `X-App-Distribution: play`; the APK update floor never
   locks it (its floor is the server's `GOOGLE_PLAY_MINIMUM_VERSION_CODE`).
