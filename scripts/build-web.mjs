@@ -116,6 +116,7 @@ const page = (demo, hosted = false) =>
   read("web/chat-photo.css") +
   read("web/navigation.css") +
   read("web/profile.css") +
+  read("web/privacy-policy.css") +
   read("web/themes.css") +
   read("web/icons.css") +
   read("web/live-room.css") +
@@ -212,6 +213,8 @@ const page = (demo, hosted = false) =>
   "\n" + read("web/chat-gift-playback.js") +
   "\n" + read("web/chat-banner.js") +
   "\n" + read("web/profile.js") +
+  "\n" + read("web/privacy-policy.js").replace("__PRIVACY_POLICY__", () =>
+    JSON.stringify(JSON.parse(read("web/privacy-policy.json"))).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029")) +
   "\n" + read("web/support.js") +
   "\n" + read("web/official-chat.js").replace("__OFFICIAL_AVATAR__", brandIcon) +
   "\n" + read("web/themes.js") +

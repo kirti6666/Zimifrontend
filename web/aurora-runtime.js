@@ -1986,10 +1986,16 @@ Native.on("gift.received",d=>{if(window.zrIsCall||S.v!=="hcall")return;
 /* Late welcome events can arrive after a call starts. Keep them out of call chat
    and unread previews while preserving real messages from either participant. */
 function ignoreAutomatedCallMessage(d){return d.automated===true&&(d.inCall===true||["dial","dialback","ring","incoming","call","hcall","voice"].includes(S.v)||!!S.connecting||!!S.memberRing||!!S.inc||!!S.queuedInc)}
+/* Messages and gifts sent during a call stay in that call's feed: never the chat preview, thread or unread count. */
+function callFeedMessage(d){
+ const onCall=["call","hcall","voice"].includes(S.v),host=S.v==="hcall"||(!onCall&&!!S.caller?.id),peer=String(host?S.caller?.id:S.h);
+ if(d.kind==="gift"||String(d.from)!==peer||!(onCall||S.callId)||(d.callId&&S.callId&&String(d.callId)!==String(S.callId)))return;
+ S.rmsgs.push(["host",first(d.name||(host?S.caller?.n:g(S.h)?.n)||"Them"),d.text]);if(S.rmsgs.length>100)S.rmsgs.splice(0,S.rmsgs.length-100);if(onCall)paintFeed()}
 Native.on("chat.message",d=>{if(ignoreAutomatedCallMessage(d))return;const t=new Date().toLocaleTimeString("en-IN",{hour:"numeric",minute:"2-digit"});
+ if(d.inCall===true||d.callId||d.giftCallId)return callFeedMessage(d);
  const advance=window.zcAdvanceSummary?zcAdvanceSummary(String(d.from),d,false):true;
  if(d.kind==="gift"&&["call","hcall","voice"].includes(S.v))return;
- if(["call","hcall","voice"].includes(S.v)&&String(d.from)===String(S.v==="hcall"?S.caller?.id:S.h)){S.rmsgs.push(["host",first(d.name||(S.v==="hcall"?S.caller?.n:g(S.h)?.n)||"Them"),d.text]);if(S.rmsgs.length>100)S.rmsgs.splice(0,S.rmsgs.length-100);return paintFeed()}
+ if(["call","hcall","voice"].includes(S.v)&&String(d.from)===String(S.v==="hcall"?S.caller?.id:S.h))return callFeedMessage(d);
  if(window.zcIncomingMessage&&zcIncomingMessage(d))return;
  const c=CH.find(x=>x[0]===String(d.from));if(c&&advance){c[1]=d.text;c[2]=t;c[3]++}refresh()});
 

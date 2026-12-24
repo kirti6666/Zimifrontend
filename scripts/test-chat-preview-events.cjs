@@ -108,21 +108,30 @@ async function activeCallEvents(browser, errors) {
     }
     for (const [kind, sequence] of [['text', 11], ['image', 12], ['voice', 13]]) {
       const message = { from: peer.id, id: id(500 + sequence), sequence, createdAt: at(200 + sequence), kind,
-        text: kind === 'text' ? 'Ordinary message during a call' : '', automated: false, inCall: true,
+        text: kind === 'text' ? 'Ordinary message during a call' : '', automated: false, inCall: true, callId: id(300),
         ...(kind === 'image' ? { imageUrl: 'https://fixture.invalid/photo.jpg' } : {}),
         ...(kind === 'voice' ? { audioUrl: 'https://fixture.invalid/voice.m4a', durationMs: 2500 } : {}) };
       await receive(page, 'chat.message', message);
-      const current = await summary(page, peer);
-      assert.equal(current.id, message.id, `Incoming ${kind} advances the inbox before call routing returns`);
-      assert.equal(current.kind, kind); assert.equal(current.text, message.text); assert.equal(current.mine, false);
+      assert.deepEqual(await summary(page, peer), before, `An incoming in-call ${kind} stays out of the inbox preview and unread count`);
       assert.equal(await page.locator('#rfeed').innerText().then(text => text.includes('Existing call conversation')), true, 'Incoming messages retain the existing call feed');
       assert.equal(await page.evaluate(() => S.v === 'call' && __callNodes.surface === document.querySelector('.zr-call') &&
         __callNodes.feed === document.getElementById('rfeed') && __callNodes.videos.every(video => video.isConnected)), true,
-      'Inbox updates preserve the active route, call surface, feed container and video elements');
+      'Call messages preserve the active route, call surface, feed container and video elements');
     }
-    assert.equal(await page.locator('#rfeed').innerText().then(text => text.includes('Ordinary message during a call')), true, 'Ordinary incoming text still reaches the live call feed');
+    assert.equal(await page.locator('#rfeed').innerText().then(text => text.includes('Ordinary message during a call')), true, 'In-call text reaches the live call feed');
+    await receive(page, 'chat.message', { from: peer.id, id: id(600), sequence: 2, createdAt: at(260), kind: 'gift', text: '', automated: false, giftCallId: id(300),
+      gift: { name: 'Rose', emoji: '🌹', coins: 10, quantity: 1, mediaUrl: 'https://fixture.invalid/rose.webp' } });
+    assert.deepEqual(await summary(page, peer), before, 'A call gift receipt stays out of the inbox preview');
+    // A message written in the chat thread (not the call) is real chat history.
+    await receive(page, 'chat.message', { from: peer.id, id: id(610), sequence: 20, createdAt: at(270), kind: 'text', text: 'Sent from the chat thread', automated: false });
+    const current = await summary(page, peer);
+    assert.equal(current.id, id(610), 'A message sent outside the call advances the inbox');
+    assert.equal(current.text, 'Sent from the chat thread'); assert.equal(current.mine, false);
     await page.evaluate(() => { callMinimize(); go('chats'); });
-    assert.equal(await row(page, peer).locator('.zc-message > span').innerText(), 'Voice message', 'Leaving the call immediately shows its latest incoming media preview');
+    assert.equal(await row(page, peer).locator('.zc-message > span').innerText(), 'Sent from the chat thread', 'The inbox shows only messages sent outside the call');
+    await receive(page, 'chat.message', { from: peer.id, id: id(620), sequence: 21, createdAt: at(280), kind: 'text', text: 'Another call message', automated: false, inCall: true, callId: id(300) });
+    assert.equal((await summary(page, peer)).id, id(610), 'A call message received while the call is minimized stays out of the inbox');
+    assert.equal(await page.evaluate(() => S.rmsgs.some(row => row[2] === 'Another call message')), true, 'It is kept for the call feed instead');
     assert.equal(await page.evaluate(() => !!S.bgCall), true, 'Inspecting the inbox keeps the call active');
   } finally { await page.close(); }
 }
@@ -134,6 +143,6 @@ async function activeCallEvents(browser, errors) {
     await lateAcknowledgments(browser, errors);
     await activeCallEvents(browser, errors);
     assert.deepEqual(errors, []);
-    console.log('PASS chat preview events: late text/photo/voice acknowledgments after navigation, ordinary call text/media inbox updates, preserved call feed, and automated call-message suppression');
+    console.log('PASS chat preview events: late text/photo/voice acknowledgments after navigation, call messages and gifts kept out of the inbox (also while minimized), ordinary messages still advance it, preserved call feed, and automated call-message suppression');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

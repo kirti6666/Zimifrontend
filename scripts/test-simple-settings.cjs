@@ -23,6 +23,17 @@ const receive = (page,type,data={}) => page.evaluate(message=>Native.receive(mes
 const navigate = (page,view) => page.evaluate(view=>go(view),view);
 const detail = (page,name) => page.locator('.zp-settings-detail-page').filter({has:page.getByRole('heading',{name,exact:true})});
 const button = (page,name) => page.getByRole('button',{name,exact:true});
+/* The user's Settings reference card: a 36px currency icon leads the label and
+   the ink-coloured balance; the golden pill has a leading sign before its text. */
+const walletLayout = page => page.locator('.zp-wallet').evaluate(card=>{
+  const rect=el=>el.getBoundingClientRect(),c=rect(card),icon=card.querySelector('.zp-wallet-icon>svg'),i=rect(icon),label=rect(card.querySelector('h2')),value=card.querySelector('.zp-balance strong'),v=rect(value);
+  const pill=card.querySelector('.zp-topup>span'),p=pill&&rect(pill),lead=pill?.firstElementChild,l=lead&&rect(lead),range=document.createRange();
+  if(pill){range.setStart(pill.lastChild,0);range.setEnd(pill.lastChild,pill.lastChild.length)}
+  const text=pill&&range.getBoundingClientRect(),probe=document.createElement('i');probe.style.color='var(--ink)';card.append(probe);const ink=getComputedStyle(probe).color;probe.remove();
+  const middle=box=>box.top+box.height/2,centered=box=>Math.abs(middle(box)-middle(c))<=1;
+  return {icon:icon.dataset.icon,iconSize:[i.width,i.height],iconLeads:Math.round(i.left-c.left)===16&&centered(i),gap:Math.round(label.left-i.right),stacked:label.bottom<=v.top+1,inkBalance:getComputedStyle(value).color===ink,
+    pill:pill&&{height:p.height,centered:centered(p),rightInset:Math.round(c.right-p.right),lead:lead.tagName.toLowerCase()==='svg'?lead.dataset.icon:lead.textContent,leadFirst:l.right<=text.left,leadHidden:lead.getAttribute('aria-hidden')}};
+});
 async function assertDetailPage(page,name,backTo) {
   const screen=detail(page,name);
   await screen.waitFor();
@@ -91,6 +102,7 @@ async function assertRootSettings(page) {
     assert.equal(await page.locator('.zp-balance strong').innerText(),'3,750');
     await receive(page,'wallet.balance',{coins:52400,earningsPaise:0});
     assert.equal(await page.locator('.zp-balance strong').innerText(),'52,400','The card follows confirmed wallet updates');
+    assert.deepEqual(await walletLayout(page),{icon:'coin',iconSize:[36,36],iconLeads:true,gap:12,stacked:true,inkBalance:true,pill:{height:38,centered:true,rightInset:16,lead:'plus',leadFirst:true,leadHidden:'true'}},'The 36px coin leads the Coin balance, and Add coins starts with a plus like the reference');
 
     const shots=path.join(root,'artifacts','simple-settings');
     fs.mkdirSync(shots,{recursive:true});
@@ -181,7 +193,9 @@ async function assertRootSettings(page) {
     assert.equal(await darkMode().getAttribute('aria-checked'),'true');
     assert.deepEqual(await canvas(page),{mode:'dark',canvas:'#000000',body:'rgb(0, 0, 0)',stored:'1'},'Dark Mode paints the canvas and the native chrome black, and is remembered');
     const accent=await page.evaluate(()=>{const probe=document.createElement('i');probe.style.color='var(--accent)';document.body.append(probe);const value=getComputedStyle(probe).color;probe.remove();return value});
-    assert.equal(await page.locator('.zp-wallet .zp-topup>span').evaluate(el=>getComputedStyle(el).backgroundColor),accent,'The painted wallet action preserves the account accent in Dark Mode');
+    const golden=()=>page.locator('.zp-wallet .zp-topup>span').evaluate(el=>{const style=getComputedStyle(el);return {gradient:style.backgroundImage.startsWith('linear-gradient')&&['rgb(255, 210, 70)','rgb(246, 166, 3)'].every(stop=>style.backgroundImage.includes(stop)),ink:style.color,weight:style.fontWeight,border:style.borderTopWidth,shadow:style.boxShadow}});
+    assert.notEqual(accent,'rgb(255, 210, 70)');
+    assert.deepEqual(await golden(),{gradient:true,ink:'rgb(58, 38, 0)',weight:'700',border:'0px',shadow:'none'},'The wallet action is the reference golden pill with bold dark text in Dark Mode, without a border or shadow');
     const relaunched=await context.newPage();
     await relaunched.route('https://**/*',route=>route.abort());
     await relaunched.goto(pathToFileURL(path.join(root,'assets/aurora.html')).href+'?role=sender');
@@ -196,7 +210,7 @@ async function assertRootSettings(page) {
         await assertRootSettings(page);await audit(page,`${role} Settings ${mode} ${width}px`);
         assert.equal(await page.evaluate(()=>document.documentElement.dataset.themeId),theme,'Settings and Dark Mode preserve the account theme');
         assert.equal(await page.locator('.zp-simple-settings').evaluate(el=>el.scrollWidth>el.clientWidth+1),false,'The Settings content fits a narrow screen');
-        assert.deepEqual(await page.locator('.zp-wallet .zp-topup').evaluate(el=>({background:getComputedStyle(el).backgroundColor,hitHeight:el.getBoundingClientRect().height,pillHeight:el.firstElementChild.getBoundingClientRect().height})),{background:'rgba(0, 0, 0, 0)',hitHeight:44,pillHeight:36},'Only the compact pill is painted; its larger touch target stays transparent');
+        assert.deepEqual(await page.locator('.zp-wallet .zp-topup').evaluate(el=>({background:getComputedStyle(el).backgroundColor,hitHeight:el.getBoundingClientRect().height,pillHeight:el.firstElementChild.getBoundingClientRect().height})),{background:'rgba(0, 0, 0, 0)',hitHeight:44,pillHeight:38},'Only the 38px pill is painted; its larger touch target stays transparent');
         await page.locator('#scroll-root').evaluate(el=>el.scrollTop=0);
         await page.screenshot({path:path.join(shots,`settings-${role}-${width}-${mode}.png`)});
       }
@@ -210,6 +224,9 @@ async function assertRootSettings(page) {
     await navigate(page,'settings');
     assert.equal(await page.locator('.zp-wallet h2').innerText(),'Diamond balance');
     assert.equal(await page.locator('.zp-balance strong').innerText(),'6,172.5','Host Settings renders exact server diamond units, never Coins or an assumed conversion');
+    assert.deepEqual(await walletLayout(page),{icon:'diamond',iconSize:[36,36],iconLeads:true,gap:12,stacked:true,inkBalance:true,pill:{height:38,centered:true,rightInset:16,lead:'\u20b9',leadFirst:true,leadHidden:'true'}},'The accent gem leads the Diamond balance, and Withdraw starts with a rupee sign like the reference');
+    assert.equal(await page.locator('.zp-wallet-icon>svg').evaluate(gem=>{const probe=document.createElement('i');probe.style.color='var(--accent)';gem.parentElement.append(probe);const accent=getComputedStyle(probe).color;probe.remove();return getComputedStyle(gem).color===accent}),true,'The gem follows the account theme accent');
+    assert.deepEqual(await golden(),{gradient:true,ink:'rgb(58, 38, 0)',weight:'700',border:'0px',shadow:'none'},'Withdraw uses the same golden action');
     assert.equal(await button(page,'Add coins').count(),0);
     assert.equal(await settings.getByRole('button',{name:/^Refer a Friend/}).count(),0,'Host Settings omits member Coin promotions');
     assert.equal(await button(page,'Withdraw').count(),1);

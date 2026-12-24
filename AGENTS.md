@@ -114,17 +114,22 @@ keeps it identical to the original Next.js version.
 - Approved hosts use the same Following, Explore, For You and New Home feeds as
   members. Search is the shared, server-paginated public profile directory for
   both account roles. Its reference layout uses the shared Back button, filled search
-  field, All/Online pills, and unboxed avatar rows with name, actual account ID
-  and presence. Recent contains only profiles this account opened from Search
+  field, All/Online pills, and unboxed avatar rows with the photo and name only:
+  no account ID or Online/Offline text (the user removed them). The green avatar
+  dot marks online profiles, the Online pill lists only them, and presence stays
+  in the row's accessible description. Recent contains only profiles this account opened from Search
   during the current session, is bounded to eight entries, and clears on logout
   or account change. Hide it while searching or filtering Online. Never seed
   recent identities or invent numeric public IDs. Include offline profiles in
   All; retain server privacy/block filtering and distinguish member and host
   identities when opening profiles. Search field and pills are scoped
   geometry exceptions: 36px painted field with 11px corners, 30px filter chips
-  with 7px corners, and invisible 44px touch areas. Rows use 48px avatars,
-  neutral person silhouettes for missing photos, and green online indicators.
-  Keep light/dark and account themes.
+  with 7px corners, and invisible 44px touch areas. Rows use 48px avatars and
+  green online indicators. A missing photo shows the default profile
+  (`person-fill`, shared with Notifications): a visible neutral circle (ink 9%
+  light, 22% dark) holding a head-and-shoulders figure (ink 30%/56%) whose
+  shoulders run into the circle's edge, never a flat-cut bust or a near-white
+  circle lost on the canvas. Keep light/dark and account themes.
 - Host discovery lists (Home grid and All Creators) use the square photo card
   `homeTile` in `web/home.js`, matching the user's reference: an Online tag in
   the photo's top-left corner, then the name with the country flag (India as a
@@ -202,8 +207,13 @@ keeps it identical to the original Next.js version.
 - Settings follows the simple reference layout: no visible header or Back button
   on the root Settings tab, compact profile, balance card and one compact list
   of plain icon/title rows. Keep its accessible heading and bottom tabs; detail
-  pages retain Back. Use 16px gutters, a 56px avatar, compact wallet card, rounded
-  balance action and 48px menu rows. Members see "Refer a
+  pages retain Back. Use 16px gutters, a 56px avatar, the wallet card from the
+  user's reference and 48px menu rows. The 72px card leads with a 36px coin
+  (members) or a faceted gem in the theme accent (hosts, `zpGemIcon`), then the
+  muted 12px label over the 24px bold ink balance. On the right sits a 38px golden
+  pill: #FFD246 to #F6A603, bold #3A2600 text, a leading + (Add coins) or ₹
+  (Withdraw, hidden from the button name), no border or shadow. It is golden on
+  every theme and in Dark Mode (a scoped exception to the accent rule). Members see "Refer a
   Friend & Earn 1,000 Coins" first; all host states omit Coin promotions. The Dark
   Mode switch follows General. Account, Payments, Privacy & Terms and General open their
   detailed options; Appearance & Theme lives under General. Call availability,
@@ -245,20 +255,38 @@ keeps it identical to the original Next.js version.
   Deduplicate a gift's notice, transfer and chat copies by transfer ID, respect
   saved notification preferences, and never duplicate incoming-call UI.
 - The Notifications reference uses a centered heading, category pills
-  (All/Gifts/Calls/Followers/Payments), and New/Today/Yesterday/This week/Older
-  activity groups with real avatars and gift snapshots when supplied. The header
+  (All/Gifts/Calls/Followers/Payments), and only Today/Yesterday/Last Week
+  activity groups (everything before yesterday is Last Week; unread items are
+  not promoted to a group and carry no pink dot or other unread mark) with real
+  avatars and gift snapshots when supplied. The header
   contains only Back and the centered title; the user explicitly removed the
   three-dot menu. Do not restore an overflow or replacement filter button.
-  Category filtering belongs before server pagination. For older servers that
-  omit `filterCategory`, retain the server cursor, filter each fetched page,
-  and offer Load more until exhausted; never label a partial scan as empty or
-  show an unfiltered total as a category count. Payments includes actual
+  Category filtering belongs before server pagination. The inbox has no Load
+  more button: like Home, Search and Chats, scrolling near the end loads the
+  next page (`ZnInfinite` and the `#zn-next` sentinel in `web/notifications.js`).
+  It keeps one page request in flight and waits for an explicit Retry after a
+  failed page. Nothing loads while the app is hidden or offline, a read update
+  is saving, or a search is pending. Paging stops at the server's last page or
+  at a page with no new notification IDs. For older servers that omit
+  `filterCategory`, retain the server cursor, filter each fetched page, and
+  keep loading pages this way until exhausted; never label a partial scan as
+  empty or show an unfiltered total as a category count. Payments includes actual
   transaction events only, never creator earnings reminders. Do not fabricate
   Follow back or Call back actions from incomplete availability/relationship data.
-  Use 40px avatars/gift tiles, 14px activity copy with inline 12px times, and
-  30px category chips with 8px corners. Explicit optional server `actions`
-  metadata enables compact Follow back/Call back controls (7px visible corners,
-  44px touch areas); existing follow/call endpoints still authorize the action.
+  Match the user's dark reference board (2026-12-23): 16px bold centered title,
+  30px category chips (14px side padding, 8px corners) that scroll to the screen
+  edge, 16px bold group headings, 60px rows with 44px avatars (neutral
+  silhouettes) and 44px gift tiles, and 14px ink activity copy with inline 12px
+  muted times. Rows read as sentences: known person events use the reference
+  wording ("started following you", "tried to video call you", naming the call
+  kind only when the server supplies it), and the full stop is visual
+  (`.zn-stop`) so the heading text stays the server's words. System rows show
+  solid ink glyphs on a raised circle (wallet for payments, trophy for earnings
+  alerts, update, bell). Back stays the shared bordered circle, not the
+  reference's bare chevron. Explicit optional server `actions` metadata enables
+  Follow back/Call back controls (102px wide, 92px below 360px, 30px tall, 7px
+  visible corners, 44px touch areas); existing follow/call endpoints still
+  authorize the action.
   Missing metadata keeps legacy notices navigable without inventing a CTA.
 - Tapping a notification about another person (message, gift, call, follow,
   like, comment, creator online), in the tray or the Notifications inbox, opens
@@ -298,7 +326,11 @@ keeps it identical to the original Next.js version.
   A conversation also shows the account's calls with that person at their time
   (`zcCallBubble` in `web/chats.js`, from `data.calls`): outgoing on the right,
   incoming on the left, with the duration or how it ended (missed in red). They
-  are not messages: no menu, reply or read ticks.
+  are not messages: no menu, reply or read ticks. Messages and gifts sent during
+  a call stay in that call's feed (`callFeedMessage` in `web/aurora-runtime.js`,
+  also while the call is minimized): never the chat list preview, thread or
+  unread count. The server keeps them with their `callId` and leaves them out of
+  chat history; a conversation that only ever had call messages is not listed.
 - Approved hosts may message any member or another approved host at any time;
   members message approved hosts. Approved hosts may also call any member by
   voice or video at any time (there is no member permission switch), and can
@@ -407,8 +439,12 @@ keeps it identical to the original Next.js version.
   app plays only VAP files from the catalog it fetched itself, verified by size
   and SHA-256 in a content-addressed cache (200 MiB default, catalog-sized up to
   1 GiB). Reduced motion, iOS, older
-  builds, gifts without VAP, a cold download over 8 s and any failure before the
-  first frame keep the WebM/MP4/image playback above. Animations never affect
+  builds, gifts without VAP, a cold chat download over 8 s and any failure before
+  the first frame keep the WebM/MP4/image playback above. Background preloading
+  stops during calls, so a call gift plays a size already on disk (never larger
+  than the device's choice) or downloads its smallest size, waits up to 30 s, and
+  on that timeout skips the larger WebM instead of fetching it on the call's
+  connection. Animations never affect
   wallets, receipts or earnings. Run `npm run test:native-gifts`; on a phone,
   `node scripts/test-native-gift-player.cjs <serial> [vap-dir]`. See
   `docs/NATIVE_GIFTS.md`.

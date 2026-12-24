@@ -278,6 +278,7 @@ function obWelcome() {
       <div class="ob-showcase" aria-label="Community previews">${obDeckMarkup()}</div>
       <div class="ob-welcome-actions">
         <button id="ob-start" class="ob-primary" onclick="obStart('signup')">Find your people${obArrow()}</button>
+        <button type="button" class="ob-privacy-link" onclick="ZimiPrivacy.open()">Privacy Policy</button>
         <div class="ob-trust"><span>${I("lock", 13)} 18+ community</span>${OB_MODELS ? "<span>&middot; Photos posed by models</span>" : ""}</div></div>
     </div><p class="ob-desktop-note">A small hello. A world of possibilities.</p>
   </section>`;
@@ -550,6 +551,7 @@ function obLogin() {
     <div class="ob-main">
       <h1 class="ob-heading" tabindex="-1">${title}</h1>${description ? `<p class="ob-description">${description}</p>` : ""}
       <div class="ob-content">${content}</div>${obErrorMarkup()}<div class="ob-actions">${actions}</div>
+      ${['phone','profile'].includes(step) ? `<p class="ob-privacy-note"><button type="button" class="ob-privacy-link" onclick="ZimiPrivacy.open()" ${a.busy ? 'disabled' : ''}>Read our Privacy Policy</button></p>` : ''}
       ${step === "phone" ? '<p class="ob-footer">Standard SMS rates may apply.</p>' : ''}
     </div></section>`;
 }

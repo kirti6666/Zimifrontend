@@ -332,6 +332,10 @@ window.ZimiGiftPlayback=(()=>{
         const started=native.started||data.started===true;
         stopNative(item,false);
         if(started){finish(item);return}
+        // A call gift whose smaller native file is still downloading after the
+        // app's wait would only arrive later as the larger WebM, on the call's
+        // own connection. The app keeps its download for the next send.
+        if(data.code==='download-timeout'&&options.context==='call'){finish(item);return}
         // No native frame was shown: play the page's own copy instead.
         if(portal)portal.dataset.renderer='web';
         startWeb(item,false);

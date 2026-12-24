@@ -1,0 +1,163 @@
+{
+  "title": "Privacy Policy",
+  "lastUpdated": "14 December 2026",
+  "description": "How BinzoLive collects, uses and shares information, and the choices available to you.",
+  "canonicalUrl": "https://binzolive.com/privacy-policy",
+  "introduction": [
+    "BinzoLive is operated by Maxforce Services Pvt Ltd. In this Privacy Policy, \"we\", \"us\" and \"our\" refer to Maxforce Services Pvt Ltd.",
+    "This Privacy Policy explains how information is handled when you use the BinzoLive app, website, host application forms and agency portal. BinzoLive provides social profiles, messaging, private voice and video calls, virtual gifts and creator services for adults aged 18 and over.",
+    "The information processed depends on the features you use and whether you are a member, host, agency representative or website visitor. This policy describes those practices and how to contact us about your information."
+  ],
+  "sections": [
+    {
+      "id": "information",
+      "title": "1. Information we collect",
+      "subsections": [
+        {
+          "title": "Account and profile information",
+          "paragraphs": ["We collect information you provide when creating or managing your account, including your mobile number, verification status, name, email address, gender and confirmation that you are at least 18. You may also provide profile photos, a biography, languages, interests, city and country. We keep account settings, account identifiers, host approval and agency membership information."]
+        },
+        {
+          "title": "Messages, content and activity",
+          "paragraphs": ["We store messages, photos, voice messages, posts, comments and other content you send or upload, together with information such as sender, recipient, timestamps and delivery or read status. We also process follows, likes, blocks, gifts and other interactions to provide the social features you use."]
+        },
+        {
+          "title": "Payments and creator verification",
+          "paragraphs": ["We process purchase and payment references, Coin and Diamond balances, gifts, earnings, refunds, withdrawals and related transaction records. Hosts and agency representatives who request payouts may need to provide their legal name, PAN, UPI ID or bank account number and IFSC, along with verification results. We use these details to verify payout eligibility, process payments and address fraud or disputes. Payment providers process payment credentials through their own payment flows; do not send passwords, card security codes or UPI PINs to BinzoLive support."]
+        },
+        {
+          "title": "Support and host applications",
+          "paragraphs": ["When you contact support, we receive your account information, request category, subject, messages and any details you choose to share. Website host applications collect your name, mobile number, email, city, age confirmation and application details so staff can respond and assess your enquiry."]
+        },
+        {
+          "title": "Device, connection and usage information",
+          "paragraphs": ["We process IP addresses, browser or app information, platform and app version, notification tokens, installation identifiers, login events, error reports and interaction timestamps. We also use hashed installation or notification identifiers to identify related accounts during financial-risk reviews. Campaign and referral information may be linked to downloads, app installation or registration to understand how people find BinzoLive."]
+        }
+      ]
+    },
+    {
+      "id": "permissions",
+      "title": "2. Camera, microphone, photos and location",
+      "bullets": [
+        "Camera: used when you take a photo, participate in a video or verification call, or use camera effects.",
+        "Microphone: used for voice and video calls and when you record a voice message. Voice messages are uploaded and stored so the recipient can play them.",
+        "Photos and media: the photos or other supported media you choose are uploaded when you send or publish them. Saving a chat photo writes that selected photo to your device.",
+        "Location: if you choose to share your location and grant permission, the app resolves a foreground device location to your city and country. BinzoLive receives and stores those city/country values, rather than the device coordinates, for display on your profile and in chats. Location resolution may involve your device's location/geocoding services. You can instead enter a location manually.",
+        "Notifications: if enabled, we register a notification token to deliver calls, messages and other updates. Notification previews may be visible on your lock screen depending on your device settings."
+      ],
+      "paragraphs": ["You can manage device permissions in your operating system settings. Refusing a permission can prevent the related feature from working. Withdrawing location permission stops future device location access; it does not automatically remove a city or country already saved to your profile."]
+    },
+    {
+      "id": "calls-effects",
+      "title": "3. Private calls and camera effects",
+      "paragraphs": [
+        "Private calls transmit live audio and, for video calls, camera images to the other participant using WebRTC. Connection services and relay providers process network information to establish and carry the call. We retain call participants, time, duration, status and billing information. Host verification also involves staff review and verification/connection records.",
+        "The current private-call feature does not provide a server-side call recording or transcript. This does not apply to voice messages, photos or other content that you deliberately upload. Other participants may capture what you share using their own tools or devices, so share carefully.",
+        "Facebetter beauty effects process camera frames on your device in the current integration. The processed image is transmitted to the other participant when used in a video call. Effects licensing and resource delivery may exchange technical information with Facebetter/PixPark and our servers; on-device effects do not mean the SDK has no network activity."
+      ]
+    },
+    {
+      "id": "purposes",
+      "title": "4. How we use information",
+      "bullets": [
+        "Create and authenticate accounts, maintain sessions and deliver requested app features.",
+        "Display profiles and content, connect participants and provide messages, calls and notifications.",
+        "Process purchases, virtual gifts, creator earnings, verification, withdrawals, refunds and accounting.",
+        "Support host applications and agency relationships, and respond to help or privacy requests.",
+        "Personalize discovery and recommendations using your preferences, follows and activity.",
+        "Detect abuse, filter certain prohibited chat text, investigate reports and payment disputes, and protect accounts and the service.",
+        "Diagnose errors, improve performance, measure acquisition and advertising activity, and maintain service security.",
+        "Meet applicable legal obligations and respond to valid legal requests."
+      ],
+      "paragraphs": ["Where a legal basis is required, the basis depends on the activity: providing a service you request, complying with a legal obligation, pursuing legitimate interests such as security and service improvement, or your consent where required. Device permission alone is not a substitute for any additional consent required by law."]
+    },
+    {
+      "id": "visibility-sharing",
+      "title": "5. Who can receive information",
+      "subsections": [
+        {
+          "title": "Other users and agencies",
+          "paragraphs": ["Profile details, profile photos, published posts and interactions may be visible to other users according to the feature and your settings. Messages and call content are shared with their intended participants. If you publish your city and country, they can appear on profiles and in chats. A host's linked agency can access relevant host information, status, availability and earnings or commission reports. Blocking and discovery settings affect future access; they cannot recover copies that someone has already saved."]
+        },
+        {
+          "title": "Service providers and authorized staff",
+          "paragraphs": ["We use providers for hosting, storage, content delivery, SMS verification, payments, push notifications, call connections and effects. Current integrations include Message Central, PayPlus, Firebase Cloud Messaging and Facebetter/PixPark, as well as configured hosting/storage and call-relay services. They receive information needed for the services they perform. Certain payment routes pass your name, email or mobile number to the payment provider.", "Authorized support, moderation, operations and finance staff may access information needed for their work. Stored messages and uploaded content are not represented as end-to-end encrypted. Payout identity and bank details are restricted and encrypted in the payout-verification system; authorized finance staff may access them for verification and payment handling."]
+        },
+        {
+          "title": "Advertising, legal requests and business changes",
+          "paragraphs": ["Website advertising and measurement services receive information as described in the next section. We may disclose relevant information when legally required or to address fraud, threats, abuse or disputes. If the service is involved in a merger, acquisition or transfer, information may be transferred with the service, subject to applicable law and any required notice."]
+        }
+      ]
+    },
+    {
+      "id": "website-tracking",
+      "title": "6. Website cookies and advertising measurement",
+      "paragraphs": [
+        "Our marketing website uses Google Tag Manager and Meta Pixel. These technologies can process page visits, browser/device information, IP addresses, identifiers and event information for analytics, advertising measurement and campaign attribution. Google Tag Manager loads the tags configured for the website. These providers may also process information under their own privacy policies.",
+        "We also use browser storage and an attribution cookie/token to associate campaign information with website visits, download activity and registrations. The agency portal uses session cookies for authentication. The dedicated Privacy Policy page does not load the marketing page's Google Tag Manager or Meta Pixel scripts.",
+        "You can manage or clear cookies and site storage in your browser and adjust advertising preferences through the relevant providers. Blocking storage or scripts may affect sign-in or other website features. This policy describes tracking; reading it does not itself give consent to optional advertising tracking."
+      ],
+      "links": [
+        {"label": "Google Privacy Policy", "href": "https://policies.google.com/privacy"},
+        {"label": "Meta Privacy Policy", "href": "https://www.facebook.com/privacy/policy/"}
+      ]
+    },
+    {
+      "id": "retention",
+      "title": "7. How long information is kept",
+      "paragraphs": [
+        "Retention depends on the type of information, the operation of your account, outstanding payments or disputes, security needs and applicable legal obligations. Account information, messages, uploaded content, support records and verification information do not all have the same automatic expiry. Deactivating an account does not erase these records.",
+        "Current automated retention settings generally schedule diagnostic events for removal after 30 days, login-audit records after 90 days, and website acquisition/download records after 400 days. Attribution tokens expire after 30 days. Database cleanup may take additional time. These periods do not automatically delete an account's separate registration, transaction or support history.",
+        "Financial and audit records may be retained where needed for accounting, security, legal compliance or disputes. Backups can retain information separately from active systems until their applicable retention or deletion process is completed. Contact us for information about retention that applies to your request."
+      ]
+    },
+    {
+      "id": "deletion",
+      "title": "8. Account deactivation and deletion requests",
+      "paragraphs": [
+        "Settings offers account deactivation. Deactivation hides your account and ends active sessions but retains account data and can be reversed by signing in again. Uninstalling the app also does not delete your account.",
+        "To request permanent account deletion or deletion of personal information, contact Settings > Help & support and clearly state that you want permanent deletion. Include your account ID or registered contact information so we can identify the account. We may need to verify your identity and resolve pending transactions before completing the request. Never send an OTP, password or UPI PIN with a request.",
+        "Permanent deletion is handled separately from deactivation. Personal records and uploaded media can be removed through our account-deletion process; necessary accounting, transaction and security records may remain, with personal details removed where appropriate. We will explain any applicable retention or limitations when handling your request. Copies independently kept by recipients are outside our control."
+      ]
+    },
+    {
+      "id": "choices-rights",
+      "title": "9. Your choices and privacy rights",
+      "paragraphs": [
+        "You can edit supported profile details, manage discovery and activity visibility, block accounts, adjust notification preferences and change device permissions. Use Help & support for information or changes that are not available directly in settings.",
+        "Depending on your location and applicable law, you may have rights to access, correct, delete or obtain a copy of your information, restrict or object to certain processing, and withdraw consent where processing relies on consent. These rights can be subject to verification and legal exceptions. You may also raise a concern with the appropriate data-protection authority. Contact us to make a request or ask about the rights available to you."
+      ]
+    },
+    {
+      "id": "security-transfers",
+      "title": "10. Security and international processing",
+      "paragraphs": [
+        "We use safeguards such as HTTPS for app/server communication, authenticated access, role-based staff permissions and protections for sensitive payout information. No transmission or storage system can be guaranteed completely secure. Keep your device and login credentials secure and report suspected unauthorized access.",
+        "BinzoLive and its providers may process information in countries other than the country where you live. The applicable protections and transfer requirements depend on your location and the services involved. Contact us for information about providers or international processing relevant to your account."
+      ]
+    },
+    {
+      "id": "children-safety",
+      "title": "11. Adults only and child safety",
+      "paragraphs": [
+        "BinzoLive is intended for people aged 18 and over. Do not create an account or submit a host application if you are under 18. An age confirmation is a declaration by the user and does not, on its own, verify their age.",
+        "BinzoLive prohibits child sexual abuse and exploitation, including child sexual abuse material, grooming, sexual extortion and trafficking. If you suspect an underage account or child-safety violation, contact Help & support or the privacy contact below with the relevant account ID and a description. Do not send or redistribute illegal material as an attachment.",
+        "Reports need to be investigated so appropriate action can be taken, including removing prohibited content or accounts and making reports to the relevant authorities where required by law. Parents or guardians can contact us about information relating to a child."
+      ]
+    },
+    {
+      "id": "changes",
+      "title": "12. Changes to this policy",
+      "paragraphs": ["We may update this policy when our features, data practices or legal requirements change. The date at the top identifies this version. The website carries the published policy, while the app includes the version bundled with its release. Where required, material changes will be brought to your attention and consent requested before a new use of information."]
+    },
+    {
+      "id": "contact",
+      "title": "13. Contact about privacy",
+      "paragraphs": [
+        "Operator: Maxforce Services Pvt Ltd.",
+        "Contact address: Sector 63, Noida - 201301, India.",
+        "For privacy questions, concerns or requests, you can contact Maxforce Services Pvt Ltd. through the BinzoLive app under Settings > Help & support. State that your request concerns privacy or permanent account deletion, and provide enough account information for us to identify it securely."
+      ]
+    }
+  ]
+}

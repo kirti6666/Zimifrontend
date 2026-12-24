@@ -256,8 +256,8 @@ async function assertComposer(page, before) {
     const callReceipt=receipt(42,42,{mine:false});
     await receive(receiver,'chat.message',{...incoming(callReceipt,fan),giftCallId:'another-call'});
     await receive(receiver,'gift.received',{id:callReceipt.gift.transferId,callId:'another-call',scope:'call',from:fan.id,giftName:gift.name,mediaUrl:artUrl,coins:gift.coins});
-    assert.equal(await stage(receiver).count(),0,'A call gift keeps its durable conversation receipt without animating in another surface');
-    assert.equal(await receiver.locator(`#zc-m-${callReceipt.id} .zc-gift-card`).count(),1);
+    assert.equal(await stage(receiver).count(),0,'A call gift does not animate in another surface');
+    assert.equal(await receiver.locator(`#zc-m-${callReceipt.id} .zc-gift-card`).count(),0,'A gift sent during a call stays out of the conversation history');
     checks.push('incoming canonical receipt plays once');
 
     // A real catalog gift may have only an emoji. The sender's existing

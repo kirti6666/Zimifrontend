@@ -3459,6 +3459,21 @@ html:root[data-theme] .zc-thread.zc-thread-reference{background:var(--zc-chat-ca
   .zp-page *,.zp-dialog *,.zp-dialog[open]{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 }
 .zp-public-view{margin-top:10px}
+/* The policy shares Settings' header, scroll owner and account theme. */
+.zp-policy{color:var(--ink);font-size:14px;line-height:1.75;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
+.zp-policy p{margin:0 0 16px;color:var(--ink)}
+.zp-policy .zp-policy-date{color:var(--muted);font-size:12px;margin-bottom:20px}
+.zp-policy h2{font-size:18px;font-weight:600;line-height:1.4;margin:28px 0 12px}
+.zp-detail-body .zp-policy h3{font-size:15px;font-weight:600;line-height:1.5;margin:20px 0 8px}
+.zp-policy ul{list-style:disc;padding-left:22px;margin:0 0 18px}
+.zp-policy li{padding-left:2px;margin:8px 0}
+.zp-policy-reference{display:flex;flex-direction:column;gap:4px}
+.zp-policy-reference strong{font-weight:600}
+.zp-policy-address{color:var(--muted)}
+.ob-privacy-link{min-height:44px;padding:10px 8px;color:var(--ob-muted);font-size:12px;line-height:1.6;text-decoration:underline;text-underline-offset:3px}
+.ob-privacy-link:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.ob-privacy-link:disabled{opacity:.5}
+.ob-privacy-note{text-align:center;margin:12px 0 0}
 /* Shared semantic tokens keep new palettes consistent across the existing screens. */
 :root[data-theme-id] body{font-family:var(--theme-font);font-weight:var(--theme-font-weight)}
 :root[data-theme-id] :is(.disp,.title,.zh-brand,h1,h2,h3,h4,.zp-dialog-title){font-family:var(--theme-font);font-weight:var(--theme-heading-weight)}
@@ -4910,17 +4925,14 @@ html:root .zu-comments{border-radius:10px 10px 0 0!important}
 .zh-user-list{display:flex;flex-direction:column}
 .zh-user-row{display:flex;align-items:center;min-height:62px;padding:7px 0}
 .zh-user-person{display:flex;align-items:center;flex:1;min-width:0;min-height:48px;gap:12px;padding:0;border:0;text-align:left;background:transparent;color:var(--ink)}
-.zh-user-avatar{position:relative;flex:none;display:grid;place-items:center;width:48px;height:48px;overflow:visible;background:var(--raised);color:color-mix(in srgb,var(--ink) 48%,var(--canvas));font-size:18px;font-weight:600}
-:root[data-theme=dark] .zh-user-avatar{background:color-mix(in srgb,var(--ink) 22%,var(--canvas))}
+.zh-user-avatar{position:relative;flex:none;display:grid;place-items:center;width:48px;height:48px;overflow:visible;background:color-mix(in srgb,var(--ink) 9%,var(--canvas));color:color-mix(in srgb,var(--ink) 30%,var(--canvas));font-size:18px;font-weight:600}
+:root[data-theme=dark] .zh-user-avatar{background:color-mix(in srgb,var(--ink) 22%,var(--canvas));color:color-mix(in srgb,var(--ink) 56%,var(--canvas))}
 .zh-user-avatar>.zi-icon{width:48px;height:48px;fill:currentColor;stroke:none}
 .zh-user-avatar>img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;overflow:hidden}
 .zh-user-avatar>i{position:absolute;bottom:1px;right:1px;width:10px;height:10px;background:var(--muted);border:2px solid var(--canvas)}
 .zh-user-avatar>i.is-online{background:var(--search-online)}
 .zh-user-identity{display:flex;flex:1;flex-direction:column;gap:4px;min-width:0}
 .zh-user-identity strong{font-size:calc(14px * var(--theme-font-scale,1));line-height:18px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.zh-user-identity small{display:flex;min-width:0;font-size:calc(12px * var(--theme-font-scale,1));line-height:16px;color:var(--muted);white-space:nowrap}
-.zh-user-id{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.zh-user-status{flex:none;white-space:pre}
 .zh-user-person:focus-visible{outline:2px solid var(--accent-ink);outline-offset:2px}
 /* Home header, after the reference: Following, Explore, For You and New in place of the app
    name, the selected feed larger and bolder, followed by Search and Notifications. */
@@ -5065,21 +5077,23 @@ html:root .zu-comments{border-radius:10px 10px 0 0!important}
 .zh-subheader.zn-header h1{margin:0;text-align:center;font-size:18px;line-height:1.3;font-weight:600;letter-spacing:-.3px}
 .zn-header button:focus-visible{outline:2px solid var(--accent-ink);outline-offset:2px}
 .zn-header .zn-filter-toggle{width:44px}
-.zn-categories{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 0 9px;padding:0 0 1px}
+.zn-categories{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -16px 15px 0;padding:0 16px 1px 0}
 .zn-categories::-webkit-scrollbar{display:none}
 .zn-page .zn-categories button{flex:none;display:grid;place-items:center;min-height:44px;padding:0;border:0;background:transparent;font-size:calc(14px * var(--theme-font-scale,1));font-weight:600}
-.zn-categories button>span{display:block;padding:6px 12px;background:var(--raised);white-space:nowrap;line-height:18px}
+.zn-categories button>span{display:block;padding:6px 14px;background:var(--raised);white-space:nowrap;line-height:18px}
 .zn-categories button.on>span{background:var(--ink);color:var(--canvas)}
-.zn-activity-group{margin:0 0 10px}
-.zn-activity-group>h2,:root[data-theme-id] .zn-activity-group>h2{margin:0 0 4px;font-size:14px;line-height:24px;font-weight:700;color:var(--ink);letter-spacing:0}
-.zn-avatar{display:grid;place-items:center;flex:none;width:40px;height:40px;overflow:hidden;background:var(--raised);color:var(--muted);font-size:16px;font-weight:600}
+.zn-activity-group{margin:0 0 15px}
+.zn-activity-group>h2,:root[data-theme-id] .zn-activity-group>h2{margin:0 0 4px;font-size:calc(16px * var(--theme-font-scale,1));line-height:22px;font-weight:700;color:var(--ink);letter-spacing:0}
+.zn-avatar{display:grid;place-items:center;flex:none;width:44px;height:44px;overflow:hidden;background:var(--raised);color:var(--muted);font-size:16px;font-weight:600}
 .zn-avatar img{display:block;width:100%;height:100%;object-fit:cover}
-.zn-person-avatar{color:color-mix(in srgb,var(--ink) 48%,var(--canvas))}
-:root[data-theme=dark] .zn-person-avatar{background:color-mix(in srgb,var(--ink) 22%,var(--canvas))}
+.zn-person-avatar{background:color-mix(in srgb,var(--ink) 9%,var(--canvas));color:color-mix(in srgb,var(--ink) 30%,var(--canvas))}
+:root[data-theme=dark] .zn-person-avatar{background:color-mix(in srgb,var(--ink) 22%,var(--canvas));color:color-mix(in srgb,var(--ink) 56%,var(--canvas))}
+.zn-avatar.zn-system-avatar{color:var(--ink)}
 .zn-person-avatar [data-icon="person-fill"]{display:block;fill:currentColor;stroke:none}
 .zn-avatar img[hidden],.zn-gift-art img[hidden]{display:none}
-.zn-gift-art{display:grid;place-items:center;flex:none;width:40px;height:40px;overflow:hidden;background:var(--raised);font-size:26px;color:var(--muted);margin-left:2px}
-.zn-gift-art img{width:100%;height:100%;object-fit:contain;padding:5px}
+.zn-gift-art{display:grid;place-items:center;flex:none;width:44px;height:44px;overflow:hidden;background:var(--raised);font-size:26px;color:var(--muted);margin-left:2px}
+.zn-gift-art img{width:100%;height:100%;object-fit:contain;padding:8px}
+:root[data-theme=dark] .zn-gift-art{background:var(--surface)}
 .zn-notice-meta{display:inline;white-space:nowrap;margin-left:3px}
 .zn-page button,.zn-dialog button{font:inherit;cursor:pointer;color:inherit}
 .zn-page button:disabled,.zn-dialog button:disabled{opacity:.4;cursor:default}
@@ -5096,21 +5110,21 @@ html:root .zu-comments{border-radius:10px 10px 0 0!important}
 .zn-summary button{border:0;background:transparent;min-height:40px;font-size:inherit;padding:4px 0;color:var(--muted)}
 .zn-summary .zn-mark-all{color:var(--accent-ink)}
 .zn-summary button:last-child{color:var(--ink)}
-:root[data-theme-id] .zn-page .zh-notification,.zn-page .zh-notification{display:flex;align-items:center;flex-wrap:wrap;gap:0;padding:0;margin:0 0 3px;width:100%;border:0;border-radius:10px;background:transparent;color:var(--ink);text-align:left;transition:background .15s}
+:root[data-theme-id] .zn-page .zh-notification,.zn-page .zh-notification{display:flex;align-items:center;flex-wrap:wrap;gap:0;padding:0;margin:0;width:100%;border:0;border-radius:10px;background:transparent;color:var(--ink);text-align:left;transition:background .15s}
 :root[data-theme-id] .zn-page .zh-notification.unread,.zn-page .zh-notification.unread{background:transparent}
 :root[data-theme-id] .zn-page .zh-notification.zn-selected{background:color-mix(in srgb,var(--accent) 13%,var(--canvas));outline:1px solid color-mix(in srgb,var(--accent) 35%,var(--line))}
-.zn-notice-main{display:flex;align-items:center;gap:10px;flex:1;min-width:0;min-height:52px;padding:6px 0;border:0;background:transparent;text-align:left;border-radius:10px}
+.zn-notice-main{display:flex;align-items:center;gap:12px;flex:1;min-width:0;min-height:60px;padding:8px 0;border:0;background:transparent;text-align:left;border-radius:10px}
 .zn-notice-icon{display:grid;place-items:center;flex:none;width:34px;height:34px;background:color-mix(in srgb,var(--accent) 12%,var(--canvas));color:var(--accent-ink);border-radius:50%;margin-top:2px}
 .zn-notice-content{display:block;position:relative;min-width:0;flex:1}
 .zn-notice-heading{display:flex;align-items:baseline;gap:12px;justify-content:space-between}
-.zn-page .zh-notification h3{display:inline;font-size:1em;font-weight:400;line-height:1.45;letter-spacing:0;color:var(--ink);margin:0;overflow-wrap:anywhere}
+.zn-page .zh-notification h3{display:inline;font-size:1em;font-weight:400;line-height:1.4;letter-spacing:0;color:var(--ink);margin:0;overflow-wrap:anywhere}
 :root[data-theme-id] .zn-page .zh-notification h3,:root[data-theme-id] .zn-page .zh-notification.unread h3,.zn-page .zh-notification.unread h3{font-weight:400}
-.zn-page .zh-notification h3 strong{font-weight:650}
+.zn-page .zh-notification h3 strong{font-weight:700}
+.zn-page .zh-notification h3.zn-stop::after{content:'.'}
 .zn-notice-copy{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-.zn-page .zh-notification p{display:inline;font-size:1em;line-height:1.45;margin:0;padding:0;color:var(--ink);overflow-wrap:anywhere}
+.zn-page .zh-notification p,:root[data-theme-id] .zn-page .zh-notification p{display:inline;font-size:1em;line-height:1.4;margin:0;padding:0;color:var(--ink);overflow-wrap:anywhere}
 .zn-page .zh-notification time{display:inline;margin:0;font-size:calc(12px * var(--theme-font-scale,1));font-weight:400;color:var(--muted);white-space:nowrap;line-height:1.5}
-.zn-unread-dot{display:inline-block;vertical-align:middle;position:static;width:4px;height:4px;margin-left:6px;background:var(--accent-ink);border-radius:50%}
-.zn-row-action{display:grid;place-items:center;flex:none;width:95px;min-height:44px;margin-left:10px;padding:0;border:0;background:transparent}
+.zn-row-action{display:grid;place-items:center;flex:none;width:102px;min-height:44px;margin-left:10px;padding:0;border:0;background:transparent}
 .zn-row-action>span{display:grid;place-items:center;min-height:30px;width:100%;padding:5px 7px;border-radius:7px;background:var(--raised);color:var(--ink);font-size:calc(14px * var(--theme-font-scale,1));font-weight:600;line-height:20px;white-space:nowrap}
 .zn-follow-back>span{background:var(--accent);color:var(--cta-ink)}
 .zn-page .zh-notification>.zn-row-error{display:block;flex-basis:100%;margin:0 0 6px 50px;font-size:12px;color:var(--theme-danger);line-height:1.4}
@@ -5133,10 +5147,10 @@ html:root .zu-comments{border-radius:10px 10px 0 0!important}
 .zn-empty h3{font-size:1.2em;font-weight:600;margin:0 0 10px;color:var(--ink)}
 .zn-empty p{font-size:.9em;line-height:1.8;color:var(--muted);max-width:280px;margin:0 auto 20px}
 .zn-primary{min-height:44px;padding:9px 18px;border:0;border-radius:22px;background:var(--ink);color:var(--canvas)!important;font-weight:500!important;font-size:.9em!important}
-.zn-load-more{display:flex;align-items:center;justify-content:center;gap:10px;min-height:44px;border:0;border-radius:12px;background:transparent;width:100%;margin:16px 0;color:var(--accent-ink)!important;font-size:.85em!important}
+.zn-next{height:1px;width:100%;pointer-events:none}
 .zn-preview-note{text-align:center;color:var(--muted);font-size:.75em;margin:24px 0}
-.zn-page .zh-skeleton-row{border:0;border-radius:10px;margin:4px 0;min-height:76px;padding:11px 0;background:transparent}
-.zn-page .zh-skeleton-avatar{width:40px;height:40px;flex-basis:40px;border-radius:50%}
+.zn-page .zh-skeleton-row{border:0;border-radius:10px;margin:0;min-height:60px;padding:8px 0;background:transparent}
+.zn-page .zh-skeleton-avatar{width:44px;height:44px;flex-basis:44px;border-radius:50%}
 .zn-controls{padding:16px;background:var(--surface);border:1px solid var(--line);border-radius:14px;margin:8px 0 14px}
 .zn-controls[hidden]{display:none}
 .zn-search{display:flex;align-items:center;gap:9px;min-height:44px;background:var(--canvas);border:1px solid var(--line);border-radius:10px;padding:0 11px;color:var(--muted)}
@@ -5178,6 +5192,7 @@ html:root .zu-comments{border-radius:10px 10px 0 0!important}
 .zn-reference .zn-categories button>span,.zn-reference .zn-gift-art{border-radius:8px}
 html:root[data-theme-id] .zn-header.zn-reference-header h1{font-size:calc(16px * var(--theme-font-scale,1));font-weight:700;letter-spacing:0}
 @media(min-width:761px){.zn-page{padding-top:12px}.zn-notice-main{padding-block:11px}}
+@media(max-width:359px){.zn-row-action{width:92px}}
 @media(max-width:360px){.zn-period-tabs{gap:5px}.zn-period-tabs button{padding:7px 9px;font-size:.75em}.zn-controls{padding:12px}.zn-audience button{padding:7px 9px}.zn-filter-row{gap:8px}}
 @media(prefers-reduced-motion:reduce){.zn-page *,.zn-dialog *{animation:none!important;transition:none!important}}
 /* Withdraw follows "Withdrawal Page.html": inverse balance card, one UPI field, one action, Host rules. Colors stay theme tokens. */
@@ -5591,15 +5606,35 @@ html,body,.app,#top,#scroll-root,#screen {
 .zp-summary-stats>span {display:inline-flex;align-items:center;gap:5px}
 .zp-summary-stats svg {color:color-mix(in srgb,var(--muted) 57%,var(--canvas));flex:none}
 .zp-simple-settings .zp-account-summary>svg {width:18px;height:18px;color:color-mix(in srgb,var(--muted) 55%,var(--canvas))}
-:root[data-theme-id] .zp-simple-settings .zp-wallet {padding:13px 14px;min-height:70px;background:var(--raised);background-image:none;border:0}
+/* The wallet card follows the user's Settings reference: a 36px coin (members)
+   or accent gem (hosts) leads the label and the ink-coloured balance, and a
+   38px golden pill with a leading + or rupee sign sits on the right. */
+:root[data-theme-id] .zp-simple-settings .zp-wallet {padding:14px 16px;min-height:72px;background:var(--raised);background-image:none;border:0}
 :root[data-theme-id][data-theme=dark] .zp-simple-settings .zp-wallet {background:var(--surface)}
 .zp-simple-settings .zp-wallet-top {gap:12px;min-height:44px}
-.zp-simple-settings .zp-wallet h2 {font-size:calc(11px * var(--theme-font-scale,1));line-height:15px;font-weight:400;letter-spacing:0;color:var(--muted)}
-.zp-simple-settings .zp-balance {margin-top:2px;gap:0}
-.zp-simple-settings .zp-balance>svg {display:none}
-.zp-simple-settings .zp-balance strong {font-size:calc(22px * var(--theme-font-scale,1));line-height:26px;letter-spacing:-.3px;font-weight:600;color:var(--accent-ink)}
-:root[data-theme-id] .zp-page.zp-simple-settings .zp-topup {min-height:44px;padding:0;background:transparent!important;font-size:calc(12px * var(--theme-font-scale,1));font-weight:600}
-.zp-simple-settings .zp-topup>span {display:flex;align-items:center;justify-content:center;min-width:84px;min-height:36px;padding:6px 12px;background:var(--accent);color:var(--cta-ink)}
+.zp-simple-settings .zp-wallet-icon {display:grid;place-items:center;flex:none;width:36px;height:36px}
+.zp-simple-settings .zp-wallet-icon>svg {display:block;width:100%;height:100%}
+.zp-simple-settings .zp-wallet-icon>.zp-gem {color:var(--accent)}
+.zp-simple-settings .zp-wallet-top>.zp-wallet-copy {flex:1 1 auto;min-width:0}
+:root[data-theme-id] .zp-simple-settings .zp-wallet h2 {font-size:calc(12px * var(--theme-font-scale,1));line-height:16px;font-weight:400;letter-spacing:0;color:var(--muted)}
+.zp-simple-settings .zp-balance {margin-top:0;gap:0;flex-wrap:nowrap}
+.zp-simple-settings .zp-balance strong {font-size:calc(24px * var(--theme-font-scale,1));line-height:28px;letter-spacing:-.3px;font-weight:700;color:var(--ink)}
+:root[data-theme-id] .zp-page.zp-simple-settings .zp-topup {min-height:44px;padding:0;background:transparent!important;font-size:calc(15px * var(--theme-font-scale,1));font-weight:700}
+.zp-simple-settings .zp-topup>span {display:flex;align-items:center;justify-content:center;gap:6px;min-width:84px;min-height:38px;padding:0 16px 0 13px;line-height:20px;background:var(--accent);color:var(--cta-ink)}
+.zp-simple-settings .zp-topup>span>svg {flex:none;width:15px;height:15px;stroke-width:2.4}
+.zp-simple-settings .zp-topup>span>i {font-style:normal}
+/* Scoped exception (user's reference): the Settings wallet card's Add coins and
+   Withdraw action is golden, on every theme and in Dark Mode: #FFD246 to
+   #F6A603 with a 1px lighter top edge drawn by the gradient itself. Dark brown
+   text keeps at least 7:1 contrast; no border, shadow or glow. */
+.zp-page.zp-simple-settings .zp-topup>span {background:linear-gradient(180deg,#FFD960 0,#FFD246 1px,#F6A603 100%);color:#3A2600;border:0}
+@media(max-width:359px) {
+  .zp-simple-settings .zp-wallet-top {gap:10px}
+  .zp-simple-settings .zp-wallet-icon {width:32px;height:32px}
+  .zp-simple-settings .zp-balance strong {font-size:calc(20px * var(--theme-font-scale,1))}
+  :root[data-theme-id] .zp-page.zp-simple-settings .zp-topup {font-size:calc(14px * var(--theme-font-scale,1))}
+  .zp-simple-settings .zp-topup>span {gap:5px;padding:0 12px 0 10px}
+}
 .zp-simple-settings .zp-simple-section {margin-top:12px}
 .zp-simple-settings .zp-simple-row {display:flex;align-items:center;width:100%;min-height:48px;gap:12px;padding:8px 0;background:transparent;border:0;color:var(--ink);text-align:left;font-size:calc(14px * var(--theme-font-scale,1));font-weight:500;line-height:1.5}
 .zp-simple-settings .zp-simple-icon {display:grid;place-items:center;width:20px;height:24px;flex:none;color:var(--ink)}
@@ -5906,7 +5941,7 @@ html:root :is(.zu-tabs>button,.zh-feed-tabs>button,.zh-nav>button,.zc-row)::afte
   .zu-reference-page.zu-user-page .zu-message {background:var(--accent);border-color:var(--accent);color:var(--cta-ink)}
 }
 /* Reference inbox: compact category pills and circular person/system avatars. */
-html:root .zn-avatar,html:root .zn-avatar>img,html:root .zn-unread-dot,html:root .zn-header .zn-filter-toggle{border-radius:999px!important}
+html:root .zn-avatar,html:root .zn-avatar>img,html:root .zn-header .zn-filter-toggle{border-radius:999px!important}
 html:root[data-theme-id] .zn-header h1{font-size:calc(16px * var(--theme-font-scale,1));line-height:1.3;letter-spacing:0}
 /* Search and inbox use the compact corners in the supplied reference. */
 html:root .zh-search-header>.zh-search-field{border-radius:11px!important}
@@ -6416,7 +6451,7 @@ html video[data-zimi-native-video] { color: transparent; object-fit: contain !im
 <!-- Loaded as a classic script so its inline onclick handlers keep resolving globals. -->
 <script>
 window.ZIMI_DEMO = false;
-window.ZIMI_APP_VERSION = "1.3.6";
+window.ZIMI_APP_VERSION = "1.3.7";
 //---------------------------------------------------------------------
 //
 // QR Code Generator for JavaScript
@@ -9157,6 +9192,7 @@ function obWelcome() {
       <div class="ob-showcase" aria-label="Community previews">${obDeckMarkup()}</div>
       <div class="ob-welcome-actions">
         <button id="ob-start" class="ob-primary" onclick="obStart('signup')">Find your people${obArrow()}</button>
+        <button type="button" class="ob-privacy-link" onclick="ZimiPrivacy.open()">Privacy Policy</button>
         <div class="ob-trust"><span>${I("lock", 13)} 18+ community</span>${OB_MODELS ? "<span>&middot; Photos posed by models</span>" : ""}</div></div>
     </div><p class="ob-desktop-note">A small hello. A world of possibilities.</p>
   </section>`;
@@ -9429,6 +9465,7 @@ function obLogin() {
     <div class="ob-main">
       <h1 class="ob-heading" tabindex="-1">${title}</h1>${description ? `<p class="ob-description">${description}</p>` : ""}
       <div class="ob-content">${content}</div>${obErrorMarkup()}<div class="ob-actions">${actions}</div>
+      ${['phone','profile'].includes(step) ? `<p class="ob-privacy-note"><button type="button" class="ob-privacy-link" onclick="ZimiPrivacy.open()" ${a.busy ? 'disabled' : ''}>Read our Privacy Policy</button></p>` : ''}
       ${step === "phone" ? '<p class="ob-footer">Standard SMS rates may apply.</p>' : ''}
     </div></section>`;
 }
@@ -11553,10 +11590,16 @@ Native.on("gift.received",d=>{if(window.zrIsCall||S.v!=="hcall")return;
 /* Late welcome events can arrive after a call starts. Keep them out of call chat
    and unread previews while preserving real messages from either participant. */
 function ignoreAutomatedCallMessage(d){return d.automated===true&&(d.inCall===true||["dial","dialback","ring","incoming","call","hcall","voice"].includes(S.v)||!!S.connecting||!!S.memberRing||!!S.inc||!!S.queuedInc)}
+/* Messages and gifts sent during a call stay in that call's feed: never the chat preview, thread or unread count. */
+function callFeedMessage(d){
+ const onCall=["call","hcall","voice"].includes(S.v),host=S.v==="hcall"||(!onCall&&!!S.caller?.id),peer=String(host?S.caller?.id:S.h);
+ if(d.kind==="gift"||String(d.from)!==peer||!(onCall||S.callId)||(d.callId&&S.callId&&String(d.callId)!==String(S.callId)))return;
+ S.rmsgs.push(["host",first(d.name||(host?S.caller?.n:g(S.h)?.n)||"Them"),d.text]);if(S.rmsgs.length>100)S.rmsgs.splice(0,S.rmsgs.length-100);if(onCall)paintFeed()}
 Native.on("chat.message",d=>{if(ignoreAutomatedCallMessage(d))return;const t=new Date().toLocaleTimeString("en-IN",{hour:"numeric",minute:"2-digit"});
+ if(d.inCall===true||d.callId||d.giftCallId)return callFeedMessage(d);
  const advance=window.zcAdvanceSummary?zcAdvanceSummary(String(d.from),d,false):true;
  if(d.kind==="gift"&&["call","hcall","voice"].includes(S.v))return;
- if(["call","hcall","voice"].includes(S.v)&&String(d.from)===String(S.v==="hcall"?S.caller?.id:S.h)){S.rmsgs.push(["host",first(d.name||(S.v==="hcall"?S.caller?.n:g(S.h)?.n)||"Them"),d.text]);if(S.rmsgs.length>100)S.rmsgs.splice(0,S.rmsgs.length-100);return paintFeed()}
+ if(["call","hcall","voice"].includes(S.v)&&String(d.from)===String(S.v==="hcall"?S.caller?.id:S.h))return callFeedMessage(d);
  if(window.zcIncomingMessage&&zcIncomingMessage(d))return;
  const c=CH.find(x=>x[0]===String(d.from));if(c&&advance){c[1]=d.text;c[2]=t;c[3]++}refresh()});
 
@@ -12304,6 +12347,10 @@ window.ZimiGiftPlayback=(()=>{
         const started=native.started||data.started===true;
         stopNative(item,false);
         if(started){finish(item);return}
+        // A call gift whose smaller native file is still downloading after the
+        // app's wait would only arrive later as the larger WebM, on the call's
+        // own connection. The app keeps its download for the next send.
+        if(data.code==='download-timeout'&&options.context==='call'){finish(item);return}
         // No native frame was shown: play the page's own copy instead.
         if(portal)portal.dataset.renderer='web';
         startWeb(item,false);
@@ -13176,7 +13223,9 @@ const Home = {
   checkout: null, checkoutBusy: false, packId: '', notifyLoading: false
 };
 const homeIcons = {
-  'person-fill':'<circle cx="12" cy="8.5" r="4.5"/><path d="M3.5 23c0-6 3.8-8.5 8.5-8.5s8.5 2.5 8.5 8.5z"/>',
+  // Default profile: the shoulders run past the bottom so the round avatar
+  // clips them into its edge, never a flat-cut bust.
+  'person-fill':'<circle cx="12" cy="9.5" r="4.75"/><path d="M3 25c0-5.5 4-8.5 9-8.5s9 3 9 8.5z"/>',
   signal:'<path d="M4 20v-3"/><path d="M9 20v-7"/><path d="M14 20V9"/><path d="M19 20V4"/>',
   tune:'<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
   pause:'<path d="M8 5v14M16 5v14"/>',
@@ -13197,7 +13246,11 @@ const homeIcons = {
   pulse:'<circle cx="12" cy="12" r="9"/><path d="M16 17a6 6 0 1 1 2-5c0 4-5 4-5 1V9m0 0a3 3 0 1 0 0 5"/>',
   broadcast:'<rect x="2" y="5" width="14" height="15" rx="2"/><path d="m16 10 6-4v13l-6-4M9 8v9M5 12.5h8"/>',
   trophy:'<path fill="currentColor" d="M7 3.5h10V9a5 5 0 0 1-10 0z"/><path d="M7 5.5H4.5V7a3 3 0 0 0 3 3M17 5.5h2.5V7a3 3 0 0 1-3 3M12 14v4.5M8.5 20.5h7"/>',
-  crown:'<path fill="currentColor" stroke="none" d="M3.2 7.4a1 1 0 0 1 1.5-.9l3.8 2.7 2.6-5a1 1 0 0 1 1.8 0l2.6 5 3.8-2.7a1 1 0 0 1 1.5.9l-1.3 9.1h-15zM5 18h14v2H5z"/>'
+  crown:'<path fill="currentColor" stroke="none" d="M3.2 7.4a1 1 0 0 1 1.5-.9l3.8 2.7 2.6-5a1 1 0 0 1 1.8 0l2.6 5 3.8-2.7a1 1 0 0 1 1.5.9l-1.3 9.1h-15zM5 18h14v2H5z"/>',
+  // Solid glyphs for the Notifications reference's system rows.
+  'wallet-fill':'<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M5.5 6h13A2.5 2.5 0 0 1 21 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-9A2.5 2.5 0 0 1 5.5 6Zm11 4.5a2.5 2.5 0 0 0 0 5H21v-5z"/><path fill="currentColor" stroke="none" d="M6.5 3.5h9A1.5 1.5 0 0 1 17 5H5a1.5 1.5 0 0 1 1.5-1.5Z"/><circle fill="currentColor" stroke="none" cx="16.75" cy="13" r="1.1"/>',
+  'bell-fill':'<path fill="currentColor" stroke="none" d="M12 2.8a6.2 6.2 0 0 0-6.2 6.2v3.2c0 .6-.2 1.2-.6 1.6l-1.1 1.4A1 1 0 0 0 4.9 17h14.2a1 1 0 0 0 .8-1.6l-1.1-1.4c-.4-.4-.6-1-.6-1.6V9A6.2 6.2 0 0 0 12 2.8Zm-2.8 15.7a2.9 2.9 0 0 0 5.6 0z"/>',
+  'update-fill':'<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19Zm-1 4.75v5.6l-2.2-2.2-1.4 1.4 4.6 4.6 4.6-4.6-1.4-1.4-2.2 2.2v-5.6z"/>'
 };
 function hi(name,size=20){if(['coin','rings'].includes(name))return coinIcon(size);return `<svg class="zi-icon" data-icon="${name}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${homeIcons[name]||P[name]||P.star}</svg>`}
 function homeCompact(value){const x=Math.max(0,Number(value)||0);return x>=1000?(x/1000).toFixed(x>=10000?0:1).replace(/\.0$/,'')+'k':n(x)}
@@ -13837,9 +13890,11 @@ function profileSearchAvatar(profile){
   const src=imageSrc(profile.avatarUrl);
   return `<span class="zh-user-avatar" aria-hidden="true">${hi('person-fill',48)}${src?`<img src="${src}" alt="" loading="lazy" decoding="async" onerror="this.remove()">`:''}${profile.on?'<i class="is-online"></i>':''}</span>`;
 }
+/* Rows show the photo and name only: no account ID or Online/Offline text. The
+   green avatar dot marks who is online, and the Online pill lists only them. */
 function profileSearchRow(profile){
   const id=domId(profile.id),name=esc(profile.n);
-  return `<article class="zh-user-row" data-user-id="${esc(profile.id)}" data-profile-role="${profile.serverRole==='host'?'host':'user'}"><button type="button" class="zh-user-person" onclick="profileSearchOpen('${id}')" aria-label="View ${name} profile" aria-description="ID ${esc(profile.id)} · ${profile.on?'Online':'Offline'}">${profileSearchAvatar(profile)}<span class="zh-user-identity"><strong>${name}</strong><small><span class="zh-user-id" title="${esc(profile.id)}">ID ${esc(profile.id)}</span><span class="zh-user-status"> · ${profile.on?'Online':'Offline'}</span></small></span></button></article>`;
+  return `<article class="zh-user-row" data-user-id="${esc(profile.id)}" data-profile-role="${profile.serverRole==='host'?'host':'user'}"><button type="button" class="zh-user-person" onclick="profileSearchOpen('${id}')" aria-label="View ${name} profile" aria-description="${profile.on?'Online':'Offline'}">${profileSearchAvatar(profile)}<span class="zh-user-identity"><strong>${name}</strong></span></button></article>`;
 }
 function profileSearchList(rows){return `<div class="zh-user-list" aria-label="Users and hosts">${rows.map(profileSearchRow).join('')}</div>`}
 Native.on('session',()=>profileSearchScope());Native.on('auth.ok',()=>profileSearchScope());
@@ -22324,7 +22379,8 @@ function zcDemoThread(h){const name=first(h?.n||'there'),at=minutes=>new Date(Da
   {id:'demo-m5',kind:'voice',mine:false,at:at(1),durationMs:42000},
   {id:'demo-m6',mine:true,status:'read',at:at(0),text:'Yes! Jumping on in 2 minutes, let me grab my headphones 🎧'}]}
 window.ZimiHome.views.thread=zcThread;
-Native.on('gift.sent',d=>{if(!d.streamId&&d.scope!=='stream')zcThreadGift(d.to,d.giftDetails||window.ZimiCoins?.giftReceipt(d)||Home.gifts.find(x=>x.id===d.gift),d)});
+/* Live-stream and call gifts play where they were sent and never enter the chat history. */
+Native.on('gift.sent',d=>{if(!d.streamId&&!d.callId&&d.scope!=='stream'&&d.scope!=='call')zcThreadGift(d.to,d.giftDetails||window.ZimiCoins?.giftReceipt(d)||Home.gifts.find(x=>x.id===d.gift),d)});
 /* A failed send cannot be matched to a request, so it marks the latest unconfirmed message. */
 /* Photos from members reach creators blurred; the creator chooses which ones to view, again on every visit. */
 function zcPhotoBubble(m){const src=imageSrc(m.imageUrl),img=src?`<img src="${src}" alt="" loading="lazy">`:'',blurred=isHost()&&!m.mine&&!Chats.revealed[m.id],id=domId(m.id);return `<div class="zc-photo-wrap"><button type="button" class="zc-photo ${blurred?'is-blurred':''}" aria-haspopup="dialog" aria-label="${blurred?'Photo hidden. Tap to view':'Open photo'}" aria-description="Swipe ${m.mine?'left':'right'} to reply, or hold for message options" onclick="${blurred?`zcRevealPhoto('${id}')`:`ZimiChatPhoto.open('${id}')`}" ${src?'':'disabled'}>${img}${blurred?`<span>${hi('eye',18)} Tap to view</span>`:m.status==='sending'?'<span>Sending…</span>':`<span class="zc-photo-view-hint" aria-hidden="true">${ci('expand',17)}</span>`}</button>${zcActionable(m)?`<button class="zc-photo-options" aria-label="Photo message options" aria-haspopup="dialog" onclick="zcMessageMenu('${id}')">${ci('more',18)}</button>`:''}</div>`}
@@ -22404,7 +22460,7 @@ Native.on('chat.read',d=>{
  if(changed)zcPaintSeen();
 });
 /* The server hid a phone number or abusive word: show the sender exactly what was delivered. */
-Native.on('chat.sent',d=>{const changed=d.text!==d.sent;if(d.inCall){zcAdvanceSummary(d.to,{...d,kind:'text'},true);if(S.v==='chats')zcPaintList();const m=changed&&[...S.rmsgs].reverse().find(x=>x[0]==='me'&&x[2]===d.sent);if(m){m[2]=d.text;paintFeed()}}else zcConfirmMessage(d,'text');if(changed)appNotice('Phone numbers and abusive words are hidden in chat.')});
+Native.on('chat.sent',d=>{const changed=d.text!==d.sent;if(d.inCall){const m=changed&&[...S.rmsgs].reverse().find(x=>x[0]==='me'&&x[2]===d.sent);if(m){m[2]=d.text;paintFeed()}}else zcConfirmMessage(d,'text');if(changed)appNotice('Phone numbers and abusive words are hidden in chat.')});
 Native.on('operation.error',d=>{if(S.v!=='thread'||(d.to&&String(d.to)!==S.h)||!['chat.photo','chat.send'].includes(d.action))return;const m=d.clientId?S.msgs.find(x=>x.local&&x.clientId===d.clientId):[...S.msgs].reverse().find(x=>x.local&&(x.status==='sending'||x.status==='sent')&&(d.action==='chat.photo'?x.kind==='image':x.kind!=='image'&&x.kind!=='voice'));if(m){m.status='failed';paint()}});
 /* Swipe own messages left and incoming messages right; vertical intent remains native scrolling.
    Event delegation survives history redraws without attaching one listener per message. */
@@ -23254,9 +23310,14 @@ function zpWallet(){
       loading=checking||contentPending('wallet')||(!wallet&&!error),ready=!loading&&!error&&diamondReady(wallet),
       units=Number.isSafeInteger(wallet?.profileDiamondUnits)&&wallet.profileDiamondUnits>=0?wallet.profileDiamondUnits:wallet?.diamondUnits;
     const amount=loading?`<span class="zh-skeleton" role="status" aria-label="Loading diamond balance" aria-busy="true">${skeletonLine('110px',24)}</span>`:ready?diamondFormat(units):'—';
-    return `<section class="zp-wallet" aria-label="Wallet balance"><div class="zp-wallet-top"><div><h2>Diamond balance</h2><div class="zp-balance">${diamondIcon(23)}<strong>${amount}</strong></div></div>${isApprovedHost()?`<button type="button" class="zp-topup" onclick="zpGo('payout')"><span>Withdraw</span></button>`:''}</div>${!loading&&!ready?`<p class="zp-wallet-note" ${error?'role="alert"':''}>${esc(error||'Diamond balance unavailable.')} <button type="button" onclick="contentRetry('wallet')">Retry</button></p>`:''}</section>`;
+    return `<section class="zp-wallet" aria-label="Wallet balance"><div class="zp-wallet-top"><span class="zp-wallet-icon">${zpGemIcon(36)}</span><div class="zp-wallet-copy"><h2>Diamond balance</h2><div class="zp-balance"><strong>${amount}</strong></div></div>${isApprovedHost()?`<button type="button" class="zp-topup" onclick="zpGo('payout')"><span><i aria-hidden="true">&#8377;</i>Withdraw</span></button>`:''}</div>${!loading&&!ready?`<p class="zp-wallet-note" ${error?'role="alert"':''}>${esc(error||'Diamond balance unavailable.')} <button type="button" onclick="contentRetry('wallet')">Retry</button></p>`:''}</section>`;
   }
-  return `<section class="zp-wallet" aria-label="Wallet balance"><div class="zp-wallet-top"><div><h2>Coin balance</h2><div class="zp-balance">${coinIcon(23)}<strong>${contentBalance()}</strong></div></div><button type="button" class="zp-topup" onclick="zpGo('coins')"><span>Add coins</span></button></div></section>`;
+  return `<section class="zp-wallet" aria-label="Wallet balance"><div class="zp-wallet-top"><span class="zp-wallet-icon">${coinIcon(36)}</span><div class="zp-wallet-copy"><h2>Coin balance</h2><div class="zp-balance"><strong>${contentBalance()}</strong></div></div><button type="button" class="zp-topup" onclick="zpGo('coins')"><span>${hi('plus',15)}Add coins</span></button></div></section>`;
+}
+/* The faceted gem from the user's Settings reference: the pavilion is the theme
+   accent, with lighter crown, table and centre facets. */
+function zpGemIcon(size=36){
+  return `<svg class="zi-icon zp-gem" data-icon="diamond" width="${size}" height="${size}" viewBox="0 0 36 36" aria-hidden="true"><path d="M9 5h18l6 8.5L18 31 3 13.5z" fill="currentColor"/><path d="M9 5h18l6 8.5H3z" fill="#fff" fill-opacity=".28"/><path d="M10.5 5h15l-3 8.5h-9z" fill="#fff" fill-opacity=".3"/><path d="M14 13.5h8L18 31z" fill="#fff" fill-opacity=".22"/></svg>`;
 }
 function zpAccountSummary(){
   const p=ZProfile.data?.profile||{},name=p.name||S.user?.name||me.n||'Your profile',avatar=S.avatarData||(DEMO?OB_MEDIA[0]:''),stats=ZProfile.data?.stats||{};
@@ -23274,7 +23335,7 @@ function zpMenuRows(kind){
   const rows={
     account:()=>zpRow('user','Edit profile',"zpGo('editprofile')")+(isApprovedHost()?zpRow('stats','Statistics',"ZimiHostStatistics.open()"):'')+zpRow('shield','Phone & Email Security',"zpOpen('security')")+zpRow('qr','Account ID & QR code',"zpOpen('identity')")+zpRow('logout','Deactivate account',"zpOpen('deactivate')"),
     payments:()=>(isApprovedHost()?zpRow('cash','Withdraw',"zpGo('payout')"):'')+(isHostWallet()?zpRow('shield','Payout verification',"zpClose();payoutKycOpen('settings')"):'')+zpRow('wallet','Wallet & Activity',"zpGo('wallet')")+zpRow('gift','Gift History',"zpOpen('gifts')")+(isHostWallet()?zpRow('cash','Withdrawal history',"zpGo('payout-history')"):''),
-    'privacy-menu':()=>zpRow('lock','Privacy & Blocked Users',"zpOpen('privacy')")+zpRow('shield','Community Guidelines',"zpOpen('guidelines')"),
+    'privacy-menu':()=>zpRow('lock','Privacy & Blocked Users',"zpOpen('privacy')")+zpRow('doc','Privacy Policy',"ZimiPrivacy.open()")+zpRow('shield','Community Guidelines',"zpOpen('guidelines')"),
     general:()=>zpRow('language','Language & Region',"zpOpen('language')")+zpRow('set','Appearance & Theme',"ztOpen()"),
     creator:()=>isApprovedHost()?zpRow('vid','1:1 Call Studio',"zpGo('setup')")+zpRow('people','My agency',"zpClose();ZimiAgency.open('settings')")+zpRow('badge','Creator Verification',"zpGo('kyc')"):'<p>Creator tools are available after your Host profile is activated.</p>'
   };
@@ -23298,7 +23359,7 @@ function zpDraft(data){return {...data?.preferences,notificationPreferences:zpNo
 function zpNotificationToggle(label,key){const p=ZProfile.draft.notificationPreferences;return zpToggle(label,`notificationPreferences.${key}`,p[key])}
 function zpQuietHours(){const q=ZProfile.draft.notificationPreferences.quietHours,disabled=ZProfile.saving?'disabled':'',hours=selected=>Array.from({length:24},(_,hour)=>`<option value="${hour}" ${hour===selected?'selected':''}>${String(hour).padStart(2,'0')}:00</option>`).join('');let zones=['Asia/Kolkata','UTC'];try{zones=Intl.supportedValuesOf('timeZone')}catch{}zones=[...new Set([q.timeZone,...zones])];return `${zpToggle('Quiet hours (except calls)','notificationPreferences.quietHours.enabled',q.enabled)}<label class="zp-field">From<select aria-label="Quiet hours start" onchange="ZProfile.draft.notificationPreferences.quietHours.startHour=Number(this.value)" ${disabled}>${hours(q.startHour)}</select></label><label class="zp-field">Until<select aria-label="Quiet hours end" onchange="ZProfile.draft.notificationPreferences.quietHours.endHour=Number(this.value)" ${disabled}>${hours(q.endHour)}</select></label><label class="zp-field">Time zone<select aria-label="Quiet hours time zone" onchange="ZProfile.draft.notificationPreferences.quietHours.timeZone=this.value" ${disabled}>${zones.map(zone=>`<option value="${esc(zone)}" ${zone===q.timeZone?'selected':''}>${esc(zone.replaceAll('_',' '))}</option>`).join('')}</select></label>`}
 function zpNotificationsContent(cap){const available=cap.pushNotifications===true&&cap.nativePushRegistered===true,blocked=cap.pushNotifications===true&&cap.nativePushStatus==='denied';return `${zpToggle('Push notifications','pushNotifications',ZProfile.draft.pushNotifications,!available)}${[['Calls','calls'],['Messages','messages'],['Likes','likes'],['Comments','comments'],['Gifts','gifts'],['App updates','appUpdates']].map(([label,key])=>zpNotificationToggle(label,key)).join('')}${!isApprovedHost()?zpNotificationToggle(window.ZIMI_LIVE_STREAMING_ENABLED?'Following creators going live':'Following creators coming online','liveAlerts'):''}${isApprovedHost()&&cap.earningsAlerts===true?zpNotificationToggle('Creator earning inspiration','earningsAlerts'):''}${zpQuietHours()}${zpSaveButton()}${available?'':blocked?'<p class="zp-note">Notifications are turned off for BinzoLive on this phone. Your updates are still in the notification inbox.</p><button class="zp-secondary" onclick="zpEnablePush()">Turn on notifications</button>':'<p class="zp-note">Push notifications are not available on this device yet. Your updates are available in the notification inbox.</p>'}<button class="zp-secondary" onclick="ZimiCallAlerts.prompt(\'settings\')">Calls when the app is closed</button><button class="zp-secondary" onclick="zpGo(\'notifications\')">Open notifications</button>`}
-const zpTitles={account:'Account',payments:'Payments','privacy-menu':'Privacy & Terms',general:'General',creator:'Creator tools',about:'About',identity:'Your BinzoLive ID',language:'Language & Region',notifications:'Notification preferences',security:'Phone & Email Security',privacy:'Privacy & Blocked Users',gifts:'Gift History',earnings:'Your Earnings',help:'Help Center',guidelines:'Community Guidelines',logout:'Log Out',deactivate:'Deactivate account?'};
+const zpTitles={account:'Account',payments:'Payments','privacy-menu':'Privacy & Terms','privacy-policy':'Privacy Policy',general:'General',creator:'Creator tools',about:'About',identity:'Your BinzoLive ID',language:'Language & Region',notifications:'Notification preferences',security:'Phone & Email Security',privacy:'Privacy & Blocked Users',gifts:'Gift History',earnings:'Your Earnings',help:'Help Center',guidelines:'Community Guidelines',logout:'Log Out',deactivate:'Deactivate account?'};
 function zpDetailTitle(kind=ZProfile.dialog){return zpTitles[kind]||'Your settings'}
 function zpDetailTop(){if(window.zimiScrollTo)window.zimiScrollTo(0);else{const root=document.getElementById('scroll-root');if(root)root.scrollTop=0}}
 function zpOpen(kind){
@@ -23324,6 +23385,7 @@ function zpSaveButton(action='zpSave()'){return `<button class="zp-save" onclick
 function zpDialogContent(kind){
   const d=ZProfile.data,p=d?.profile||{},draft=ZProfile.draft,cap=d?.capabilities||{};
   if(['account','payments','privacy-menu','general','creator'].includes(kind))return zpMenuRows(kind);
+  if(kind==='privacy-policy')return ZimiPrivacy.render();
   if(kind==='about')return `<div class="zp-about"><img src="${BRAND_LOGO}" alt="BinzoLive" width="110"><h3>BinzoLive</h3><p>Video and voice calls.</p><span>Version ${esc(window.ZIMI_APP_VERSION||'1.0.0')}</span></div>`;
   if(['language','notifications','privacy','security'].includes(kind)&&(ZProfile.dialogLoading||!d))return ZProfile.error||ContentLoading.profileSettings.error?`<div class="zh-error" role="alert">${esc(ZProfile.error||ContentLoading.profileSettings.error)}<button onclick="zpLoad()">Retry</button></div>`:contentSkeleton('rows','Loading account settings',3);
   if(kind==='identity'){
@@ -23407,7 +23469,7 @@ function zpTheme(){if(window.ZimiThemes){window.ZimiThemes.apply();return}const 
 window.ZimiProfile={render:zpScreen,theme:zpTheme};
 window.ZimiHome.views.profile=zpScreen;window.ZimiHome.views.settings=zpScreen;window.ZimiHome.views['settings-detail']=zpDetailScreen;
 const zpPreviousAfterRender=window.ZimiHome.afterRender;
-window.ZimiHome.afterRender=()=>{zpPreviousAfterRender();profileLocationPaint();if(zpActive()&&!ZProfile.requested&&!DEMO){ZProfile.requested=true;queueMicrotask(zpLoad)}};
+window.ZimiHome.afterRender=()=>{zpPreviousAfterRender();profileLocationPaint();if(zpActive()&&ZProfile.dialog!=='privacy-policy'&&!ZProfile.requested&&!DEMO){ZProfile.requested=true;queueMicrotask(zpLoad)}};
 document.addEventListener('aurora:navigate',()=>{if(S.v!=='settings-detail')zpClose()});
 matchMedia('(prefers-color-scheme: light)').addEventListener?.('change',()=>{zpTheme()});
 Native.on('data.profileSettings',data=>{zpApply(data);if(['profile','settings'].includes(S.v))r();if(ZProfile.dialog&&ZProfile.dialogLoading&&!ZProfile.saving&&!ZProfile.privacyBusy){ZProfile.dialogLoading=false;ZProfile.draft=zpDraft(data);zpPaintDialog()}else if(S.v==='settings-detail'&&!ZProfile.saving&&!ZProfile.privacyBusy&&!['language','privacy'].includes(ZProfile.dialog))zpPaintDialog()});
@@ -23429,6 +23491,32 @@ Native.on('profile.account',d=>{if(ZProfile.data?.profile.id!==d.user?.id)return
 Native.on('profile.saved',d=>{if(!d.onboarding&&d.account){if(ZProfile.data)Object.assign(ZProfile.data.profile,{name:d.account.user.name,bio:d.account.user.about,city:d.account.user.city,country:d.account.user.country||'',languages:d.account.user.languages||[]});if(['profile','settings'].includes(S.v))r();else if(S.v==='settings-detail'&&!['language','privacy','notifications'].includes(ZProfile.dialog))zpPaintDialog()}});
 window.addEventListener('zimi:host-access',()=>{if(!isApprovedHost()&&['earnings','creator'].includes(ZProfile.dialog)){if(S.v==='settings-detail')zpBack();else zpClose()}if(['profile','settings'].includes(S.v))r()});
 if(DEMO){ZProfile.data={profile:{id:'demo-aditi-rao',name:'Aditi Rao',bio:'Old Hindi songs, long walks and longer conversations.',city:'Pune, Maharashtra',languages:['Hindi','English','Marathi'],maskedPhone:'+91 •••••• 0010',isPhoneVerified:true},stats:{fans:12400,following:458,giftsSent:24,giftsReceived:149},standing:{level:7,crown:true},preferences:{pushNotifications:true,matchCategory:'Music',appearance:'dark'},privacy:{discoverable:true,showActivity:true,allowRequests:true},categories:['Music','Talk','Gaming','Dance','Comedy','Fitness','Astrology'],capabilities:{pushNotifications:false,nativePushRegistered:false,nativePushStatus:'unavailable',liveAlerts:false,interfaceLanguages:['en'],currency:'INR'}};ZProfile.wallet={earningsPaise:184250,reservedPaise:0};ZProfile.requested=true;Object.assign(me,{n:'Aditi Rao',c:'Pune, Maharashtra',about:ZProfile.data.profile.bio});S.editName=me.n;S.editCity=me.c;S.editAbout=me.about;S.avatarData=OB_MEDIA[0]}
+
+/* Bundled plain-text policy: readable before sign-in and without a network. */
+window.ZimiPrivacy = (() => {
+  const policy = {"title":"Privacy Policy","lastUpdated":"14 December 2026","description":"How BinzoLive collects, uses and shares information, and the choices available to you.","canonicalUrl":"https://binzolive.com/privacy-policy","introduction":["BinzoLive is operated by Maxforce Services Pvt Ltd. In this Privacy Policy, \"we\", \"us\" and \"our\" refer to Maxforce Services Pvt Ltd.","This Privacy Policy explains how information is handled when you use the BinzoLive app, website, host application forms and agency portal. BinzoLive provides social profiles, messaging, private voice and video calls, virtual gifts and creator services for adults aged 18 and over.","The information processed depends on the features you use and whether you are a member, host, agency representative or website visitor. This policy describes those practices and how to contact us about your information."],"sections":[{"id":"information","title":"1. Information we collect","subsections":[{"title":"Account and profile information","paragraphs":["We collect information you provide when creating or managing your account, including your mobile number, verification status, name, email address, gender and confirmation that you are at least 18. You may also provide profile photos, a biography, languages, interests, city and country. We keep account settings, account identifiers, host approval and agency membership information."]},{"title":"Messages, content and activity","paragraphs":["We store messages, photos, voice messages, posts, comments and other content you send or upload, together with information such as sender, recipient, timestamps and delivery or read status. We also process follows, likes, blocks, gifts and other interactions to provide the social features you use."]},{"title":"Payments and creator verification","paragraphs":["We process purchase and payment references, Coin and Diamond balances, gifts, earnings, refunds, withdrawals and related transaction records. Hosts and agency representatives who request payouts may need to provide their legal name, PAN, UPI ID or bank account number and IFSC, along with verification results. We use these details to verify payout eligibility, process payments and address fraud or disputes. Payment providers process payment credentials through their own payment flows; do not send passwords, card security codes or UPI PINs to BinzoLive support."]},{"title":"Support and host applications","paragraphs":["When you contact support, we receive your account information, request category, subject, messages and any details you choose to share. Website host applications collect your name, mobile number, email, city, age confirmation and application details so staff can respond and assess your enquiry."]},{"title":"Device, connection and usage information","paragraphs":["We process IP addresses, browser or app information, platform and app version, notification tokens, installation identifiers, login events, error reports and interaction timestamps. We also use hashed installation or notification identifiers to identify related accounts during financial-risk reviews. Campaign and referral information may be linked to downloads, app installation or registration to understand how people find BinzoLive."]}]},{"id":"permissions","title":"2. Camera, microphone, photos and location","bullets":["Camera: used when you take a photo, participate in a video or verification call, or use camera effects.","Microphone: used for voice and video calls and when you record a voice message. Voice messages are uploaded and stored so the recipient can play them.","Photos and media: the photos or other supported media you choose are uploaded when you send or publish them. Saving a chat photo writes that selected photo to your device.","Location: if you choose to share your location and grant permission, the app resolves a foreground device location to your city and country. BinzoLive receives and stores those city/country values, rather than the device coordinates, for display on your profile and in chats. Location resolution may involve your device's location/geocoding services. You can instead enter a location manually.","Notifications: if enabled, we register a notification token to deliver calls, messages and other updates. Notification previews may be visible on your lock screen depending on your device settings."],"paragraphs":["You can manage device permissions in your operating system settings. Refusing a permission can prevent the related feature from working. Withdrawing location permission stops future device location access; it does not automatically remove a city or country already saved to your profile."]},{"id":"calls-effects","title":"3. Private calls and camera effects","paragraphs":["Private calls transmit live audio and, for video calls, camera images to the other participant using WebRTC. Connection services and relay providers process network information to establish and carry the call. We retain call participants, time, duration, status and billing information. Host verification also involves staff review and verification/connection records.","The current private-call feature does not provide a server-side call recording or transcript. This does not apply to voice messages, photos or other content that you deliberately upload. Other participants may capture what you share using their own tools or devices, so share carefully.","Facebetter beauty effects process camera frames on your device in the current integration. The processed image is transmitted to the other participant when used in a video call. Effects licensing and resource delivery may exchange technical information with Facebetter/PixPark and our servers; on-device effects do not mean the SDK has no network activity."]},{"id":"purposes","title":"4. How we use information","bullets":["Create and authenticate accounts, maintain sessions and deliver requested app features.","Display profiles and content, connect participants and provide messages, calls and notifications.","Process purchases, virtual gifts, creator earnings, verification, withdrawals, refunds and accounting.","Support host applications and agency relationships, and respond to help or privacy requests.","Personalize discovery and recommendations using your preferences, follows and activity.","Detect abuse, filter certain prohibited chat text, investigate reports and payment disputes, and protect accounts and the service.","Diagnose errors, improve performance, measure acquisition and advertising activity, and maintain service security.","Meet applicable legal obligations and respond to valid legal requests."],"paragraphs":["Where a legal basis is required, the basis depends on the activity: providing a service you request, complying with a legal obligation, pursuing legitimate interests such as security and service improvement, or your consent where required. Device permission alone is not a substitute for any additional consent required by law."]},{"id":"visibility-sharing","title":"5. Who can receive information","subsections":[{"title":"Other users and agencies","paragraphs":["Profile details, profile photos, published posts and interactions may be visible to other users according to the feature and your settings. Messages and call content are shared with their intended participants. If you publish your city and country, they can appear on profiles and in chats. A host's linked agency can access relevant host information, status, availability and earnings or commission reports. Blocking and discovery settings affect future access; they cannot recover copies that someone has already saved."]},{"title":"Service providers and authorized staff","paragraphs":["We use providers for hosting, storage, content delivery, SMS verification, payments, push notifications, call connections and effects. Current integrations include Message Central, PayPlus, Firebase Cloud Messaging and Facebetter/PixPark, as well as configured hosting/storage and call-relay services. They receive information needed for the services they perform. Certain payment routes pass your name, email or mobile number to the payment provider.","Authorized support, moderation, operations and finance staff may access information needed for their work. Stored messages and uploaded content are not represented as end-to-end encrypted. Payout identity and bank details are restricted and encrypted in the payout-verification system; authorized finance staff may access them for verification and payment handling."]},{"title":"Advertising, legal requests and business changes","paragraphs":["Website advertising and measurement services receive information as described in the next section. We may disclose relevant information when legally required or to address fraud, threats, abuse or disputes. If the service is involved in a merger, acquisition or transfer, information may be transferred with the service, subject to applicable law and any required notice."]}]},{"id":"website-tracking","title":"6. Website cookies and advertising measurement","paragraphs":["Our marketing website uses Google Tag Manager and Meta Pixel. These technologies can process page visits, browser/device information, IP addresses, identifiers and event information for analytics, advertising measurement and campaign attribution. Google Tag Manager loads the tags configured for the website. These providers may also process information under their own privacy policies.","We also use browser storage and an attribution cookie/token to associate campaign information with website visits, download activity and registrations. The agency portal uses session cookies for authentication. The dedicated Privacy Policy page does not load the marketing page's Google Tag Manager or Meta Pixel scripts.","You can manage or clear cookies and site storage in your browser and adjust advertising preferences through the relevant providers. Blocking storage or scripts may affect sign-in or other website features. This policy describes tracking; reading it does not itself give consent to optional advertising tracking."],"links":[{"label":"Google Privacy Policy","href":"https://policies.google.com/privacy"},{"label":"Meta Privacy Policy","href":"https://www.facebook.com/privacy/policy/"}]},{"id":"retention","title":"7. How long information is kept","paragraphs":["Retention depends on the type of information, the operation of your account, outstanding payments or disputes, security needs and applicable legal obligations. Account information, messages, uploaded content, support records and verification information do not all have the same automatic expiry. Deactivating an account does not erase these records.","Current automated retention settings generally schedule diagnostic events for removal after 30 days, login-audit records after 90 days, and website acquisition/download records after 400 days. Attribution tokens expire after 30 days. Database cleanup may take additional time. These periods do not automatically delete an account's separate registration, transaction or support history.","Financial and audit records may be retained where needed for accounting, security, legal compliance or disputes. Backups can retain information separately from active systems until their applicable retention or deletion process is completed. Contact us for information about retention that applies to your request."]},{"id":"deletion","title":"8. Account deactivation and deletion requests","paragraphs":["Settings offers account deactivation. Deactivation hides your account and ends active sessions but retains account data and can be reversed by signing in again. Uninstalling the app also does not delete your account.","To request permanent account deletion or deletion of personal information, contact Settings > Help & support and clearly state that you want permanent deletion. Include your account ID or registered contact information so we can identify the account. We may need to verify your identity and resolve pending transactions before completing the request. Never send an OTP, password or UPI PIN with a request.","Permanent deletion is handled separately from deactivation. Personal records and uploaded media can be removed through our account-deletion process; necessary accounting, transaction and security records may remain, with personal details removed where appropriate. We will explain any applicable retention or limitations when handling your request. Copies independently kept by recipients are outside our control."]},{"id":"choices-rights","title":"9. Your choices and privacy rights","paragraphs":["You can edit supported profile details, manage discovery and activity visibility, block accounts, adjust notification preferences and change device permissions. Use Help & support for information or changes that are not available directly in settings.","Depending on your location and applicable law, you may have rights to access, correct, delete or obtain a copy of your information, restrict or object to certain processing, and withdraw consent where processing relies on consent. These rights can be subject to verification and legal exceptions. You may also raise a concern with the appropriate data-protection authority. Contact us to make a request or ask about the rights available to you."]},{"id":"security-transfers","title":"10. Security and international processing","paragraphs":["We use safeguards such as HTTPS for app/server communication, authenticated access, role-based staff permissions and protections for sensitive payout information. No transmission or storage system can be guaranteed completely secure. Keep your device and login credentials secure and report suspected unauthorized access.","BinzoLive and its providers may process information in countries other than the country where you live. The applicable protections and transfer requirements depend on your location and the services involved. Contact us for information about providers or international processing relevant to your account."]},{"id":"children-safety","title":"11. Adults only and child safety","paragraphs":["BinzoLive is intended for people aged 18 and over. Do not create an account or submit a host application if you are under 18. An age confirmation is a declaration by the user and does not, on its own, verify their age.","BinzoLive prohibits child sexual abuse and exploitation, including child sexual abuse material, grooming, sexual extortion and trafficking. If you suspect an underage account or child-safety violation, contact Help & support or the privacy contact below with the relevant account ID and a description. Do not send or redistribute illegal material as an attachment.","Reports need to be investigated so appropriate action can be taken, including removing prohibited content or accounts and making reports to the relevant authorities where required by law. Parents or guardians can contact us about information relating to a child."]},{"id":"changes","title":"12. Changes to this policy","paragraphs":["We may update this policy when our features, data practices or legal requirements change. The date at the top identifies this version. The website carries the published policy, while the app includes the version bundled with its release. Where required, material changes will be brought to your attention and consent requested before a new use of information."]},{"id":"contact","title":"13. Contact about privacy","paragraphs":["Operator: Maxforce Services Pvt Ltd.","Contact address: Sector 63, Noida - 201301, India.","For privacy questions, concerns or requests, you can contact Maxforce Services Pvt Ltd. through the BinzoLive app under Settings > Help & support. State that your request concerns privacy or permanent account deletion, and provide enough account information for us to identify it securely."]}]};
+  const paragraphs = values => (values || []).map(value => `<p>${esc(value)}</p>`).join('');
+  const bullets = values => values?.length ? `<ul>${values.map(value => `<li>${esc(value)}</li>`).join('')}</ul>` : '';
+  const links = values => (values || []).map(link => `<p class="zp-policy-reference"><strong>${esc(link.label)}</strong><span class="zp-policy-address">${esc(link.href.replace(/^mailto:/i, ''))}</span></p>`).join('');
+  function render() {
+    return `<article class="zp-policy" aria-label="${esc(policy.title)}">
+      <p class="zp-policy-date">Last updated: ${esc(policy.lastUpdated)}</p>
+      ${paragraphs(policy.introduction)}
+      ${policy.sections.map((section, index) => `<section aria-labelledby="zp-policy-section-${index}">
+        <h2 id="zp-policy-section-${index}">${esc(section.title)}</h2>
+        ${paragraphs(section.paragraphs)}${bullets(section.bullets)}
+        ${(section.subsections || []).map(subsection => `<div class="zp-policy-subsection"><h3>${esc(subsection.title)}</h3>${paragraphs(subsection.paragraphs)}${bullets(subsection.bullets)}</div>`).join('')}
+        ${links(section.links)}
+      </section>`).join('')}
+      <p class="zp-policy-reference"><strong>Online version</strong><span class="zp-policy-address">${esc(policy.canonicalUrl)}</span></p>
+    </article>`;
+  }
+  function open() {
+    if (S.v === 'login' && S.auth?.busy) return;
+    zpOpen('privacy-policy');
+  }
+  return { open, render };
+})();
 
 /* Support conversations are separate from coin-based member/creator chats.
    Only server acknowledgments create persisted tickets or messages. */
@@ -23861,7 +23949,7 @@ if(DEMO){ZThemes.catalog={selectedThemeId:ZThemeOriginal.id,premium:{active:fals
 
 /* The inbox queries the server before paging. Read state changes only after an
    acknowledgment; personal and announcement audiences come from the API. */
-const ZNotices={q:'',category:'all',status:'all',audience:'all',period:'all',sort:'newest',page:1,limit:20,total:0,totalCount:0,hasMore:false,legacyCategory:false,loaded:false,sequence:0,requestId:0,selected:new Set(),pending:null,lastMutation:null,mutationError:'',message:'',timer:null,focus:null,detail:null,accountId:'',changed:false,filtersOpen:false,selecting:false,pendingTarget:null,postTarget:null,rowAction:null,actionSequence:Date.now(),actionError:null};
+const ZNotices={q:'',category:'all',status:'all',audience:'all',period:'all',sort:'newest',page:1,limit:20,total:0,totalCount:0,hasMore:false,paginationStopped:false,seen:new Set(),legacyCategory:false,loaded:false,sequence:0,requestId:0,selected:new Set(),pending:null,lastMutation:null,mutationError:'',message:'',timer:null,focus:null,detail:null,accountId:'',changed:false,filtersOpen:false,selecting:false,pendingTarget:null,postTarget:null,rowAction:null,actionSequence:Date.now(),actionError:null};
 function znAccepts(data){return data.requestId==null||data.requestId===ZNotices.requestId}
 function znBusy(){return !DEMO&&contentPending('notifications')}
 ZimiPullRefresh.register('notifications',{refresh:()=>znLoad(),busy:()=>znBusy()||ZNotices.pending});
@@ -23925,11 +24013,17 @@ function znReceive(data){
   const legacyCategory=ZNotices.category!=='all'&&data.filterCategory!==ZNotices.category;
   const items=legacyCategory?visible.filter(item=>znCategory(item)===ZNotices.category):visible;
   const hiddenUnread=hidden.filter(item=>item?.read!==true).length;
+  // A later page that brings no notification this query has not already
+  // received ends automatic paging, even if an older server reports more.
+  if(page===1)ZNotices.seen=new Set();
+  const fresh=received.filter(item=>item?.id&&!ZNotices.seen.has(item.id));
+  for(const item of fresh)ZNotices.seen.add(item.id);
+  const paginationStopped=page>1&&(ZNotices.paginationStopped||!fresh.length);
   const byId=new Map((page>1?Home.notifications:[]).map(item=>[item.id,item]));
   for(const item of items)if(item?.id)byId.set(item.id,item);
   Home.notifications=[...byId.values()];Home.unreadCount=Math.max(0,(Number(data.unreadCount)||0)-hiddenUnread);
-  const hasMore=typeof data.hasMore==='boolean'?data.hasMore:received.length>0&&(legacyCategory?page*(data.limit||ZNotices.limit):Home.notifications.length)<Number(data.total||0);
-  Object.assign(ZNotices,{page,legacyCategory,hasMore,total:legacyCategory?Home.notifications.length:Math.max(items.length,(Number(data.total??received.length)||0)-hidden.length),totalCount:Math.max(items.length,(Number(data.totalCount??data.total??received.length)||0)-hidden.length),loaded:true});
+  const hasMore=!paginationStopped&&(typeof data.hasMore==='boolean'?data.hasMore:received.length>0&&(legacyCategory?page*(data.limit||ZNotices.limit):Home.notifications.length)<Number(data.total||0));
+  Object.assign(ZNotices,{page,legacyCategory,hasMore,paginationStopped,total:legacyCategory?Home.notifications.length:Math.max(items.length,(Number(data.total??received.length)||0)-hidden.length),totalCount:Math.max(items.length,(Number(data.totalCount??data.total??received.length)||0)-hidden.length),loaded:true});
   Object.assign(ContentLoading.notifications,{loading:false,error:'',page});
   if(['notifications','home','explore','chats','profile','settings'].includes(S.v))r();
 }
@@ -23969,14 +24063,20 @@ function znAudience(item){return item.audience==='announcements'?'Announcements'
 function znDate(item){const date=new Date(item.createdAt);return Number.isNaN(date.getTime())?'Date unavailable':date.toLocaleString('en-IN',{day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'})}
 function znHeader(){return `<header class="zh-subheader zn-header zn-reference-header">${backButton("go('home')",{label:'Back to home'})}<h1>Notifications</h1></header>`}
 function znArtwork(value){if(typeof value!=='string'||!/^https:\/\/[^\s"'<>\\]+$/.test(value))return '';try{const url=new URL(value);return url.username||url.password?'':value}catch{return ''}}
+/* Reference rows read as sentences: the known person events use its wording, and
+   the stop is visual (.zn-stop) so the heading text stays the server's words. */
+function znCallKind(item){const kind=item.actions?.callKind||(/\bvoice\b/i.test(item.title||'')?'audio':/\bvideo\b/i.test(item.title||'')?'video':'');return kind==='audio'?'voice ':kind==='video'?'video ':''}
 function znActivity(item){
   const person=znPerson(item),actor=item.actor?.id===person?item.actor:null,name=actor?.name||'',title=String(item.title||'');
-  const category=znCategory(item),gift=category==='gifts'?item.gift:null;
-  let heading=name&&title.toLocaleLowerCase().startsWith(name.toLocaleLowerCase())?`<strong>${esc(title.slice(0,name.length))}</strong>${esc(title.slice(name.length))}`:name?`<strong>${esc(name)}</strong> · ${esc(title)}`:esc(title);
-  if(name&&gift)heading=`<strong>${esc(name)}</strong> sent you ${esc(gift.name)}${gift.quantity>1?' ×'+n(gift.quantity):''} · ${n(gift.coins)} coins`;
-  const icon={gifts:'gift',calls:'vid',follows:'user',payments:'coin',likes:'heart',comments:'chat',appUpdates:'broadcast'}[category]||'bell';
-  const avatar=znArtwork(actor?.avatarUrl),fallback=person?hi('person-fill',40):hi(icon,20);
-  return {heading,person,showBody:!name||(category==='gifts'&&!gift),avatar:`<span class="zn-avatar ${person?'zn-person-avatar':'zn-system-avatar'}" aria-hidden="true">${avatar?`<img src="${esc(avatar)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span hidden>${fallback}</span>`:fallback}</span>`};
+  const category=znCategory(item),gift=category==='gifts'?item.gift:null,who=`<strong>${esc(name)}</strong>`;
+  let heading=name&&title.toLocaleLowerCase().startsWith(name.toLocaleLowerCase())?`<strong>${esc(title.slice(0,name.length))}</strong>${esc(title.slice(name.length))}`:name?`${who} · ${esc(title)}`:esc(title);
+  if(name&&gift)heading=`${who} sent you ${esc(gift.name)}${gift.quantity>1?' ×'+n(gift.quantity):''} · ${n(gift.coins)} coins`;
+  else if(name&&item.event==='profile.followed')heading=`${who} started following you`;
+  else if(name&&item.event==='call.missed')heading=`${who} tried to ${znCallKind(item)}call you`;
+  else if(name&&item.event==='call.incoming')heading=`${who} ${znCallKind(item)}called you`;
+  const icon={gifts:'gift',calls:'vid',follows:'user',payments:'wallet-fill',likes:'heart',comments:'chat',appUpdates:'update-fill',earningsAlerts:'trophy'}[category]||'bell-fill';
+  const avatar=znArtwork(actor?.avatarUrl),fallback=person?hi('person-fill',44):hi(icon,20);
+  return {heading,stop:!/[.!?…]$/.test(heading.trim()),person,showBody:!name||(category==='gifts'&&!gift),avatar:`<span class="zn-avatar ${person?'zn-person-avatar':'zn-system-avatar'}" aria-hidden="true">${avatar?`<img src="${esc(avatar)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span hidden>${fallback}</span>`:fallback}</span>`};
 }
 function znCallBusy(){return !!S.bgCall||!!Home.preparingCall||!!S.answering||!!S.connecting||!!S.inc||znTargetBusy()}
 function znActionKind(item){
@@ -24035,23 +24135,24 @@ function znRow(item){
   return `<article class="zh-notification ${item.read?'':'unread'} ${selected?'zn-selected':''}" data-notification-id="${id}">
     ${ZNotices.selecting?`<label class="zn-checkbox"><input type="checkbox" aria-label="Select notification: ${esc(item.title)}" ${selected?'checked':''} ${disabled} onchange="znSelection(this.closest('[data-notification-id]').dataset.notificationId,this.checked)"></label>`:''}
     <button class="zn-notice-main" onclick="znOpenNotice(this.closest('[data-notification-id]').dataset.notificationId)" aria-label="${znPerson(item)?'Open profile':'Open notification'}: ${esc(item.title)}">
-      ${activity.avatar}<span class="zn-notice-content"><span class="zn-notice-copy"><h3>${activity.heading}</h3>${activity.showBody&&item.body?` <p>${esc(item.body)}</p>`:''} <span class="zn-notice-meta"><time datetime="${esc(item.createdAt||'')}" title="${esc(znDate(item))}">${esc(znRelative(item))}</time>${!item.read?'<span class="zn-unread-dot" aria-label="Unread"></span>':''}</span></span></span>${giftArt}
+      ${activity.avatar}<span class="zn-notice-content"><span class="zn-notice-copy"><h3${activity.stop?' class="zn-stop"':''}>${activity.heading}</h3>${activity.showBody&&item.body?` <p>${esc(item.body)}</p>`:''} <span class="zn-notice-meta"><time datetime="${esc(item.createdAt||'')}" title="${esc(znDate(item))}">${esc(znRelative(item))}</time></span></span></span>${giftArt}
     </button>${znRowAction(item)}${ZNotices.actionError?.id===item.id?`<p class="zn-row-error" role="alert">${esc(ZNotices.actionError.message)}</p>`:''}</article>`;
 }
-function znGroup(item){const timestamp=Date.parse(item.createdAt),now=Date.now(),today=new Date();today.setHours(0,0,0,0);const yesterday=new Date(today);yesterday.setDate(yesterday.getDate()-1);if(ZNotices.sort!=='oldest'&&!item.read&&timestamp>now-86400000&&timestamp<=now)return 'New';if(timestamp>=today.getTime())return 'Today';if(timestamp>=yesterday.getTime())return 'Yesterday';const week=new Date(today);week.setDate(week.getDate()-6);return timestamp>=week.getTime()?'This week':'Older'}
-function znGroupedRows(){const groups=new Map(),order=['New','Today','Yesterday','This week','Older'];for(const item of Home.notifications){const key=znGroup(item);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(item)}if(ZNotices.sort==='oldest')order.reverse();return order.filter(key=>groups.has(key)).map(key=>`<section class="zn-activity-group" aria-label="${key}"><h2>${key}</h2>${groups.get(key).map(znRow).join('')}</section>`).join('')}
+/* The reference keeps exactly three activity labels; everything before yesterday is Last Week. */
+function znGroup(item){const timestamp=Date.parse(item.createdAt),today=new Date();today.setHours(0,0,0,0);const yesterday=new Date(today);yesterday.setDate(yesterday.getDate()-1);if(timestamp>=today.getTime())return 'Today';if(timestamp>=yesterday.getTime())return 'Yesterday';return 'Last Week'}
+function znGroupedRows(){const groups=new Map(),order=['Today','Yesterday','Last Week'];for(const item of Home.notifications){const key=znGroup(item);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(item)}if(ZNotices.sort==='oldest')order.reverse();return order.filter(key=>groups.has(key)).map(key=>`<section class="zn-activity-group" aria-label="${key}"><h2>${key}</h2>${groups.get(key).map(znRow).join('')}</section>`).join('')}
 function znResults(){
   const state=ContentLoading.notifications,loading=znBusy(),more=state.page>1;
   if(loading&&!more)return contentSkeleton('rows','Loading notifications',4);
   if(state.error&&!more)return `<div class="zn-empty zn-load-error" role="alert"><span class="zn-empty-icon">${hi('bell',30)}</span><h3>Unable to load your updates</h3><p>${esc(state.error)}</p><button class="zn-primary" onclick="znLoad()">Retry</button></div>`;
   let list=znGroupedRows();
-  if(!list&&!loading)list=`<div class="zn-empty"><span class="zn-empty-icon">${hi(znFiltered()?'srch':'checks',32)}</span><h3>${ZNotices.hasMore?'No matching updates loaded yet':znFiltered()?'No matching notifications':"You're all caught up"}</h3><p>${ZNotices.hasMore?'Load more to check earlier updates.':znFiltered()?'Try another search or adjust your filters to find an update.':'New personal updates and community announcements will appear here.'}</p>${znFiltered()&&!ZNotices.hasMore?'<button class="zn-primary" onclick="znResetFilters()">Reset filters</button>':''}</div>`;
+  if(!list&&!loading)list=`<div class="zn-empty"><span class="zn-empty-icon">${hi(znFiltered()?'srch':'checks',32)}</span><h3>${ZNotices.hasMore?'No matching updates loaded yet':znFiltered()?'No matching notifications':"You're all caught up"}</h3><p>${ZNotices.hasMore?'Earlier updates load as you scroll.':znFiltered()?'Try another search or adjust your filters to find an update.':'New personal updates and community announcements will appear here.'}</p>${znFiltered()&&!ZNotices.hasMore?'<button class="zn-primary" onclick="znResetFilters()">Reset filters</button>':''}</div>`;
   if(loading&&more)list+=contentSkeleton('rows','Loading more notifications',2);
   else if(state.error&&more)list+=`<div class="zn-inline-error" role="alert"><p>${esc(state.error)}</p><button onclick="znLoad(true)">Retry loading more</button></div>`;
-  else if(ZNotices.hasMore)list+=`<button class="zn-load-more" onclick="znLoad(true)" ${ZNotices.pending?'disabled':''}>Load more notifications ${hi('arrow',16)}</button>`;
+  else if(ZNotices.hasMore)list+='<div id="zn-next" class="zn-next" aria-hidden="true"></div>';
   return list;
 }
-function znPaintResults(){const results=document.getElementById('zn-results');if(results)results.innerHTML=znResults();const bulk=document.getElementById('zn-bulk');if(bulk)bulk.innerHTML=znBulk()}
+function znPaintResults(){const results=document.getElementById('zn-results');if(results)results.innerHTML=znResults();const bulk=document.getElementById('zn-bulk');if(bulk)bulk.innerHTML=znBulk();ZnInfinite.attach()}
 function znBulk(){if(!ZNotices.selected.size)return '';const disabled=ZNotices.pending?'disabled':'';return `<div class="zn-selection" role="group" aria-label="Selected notifications"><strong>${ZNotices.selected.size} selected</strong><button onclick="znUpdate(true,[...ZNotices.selected])" ${disabled}>Mark selected read</button><button onclick="znUpdate(false,[...ZNotices.selected])" ${disabled}>Mark selected unread</button><button class="zn-selection-clear" aria-label="Clear selection" title="Clear selection" onclick="znClearSelection()" ${disabled}>${hi('close',18)}</button></div>`}
 function znCaptureFocus(){const active=document.activeElement;if(!active?.closest('.zn-page'))return;ZNotices.focus={id:active.id,aria:active.getAttribute('aria-label'),start:active.selectionStart,end:active.selectionEnd}}
 function znAfterRender(){
@@ -24114,11 +24215,42 @@ function znPaintDetailStatus(){
   toggle.textContent=label;toggle.setAttribute('aria-label',`${label}: ${item.title}`);toggle.disabled=!!pending;
 }
 function znCloseDetail(){const dialog=document.getElementById('zn-detail');if(dialog){dialog.close();dialog.remove()}ZNotices.detail=null}
-function znReset(){clearTimeout(ZNotices.timer);znCloseDetail();Object.assign(ZNotices,{q:'',category:'all',status:'all',audience:'all',period:'all',sort:'newest',page:1,total:0,totalCount:0,hasMore:false,legacyCategory:false,loaded:false,requestId:++ZNotices.sequence,selected:new Set(),pending:null,lastMutation:null,mutationError:'',message:'',timer:null,focus:null,changed:false,accountId:'',filtersOpen:false,selecting:false,pendingTarget:null,postTarget:null,rowAction:null,actionError:null});Home.notifications=[];Home.unreadCount=0}
+function znReset(){clearTimeout(ZNotices.timer);znCloseDetail();ZnInfinite.reset();Object.assign(ZNotices,{q:'',category:'all',status:'all',audience:'all',period:'all',sort:'newest',page:1,total:0,totalCount:0,hasMore:false,paginationStopped:false,seen:new Set(),legacyCategory:false,loaded:false,requestId:++ZNotices.sequence,selected:new Set(),pending:null,lastMutation:null,mutationError:'',message:'',timer:null,focus:null,changed:false,accountId:'',filtersOpen:false,selecting:false,pendingTarget:null,postTarget:null,rowAction:null,actionError:null});Home.notifications=[];Home.unreadCount=0}
+/* Scrolling near the end of the inbox loads the next page, like Home, Search
+   and Chats: one request at a time, an explicit Retry after a failed page, and
+   nothing while hidden, offline, saving, searching or after the last page. */
+const ZnInfinite=(()=>{
+  const margin=240;let root=null,target=null,observer=null,frame=0,generation=0,foreground=true;
+  const scope=()=>S.v==='notifications'&&(DEMO||S.loggedIn);
+  const ready=()=>scope()&&foreground&&!document.hidden&&!window.ZimiOffline?.isOffline()&&ZNotices.loaded&&ZNotices.hasMore&&!ZNotices.paginationStopped&&ZNotices.page<10000&&!znBusy()&&!ZNotices.pending&&!ZNotices.timer&&!ContentLoading.notifications.error;
+  function check(){
+    frame=0;
+    if(!ready()||!root?.isConnected||!target?.isConnected||target!==document.getElementById('zn-next'))return;
+    const viewport=root.getBoundingClientRect(),footer=target.getBoundingClientRect();
+    if(root.clientHeight>0&&footer.top<=viewport.bottom+margin&&footer.bottom>=viewport.top)znLoad(true);
+  }
+  function schedule(){if(!frame)frame=requestAnimationFrame(check)}
+  function reset(){generation++;observer?.disconnect();observer=null;root?.removeEventListener('scroll',schedule);if(frame)cancelAnimationFrame(frame);frame=0;root=null;target=null}
+  function attach(){
+    const nextRoot=document.getElementById('scroll-root'),next=scope()&&foreground&&!document.hidden&&document.getElementById('zn-next');
+    if(!nextRoot||!next){reset();return}
+    if(root!==nextRoot||target!==next){
+      reset();root=nextRoot;target=next;const own=generation;
+      root.addEventListener('scroll',schedule,{passive:true});
+      if(typeof IntersectionObserver==='function'){observer=new IntersectionObserver(entries=>{if(own===generation&&entries.some(entry=>entry.target===target&&entry.isIntersecting))schedule()},{root,rootMargin:`0px 0px ${margin}px 0px`});observer.observe(target)}
+    }
+    schedule();
+  }
+  window.addEventListener('resize',schedule,{passive:true});document.addEventListener('visibilitychange',attach);document.addEventListener('aurora:navigate',attach);
+  window.addEventListener('pagehide',reset);window.addEventListener('pageshow',attach);
+  Native.on('app.background',()=>{foreground=false;reset()});Native.on('app.foreground',()=>{foreground=true;attach()});
+  Native.on('connection.status',schedule);Native.on('session.none',reset);Native.on('session.expired',reset);
+  return {attach,reset};
+})();
 window.ZimiNotifications={open:znOpen,load:znLoad,receive:znReceive,accepts:znAccepts,reset:znReset};
 ZimiHome.views.notifications=znView;
 const znPreviousAfterRender=ZimiHome.afterRender;
-ZimiHome.afterRender=()=>{znPreviousAfterRender();znAfterRender()};
+ZimiHome.afterRender=()=>{znPreviousAfterRender();znAfterRender();ZnInfinite.attach()};
 Native.on('notifications.saved',znSaved);Native.on('notifications.error',znError);
 function znTargetLabel(type){return {thread:'Open conversation',call:'View call',post:'View post',creator:'View creator',host:'Open call studio',appUpdate:'Check for updates'}[type]||'Open notification'}
 function znRequestTarget(item){

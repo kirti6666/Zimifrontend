@@ -12,7 +12,9 @@ const Home = {
   checkout: null, checkoutBusy: false, packId: '', notifyLoading: false
 };
 const homeIcons = {
-  'person-fill':'<circle cx="12" cy="8.5" r="4.5"/><path d="M3.5 23c0-6 3.8-8.5 8.5-8.5s8.5 2.5 8.5 8.5z"/>',
+  // Default profile: the shoulders run past the bottom so the round avatar
+  // clips them into its edge, never a flat-cut bust.
+  'person-fill':'<circle cx="12" cy="9.5" r="4.75"/><path d="M3 25c0-5.5 4-8.5 9-8.5s9 3 9 8.5z"/>',
   signal:'<path d="M4 20v-3"/><path d="M9 20v-7"/><path d="M14 20V9"/><path d="M19 20V4"/>',
   tune:'<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
   pause:'<path d="M8 5v14M16 5v14"/>',
@@ -33,7 +35,11 @@ const homeIcons = {
   pulse:'<circle cx="12" cy="12" r="9"/><path d="M16 17a6 6 0 1 1 2-5c0 4-5 4-5 1V9m0 0a3 3 0 1 0 0 5"/>',
   broadcast:'<rect x="2" y="5" width="14" height="15" rx="2"/><path d="m16 10 6-4v13l-6-4M9 8v9M5 12.5h8"/>',
   trophy:'<path fill="currentColor" d="M7 3.5h10V9a5 5 0 0 1-10 0z"/><path d="M7 5.5H4.5V7a3 3 0 0 0 3 3M17 5.5h2.5V7a3 3 0 0 1-3 3M12 14v4.5M8.5 20.5h7"/>',
-  crown:'<path fill="currentColor" stroke="none" d="M3.2 7.4a1 1 0 0 1 1.5-.9l3.8 2.7 2.6-5a1 1 0 0 1 1.8 0l2.6 5 3.8-2.7a1 1 0 0 1 1.5.9l-1.3 9.1h-15zM5 18h14v2H5z"/>'
+  crown:'<path fill="currentColor" stroke="none" d="M3.2 7.4a1 1 0 0 1 1.5-.9l3.8 2.7 2.6-5a1 1 0 0 1 1.8 0l2.6 5 3.8-2.7a1 1 0 0 1 1.5.9l-1.3 9.1h-15zM5 18h14v2H5z"/>',
+  // Solid glyphs for the Notifications reference's system rows.
+  'wallet-fill':'<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M5.5 6h13A2.5 2.5 0 0 1 21 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-9A2.5 2.5 0 0 1 5.5 6Zm11 4.5a2.5 2.5 0 0 0 0 5H21v-5z"/><path fill="currentColor" stroke="none" d="M6.5 3.5h9A1.5 1.5 0 0 1 17 5H5a1.5 1.5 0 0 1 1.5-1.5Z"/><circle fill="currentColor" stroke="none" cx="16.75" cy="13" r="1.1"/>',
+  'bell-fill':'<path fill="currentColor" stroke="none" d="M12 2.8a6.2 6.2 0 0 0-6.2 6.2v3.2c0 .6-.2 1.2-.6 1.6l-1.1 1.4A1 1 0 0 0 4.9 17h14.2a1 1 0 0 0 .8-1.6l-1.1-1.4c-.4-.4-.6-1-.6-1.6V9A6.2 6.2 0 0 0 12 2.8Zm-2.8 15.7a2.9 2.9 0 0 0 5.6 0z"/>',
+  'update-fill':'<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19Zm-1 4.75v5.6l-2.2-2.2-1.4 1.4 4.6 4.6 4.6-4.6-1.4-1.4-2.2 2.2v-5.6z"/>'
 };
 function hi(name,size=20){if(['coin','rings'].includes(name))return coinIcon(size);return `<svg class="zi-icon" data-icon="${name}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${homeIcons[name]||P[name]||P.star}</svg>`}
 function homeCompact(value){const x=Math.max(0,Number(value)||0);return x>=1000?(x/1000).toFixed(x>=10000?0:1).replace(/\.0$/,'')+'k':n(x)}

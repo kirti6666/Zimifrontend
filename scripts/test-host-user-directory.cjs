@@ -122,7 +122,8 @@ const feed=(hosts=creators.slice(0,5),page=1,total=hosts.length,limit=20)=>({hos
   assert.deepEqual(await page.locator('.zh-user-row').evaluateAll(rows=>rows.map(row=>row.dataset.profileRole)),['user','host'],'One list keeps both profile roles');
   assert.equal(await page.locator('.zh-user-identity strong').first().innerText(),'Riya <img src=x onerror=alert(1)>');
   assert.equal(await page.locator('.zh-user-identity img').count(),0,'Names remain escaped text');
-  assert.deepEqual(await page.locator('.zh-user-identity small').allTextContents(),mixed.map(profile=>'ID '+profile.id+' · '+(profile.online?'Online':'Offline')));
+  assert.equal(await page.locator('.zh-user-identity small').count(),0,'Rows show no account ID or Online/Offline tag');
+  assert.deepEqual(await page.locator('.zh-user-person').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-description'))),mixed.map(profile=>profile.online?'Online':'Offline'),'Presence remains in each row\'s accessible description');
   assert.equal(await page.locator('.zh-user-actions,[aria-label^="Chat with"],[aria-label^="Voice call"],[aria-label^="Video call"]').count(),0,'Rows contain profile navigation only');
   for(const width of [320,390,600]){
    await page.setViewportSize({width,height:844});

@@ -196,10 +196,11 @@ test('an interrupted first native frame cannot replay through the web fallback',
   assert.equal(h.posts.length, 1, 'A queued stale first-frame event cannot restart the lifecycle');
 });
 
-test('cold files download, and slow or failed downloads hand playback back to the page', async () => {
+test('cold chat files download, and slow or failed downloads hand playback back to the page', async () => {
+  const chat = { context: 'chat' };
   const h = harness();
   h.playback.catalog(catalog());
-  h.playback.handle(playMessage('gift-cold'));
+  h.playback.handle(playMessage('gift-cold', chat));
   assert.equal(h.ensures.length, 1);
   assert.equal(h.ensures[0].hash, sha('b'));
   assert.equal(h.shows.length, 0, 'Nothing is shown before the verified file exists');
@@ -207,27 +208,66 @@ test('cold files download, and slow or failed downloads hand playback back to th
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(h.shows.at(-1).playId, 'gift-cold');
 
-  h.playback.handle(playMessage('gift-slow', { mediaUrl: media }));
+  h.playback.handle(playMessage('gift-slow', { ...chat, mediaUrl: media }));
   // The standard file is cached now; force a cold path with another catalog copy.
   const h2 = harness();
   h2.playback.catalog(catalog());
-  h2.playback.handle(playMessage('gift-timeout'));
+  h2.playback.handle(playMessage('gift-timeout', chat));
   h2.fire(8000);
   assert.deepEqual(h2.posts.at(-1).data, { playId: 'gift-timeout', type: 'error', code: 'download-timeout', started: false });
   assert.equal(h2.diagnostics.length, 0, 'A slow network is not reported as an app error');
   h2.ensures[0].resolve('/cache/gift-vap/b.mp4');
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(h2.shows.filter(Boolean).length, 0, 'A download finishing after the fallback does not start a second animation');
-  h2.playback.handle(playMessage('gift-failed'));
+  h2.playback.handle(playMessage('gift-failed', chat));
   assert.equal(h2.shows.at(-1).playId, 'gift-failed', 'The finished download serves the next gift from the cache');
 
   const h3 = harness();
   h3.playback.catalog(catalog());
-  h3.playback.handle(playMessage('gift-broken'));
+  h3.playback.handle(playMessage('gift-broken', chat));
   h3.ensures[0].reject(Object.assign(new Error('checksum'), { code: 'GIFT_ASSET_CHECKSUM' }));
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(h3.posts.at(-1).data, { playId: 'gift-broken', type: 'error', code: 'download-failed', started: false });
   assert.deepEqual(plain(h3.diagnostics), [{ category: 'media', severity: 'warning', code: 'GIFT_VAP_DOWNLOAD_FAILED', action: 'gift.play' }]);
+});
+
+test('a cold call gift fetches its smallest size, waits longer and plays any size already on disk', async () => {
+  const h = harness();
+  h.playback.catalog(catalog());
+  h.playback.handle(playMessage('call-cold'));
+  assert.equal(h.ensures.length, 1);
+  assert.equal(h.ensures[0].hash, sha('c'), 'A cold call gift downloads the low size, about half the standard bytes');
+  h.fire(8000);
+  assert.equal(h.posts.length, 0, 'A call gift does not give up after the chat wait');
+  h.fire(30000);
+  assert.deepEqual(h.posts.at(-1).data, { playId: 'call-cold', type: 'error', code: 'download-timeout', started: false });
+  assert.equal(h.diagnostics.length, 0, 'A slow call connection is not reported as an app error');
+  h.ensures[0].resolve('/cache/gift-vap/c.mp4'); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.shows.filter(Boolean).length, 0, 'A late download does not start an animation after the page stopped waiting');
+  h.playback.handle(playMessage('call-again'));
+  assert.equal(h.shows.at(-1).sha256, sha('c'), 'The next send in the call plays the downloaded size at once');
+  assert.equal(h.ensures.length, 1);
+
+  const warm = harness({ cached: [[sha('b'), '/cache/b.mp4'], [sha('c'), '/cache/c.mp4']] });
+  warm.playback.catalog(catalog());
+  warm.playback.handle(playMessage('call-warm'));
+  assert.equal(warm.shows.at(-1).sha256, sha('b'), 'A cached device size keeps its full quality');
+
+  const selected = harness();
+  selected.playback.catalog(catalog());
+  selected.playback.event({ type: 'call.connected', data: { callId: 'call-1' } });
+  selected.playback.handle({ type: 'gift.preload', data: { mediaUrl: media } });
+  assert.equal(selected.ensures.at(-1).hash, sha('c'), 'Choosing a gift during a call warms the size the call will play');
+  selected.playback.handle(playMessage('call-selected'));
+  assert.equal(selected.ensures.length, 1, 'The committed call gift joins the selected download');
+  assert.deepEqual(selected.cancelled, []);
+  selected.ensures[0].resolve('/cache/c.mp4'); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(selected.shows.at(-1).playId, 'call-selected');
+
+  const chat = harness();
+  chat.playback.catalog(catalog());
+  chat.playback.handle(playMessage('chat-cold', { context: 'chat' }));
+  assert.equal(chat.ensures[0].hash, sha('b'), 'Chat gifts keep the device size');
 });
 
 test('only catalog animations play; stop, layout and stale events are scoped to one play', () => {
@@ -336,8 +376,8 @@ test('selection keeps one speculative transfer and a committed gift supersedes i
   assert.equal(h.ensures.length, 2, 'The old cancellation callback cannot clear the newer selection');
   h.playback.handle(playMessage('commit'));
   assert.deepEqual(h.cancelled, [sha('b'), sha('d')], 'The committed gift replaces a different selected download');
-  assert.equal(h.ensures.at(-1).hash, sha('b'));
-  h.ensures.at(-1).resolve('/cache/b.mp4'); await tick();
+  assert.equal(h.ensures.at(-1).hash, sha('c'), 'A cold committed call gift fetches its smallest size');
+  h.ensures.at(-1).resolve('/cache/c.mp4'); await tick();
   assert.equal(h.shows.at(-1).playId, 'commit');
 });
 

@@ -77,6 +77,9 @@ async function requestAfter(page, type, action) {
   return last(page, type);
 }
 const loadAfter = (page, action) => requestAfter(page, 'notifications.load', action);
+const loads = async page => (await sent(page, 'notifications.load')).length;
+const scrollToEnd = page => page.locator('#scroll-root').evaluate(el => el.scrollTo(0, el.scrollHeight));
+const noticeId = number => `507f1f77bcf86cd799${String(number).padStart(6, '0')}`;
 
 async function result(page, request, items = notices, extra = {}) {
   const data = { items, total: items.length, totalCount: items.length, unreadCount: items.filter(item => !item.read).length, page: request.page || 1, limit: 20, requestId: request.requestId, ...extra };
@@ -206,24 +209,32 @@ async function filters(page, initial) {
 }
 
 async function pagination(page) {
+  // Page in the production layout: the test-only legacy filter panel stays closed.
+  if (await search(page).isVisible()) await toggleLegacyFilters(page);
   let request = await loadAfter(page, () => pullToRefresh(page));
-  await result(page, request, notices, { total: 5, totalCount: 5 });
-  request = await loadAfter(page, () => button(page, 'Load more notifications').click());
-  assert.equal(request.page, 2);
+  // A short page leaves the end of the list on screen, so the next page loads by itself.
+  request = await loadAfter(page, () => result(page, request, notices, { total: 5, totalCount: 5 }));
+  assert.equal(request.page, 2, 'The end of a short inbox loads the next page without any button');
+  assert.equal(await button(page, 'Load more notifications').count(), 0, 'There is no Load more button');
   assert.equal(await rows(page).count(), 3, 'Pagination keeps the existing notifications visible');
-  await result(page, request, [notices[2], moreNotice], { total: 5, totalCount: 5 });
+  assert.equal(await page.getByRole('status', { name: 'Loading more notifications', exact: true }).count(), 1, 'The next page shows a loading placeholder');
+  request = await loadAfter(page, () => result(page, request, [notices[2], moreNotice], { total: 5, totalCount: 5 }));
   assert.equal(await rows(page).count(), 4, 'Overlapping result pages are deduplicated by notification ID');
-  request = await loadAfter(page, () => button(page, 'Load more notifications').click());
   assert.equal(request.page, 3);
   await failLoad(page, request, 'The next updates could not be loaded.');
   assert.equal(await rows(page).count(), 4, 'A pagination failure preserves the loaded inbox');
   assert.match(await page.locator('.zn-page').innerText(), /The next updates could not be loaded/);
+  const failed = await loads(page);
+  await scrollToEnd(page); await page.waitForTimeout(200);
+  assert.equal(await loads(page), failed, 'A failed page waits for Retry instead of retrying on scroll');
   const retry = await loadAfter(page, () => button(page, 'Retry loading more').click());
   assert.equal(retry.page, 3, 'Retry requests the failed page, without skipping ahead');
   const finalNotice = { ...moreNotice, id: '507f1f77bcf86cd799439015', title: 'All your updates, together' };
   await result(page, retry, [finalNotice], { total: 5, totalCount: 5 });
   assert.equal(await rows(page).count(), 5);
-  assert.equal(await button(page, 'Load more notifications').count(), 0, 'Pagination stops at the server total');
+  await scrollToEnd(page); await page.waitForTimeout(200);
+  assert.equal(await loads(page), failed + 1, 'Pagination stops at the server total');
+  assert.equal(await page.locator('#zn-next').count(), 0, 'The last page removes the scroll trigger');
 
   request = await loadAfter(page, () => pullToRefresh(page));
   await failLoad(page, request, 'Notifications are temporarily unavailable.');
@@ -234,7 +245,38 @@ async function pagination(page) {
   await page.getByRole('heading', { name: "You're all caught up", exact: true }).waitFor();
   request = await loadAfter(page, () => pullToRefresh(page));
   await result(page, request);
-  console.log('PASS notifications: retained pagination, overlap deduplication, failed-page retry, initial failure/retry and true empty inbox');
+  console.log('PASS notifications: automatic next pages, retained pagination, overlap deduplication, failed-page retry, initial failure/retry and true empty inbox');
+}
+
+async function scrollPaging(page) {
+  const notice = number => ({ id: noticeId(number), title: `Inbox update ${number}`, body: 'A longer inbox loads more updates as you scroll.', read: true, createdAt: new Date(now - number * 600000).toISOString(), audience: 'personal' });
+  const first = Array.from({ length: 25 }, (_, index) => notice(100 + index)), second = Array.from({ length: 10 }, (_, index) => notice(200 + index));
+  let request = await loadAfter(page, () => pullToRefresh(page));
+  await result(page, request, first, { total: 35, totalCount: 35 });
+  const settled = await loads(page);
+  await page.waitForTimeout(200);
+  assert.equal(await loads(page), settled, 'A screenful of notifications waits for scrolling before loading more');
+  assert.equal(await page.locator('#zn-next').count(), 1);
+  request = await loadAfter(page, () => scrollToEnd(page));
+  assert.equal(request.page, 2, 'Scrolling near the end loads the next page automatically');
+  await page.locator('#scroll-root').evaluate(el => { el.scrollTo(0, 0); el.scrollTo(0, el.scrollHeight) }); await page.waitForTimeout(200);
+  assert.equal(await loads(page), settled + 1, 'Only one page request is in flight');
+  await result(page, request, second, { total: 35, totalCount: 35 });
+  assert.equal(await rows(page).count(), 35, 'The next page is appended below the loaded notifications');
+  assert.equal(await page.locator('#zn-next').count(), 0, 'The last page removes the scroll trigger');
+
+  request = await loadAfter(page, () => pullToRefresh(page));
+  await result(page, request, first, { total: 60, totalCount: 60, hasMore: true });
+  request = await loadAfter(page, () => scrollToEnd(page));
+  await result(page, request, first, { total: 60, totalCount: 60, hasMore: true });
+  const repeated = await loads(page);
+  await scrollToEnd(page); await page.waitForTimeout(200);
+  assert.equal(await loads(page), repeated, 'A page without new notifications stops automatic paging');
+  assert.equal(await page.locator('#zn-next').count(), 0);
+  await page.locator('#scroll-root').evaluate(el => el.scrollTo(0, 0));
+  request = await loadAfter(page, () => pullToRefresh(page));
+  await result(page, request);
+  console.log('PASS notifications: a long inbox loads its next page only near the end, one request at a time, and stops on a repeated page');
 }
 
 async function dateChips(page) {
@@ -252,6 +294,7 @@ async function dateChips(page) {
 }
 
 async function debounceAndRealtime(page) {
+  await showFilters(page);
   let request = await loadAfter(page, () => audience(page, 'For you').click());
   await result(page, request, [notices[0], notices[2]], { totalCount: 3, unreadCount: 2 });
   const previous = request;
@@ -551,10 +594,13 @@ async function activityCategories(page) {
   ];
   await page.route('https://inbox-fixtures.test/**', route => route.fulfill({contentType:'image/svg+xml',body:route.request().url().includes('avatar')?'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#9e7579"/><circle cx="32" cy="24" r="12" fill="#f5d7c6"/><ellipse cx="32" cy="60" rx="24" ry="22" fill="#403a52"/></svg>':'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><path d="M32 55V25m0 21L19 35m13 6 12-11" stroke="#80a865" stroke-width="4"/><circle cx="32" cy="20" r="14" fill="#dd5777"/><circle cx="32" cy="20" r="7" fill="#a83257"/></svg>'}));
   await result(page,request,activity,{filterCategory:'all',hasMore:false});
-  assert.deepEqual(await page.locator('.zn-activity-group>h2').allTextContents(),['New','Today','Yesterday','This week','Older']);
+  assert.deepEqual(await page.locator('.zn-activity-group>h2').allTextContents(),['Today','Yesterday','Last Week'],'Only the three reference activity labels are used');
+  const groupOf=item=>row(page,item).evaluate(el=>el.closest('.zn-activity-group').getAttribute('aria-label'));
+  assert.deepEqual([await groupOf(activity[1]),await groupOf(activity[2]),await groupOf(activity[3]),await groupOf(activity[4])],['Today','Yesterday','Last Week','Last Week'],'Unread items are not promoted to a separate group, and everything before yesterday is Last Week');
+  assert.equal(await page.locator('.zh-notification .zn-unread-dot, .zh-notification .zn-notice-meta>span').count(),0,'Unread notifications carry no pink mark');
   assert.match(await row(page,activity[0]).locator('h3').textContent(),/Asha sent you Rose ×2 · 50 coins/);
   assert.equal(await row(page,activity[0]).locator('h3 strong').textContent(),'Asha');
-  assert.match(await row(page,activity[2]).locator('h3').textContent(),/Asha · Missed call/);
+  assert.match(await row(page,activity[2]).locator('h3').textContent(),/^Asha tried to call you$/,'A missed call reads as a sentence; its kind is shown only when the server supplies it');
   assert.match(await row(page,activity[3]).locator('p').textContent(),/Star worth 25 coins/,'Older servers retain meaningful gift details');
   assert.equal(await row(page,activity[4]).locator('.zn-system-avatar').count(),1);
   await toggleLegacyFilters(page);
@@ -564,9 +610,9 @@ async function activityCategories(page) {
       await page.setViewportSize({width,height:844});await layout(page,`${mode} reference activity ${width}`);
       await page.locator('#scroll-root').evaluate(el=>el.scrollTop=0);
       await page.waitForFunction(()=>[...document.querySelectorAll('.zn-avatar img,.zn-gift-art img')].every(img=>img.complete&&img.naturalWidth>0));
-      const geometry=await page.evaluate(()=>{const heading=document.querySelector('.zn-header h1'),title=heading.getBoundingClientRect(),avatar=document.querySelector('.zn-avatar'),pill=document.querySelector('.zn-categories .on>span'),back=document.querySelector('.zn-header .zb-back'),copy=document.querySelector('.zn-notice-content h3'),time=document.querySelector('.zn-notice-content time');return {centered:Math.abs(title.x+title.width/2-innerWidth/2)<1,title:parseFloat(getComputedStyle(heading).fontSize),avatar:avatar.getBoundingClientRect().width,round:parseFloat(getComputedStyle(avatar).borderRadius)>=20,pill:parseFloat(getComputedStyle(pill).borderRadius),pillHeight:pill.getBoundingClientRect().height,copy:parseFloat(getComputedStyle(copy).fontSize),time:parseFloat(getComputedStyle(time).fontSize),inlineTime:getComputedStyle(time.parentElement).display==='inline',bareBack:parseFloat(getComputedStyle(back).borderWidth)===0,backTarget:back.getBoundingClientRect().width}});
-      assert.deepEqual(geometry,{centered:true,title:16,avatar:40,round:true,pill:8,pillHeight:30,copy:14,time:12,inlineTime:true,bareBack:true,backTarget:44});
-      assert.deepEqual(await page.evaluate(()=>{const title=document.querySelector('.zn-header h1').getBoundingClientRect(),pill=document.querySelector('.zn-categories button>span');return {headerCenter:Number((title.y+title.height/2).toFixed(1)),pillTop:pill.getBoundingClientRect().top,pillFont:parseFloat(getComputedStyle(pill).fontSize),groupTop:document.querySelector('.zn-activity-group>h2').getBoundingClientRect().top}}),{headerCenter:31.5,pillTop:61,pillFont:14,groupTop:108},'The compact rail moves up without moving the header title');
+      const geometry=await page.evaluate(()=>{const heading=document.querySelector('.zn-header h1'),title=heading.getBoundingClientRect(),avatar=document.querySelector('.zn-avatar'),pill=document.querySelector('.zn-categories .on>span'),back=document.querySelector('.zn-header .zb-back'),copy=document.querySelector('.zn-notice-content h3'),time=document.querySelector('.zn-notice-content time');return {centered:Math.abs(title.x+title.width/2-innerWidth/2)<1,title:parseFloat(getComputedStyle(heading).fontSize),avatar:avatar.getBoundingClientRect().width,round:parseFloat(getComputedStyle(avatar).borderRadius)>=20,pill:parseFloat(getComputedStyle(pill).borderRadius),pillHeight:pill.getBoundingClientRect().height,copy:parseFloat(getComputedStyle(copy).fontSize),time:parseFloat(getComputedStyle(time).fontSize),inlineTime:getComputedStyle(time.parentElement).display==='inline',bareBack:parseFloat(getComputedStyle(back).borderWidth)===0,backTarget:back.getBoundingClientRect().width,group:parseFloat(getComputedStyle(document.querySelector('.zn-activity-group>h2')).fontSize),row:document.querySelector('.zn-notice-main').getBoundingClientRect().height,gift:document.querySelector('.zn-gift-art').getBoundingClientRect().width,stop:getComputedStyle(document.querySelector('.zn-notice-content h3.zn-stop'),'::after').content,body:getComputedStyle(document.querySelector('.zn-notice-content p')).color===getComputedStyle(document.querySelector('.zn-notice-content h3')).color,systemIcon:getComputedStyle(document.querySelector('.zn-system-avatar')).color===getComputedStyle(document.querySelector('.zn-notice-content h3')).color}});
+      assert.deepEqual(geometry,{centered:true,title:16,avatar:44,round:true,pill:8,pillHeight:30,copy:14,time:12,inlineTime:true,bareBack:false,backTarget:44,group:16,row:60,gift:44,stop:'"."',body:true,systemIcon:true},'Reference rows: 44px avatars and gift tiles, 60px rows, 16px group headings, sentence stops, ink body copy and system icons; Back stays the shared bordered circle');
+      assert.deepEqual(await page.evaluate(()=>{const title=document.querySelector('.zn-header h1').getBoundingClientRect(),pill=document.querySelector('.zn-categories button>span');return {headerCenter:Number((title.y+title.height/2).toFixed(1)),pillTop:pill.getBoundingClientRect().top,pillFont:parseFloat(getComputedStyle(pill).fontSize),groupTop:document.querySelector('.zn-activity-group>h2').getBoundingClientRect().top}}),{headerCenter:31.5,pillTop:61,pillFont:14,groupTop:114},'The compact rail moves up without moving the header title');
       await page.screenshot({path:path.join(artifacts,`notifications-activity-${width}-${mode}.png`),fullPage:true});
     }
   }
@@ -575,31 +621,28 @@ async function activityCategories(page) {
   const unreadYesterday={...activity[2],id:'507f1f77bcf86cd799439067',read:false,createdAt:new Date(new Date(dates.yesterday).setHours(23,59,59)).toISOString()};
   const oldest=[...activity,unreadYesterday].sort((a,b)=>Date.parse(a.createdAt)-Date.parse(b.createdAt));
   await result(page,request,oldest,{filterCategory:'all',hasMore:false});
-  assert.equal(await page.getByRole('heading',{name:'New',exact:true}).count(),0,'Oldest first uses chronological date groups without promoting recent unread items');
+  assert.deepEqual(await page.locator('.zn-activity-group>h2').allTextContents(),['Last Week','Yesterday','Today'],'Oldest first uses the same three date groups in chronological order');
   assert.deepEqual(await rows(page).evaluateAll(elements=>elements.map(el=>el.dataset.notificationId)),oldest.map(item=>item.id),'Oldest sorting stays chronological across unread yesterday and read today');
   request=await loadAfter(page,()=>page.getByLabel('Sort notifications',{exact:true}).selectOption('newest'));await result(page,request,activity,{filterCategory:'all',hasMore:false});
   await toggleLegacyFilters(page);
   const category=name=>page.getByRole('group',{name:'Notification categories',exact:true}).getByRole('button',{name,exact:true});
   request=await loadAfter(page,()=>category('Gifts').click());assert.equal(request.category,'gifts');
   const stale=request;
-  await result(page,request,[activity[2]],{total:60,totalCount:60,hasMore:true});
+  const before=(await sent(page,'notifications.load')).length;
+  request=await loadAfter(page,()=>result(page,request,[activity[2]],{total:60,totalCount:60,hasMore:true}));
   assert.equal(await page.evaluate(()=>document.activeElement.id),'zn-category-gifts','Keyboard focus survives the category result render');
   assert.equal(await rows(page).count(),0);
-  assert.equal(await page.getByRole('heading',{name:'No matching updates loaded yet',exact:true}).isVisible(),true);
+  assert.equal(request.page,2);assert.equal(request.category,'gifts');assert.equal((await sent(page,'notifications.load')).length,before+1,'An unmatched older page checks the next one automatically, one bounded request at a time');
   assert.equal(await page.getByRole('heading',{name:'No matching notifications',exact:true}).count(),0,'An unchecked older page never implies a truly empty category');
-  const before=(await sent(page,'notifications.load')).length;
-  request=await loadAfter(page,()=>button(page,'Load more notifications').click());
-  assert.equal(request.page,2);assert.equal(request.category,'gifts');assert.equal((await sent(page,'notifications.load')).length,before+1,'One action performs one bounded page request');
-  await result(page,request,[activity[0]],{total:60,totalCount:60,hasMore:true});
-  assert.equal(await rows(page).count(),1);
+  assert.equal(await page.getByRole('status',{name:'Loading more notifications',exact:true}).count(),1,'The legacy scan shows its loading placeholder');
+  request=await loadAfter(page,()=>result(page,request,[activity[0]],{total:60,totalCount:60,hasMore:true}));
+  assert.equal(await rows(page).count(),1);assert.equal(request.page,3);
+  await result(page,request,[],{total:60,totalCount:60,hasMore:false});assert.equal(await rows(page).count(),1);assert.equal(await page.locator('#zn-next').count(),0);
   await showFilters(page);assert.match(await page.locator('.zn-summary').textContent(),/1 loaded/);assert.doesNotMatch(await page.locator('.zn-summary').textContent(),/60 matching/);
-  request=await loadAfter(page,()=>button(page,'Load more notifications').click());assert.equal(request.page,3);
-  await result(page,request,[],{total:60,totalCount:60,hasMore:false});assert.equal(await rows(page).count(),1);assert.equal(await button(page,'Load more notifications').count(),0);
   request=await loadAfter(page,()=>category('Payments').click());assert.equal(request.category,'payments');assert.equal(request.page,1);
   await result(page,stale,[activity[0]],{filterCategory:'gifts'});assert.equal(await rows(page).count(),0,'A retired category response stays hidden');
-  await result(page,request,[{...activity[0],category:'earningsAlerts',event:'earnings.inspiration'}],{total:2,hasMore:true});
-  assert.equal(await rows(page).count(),0,'Earning inspiration is not a payment');
-  request=await loadAfter(page,()=>button(page,'Load more notifications').click());
+  request=await loadAfter(page,()=>result(page,request,[{...activity[0],category:'earningsAlerts',event:'earnings.inspiration'}],{total:2,hasMore:true}));
+  assert.equal(await rows(page).count(),0,'Earning inspiration is not a payment');assert.equal(request.page,2);
   const payment={...activity[4],id:'507f1f77bcf86cd799439066',category:'earningsAlerts',event:'payment.completed',title:'Payment completed'};
   await result(page,request,[payment],{total:2,hasMore:false});assert.equal(await rows(page).count(),1);assert.equal(await rows(page).locator('h3').textContent(),'Payment completed');
   request=await loadAfter(page,()=>category('Followers').click());assert.equal(request.category,'follows');
@@ -652,6 +695,8 @@ async function activityActions(page) {
   assert.equal(await row(page,noHints).locator('.zn-row-action').count(),0,'Legacy/missing eligibility never invents a follow button');
   assert.equal(await row(page,call).locator('.zn-row-action').count(),1,'A verified ended incoming-call notification has Call back');
   assert.equal(await row(page,ringing).locator('.zn-row-action').count(),0,'An incoming call without terminal-call proof never invents Call back');
+  assert.deepEqual(await page.evaluate(items=>items.map(item=>{const row=znActivity(item);return row.heading.replace(/<[^>]+>/g,'')+(row.stop?'.':'')}),[follow,call,{...call,event:'call.missed',title:'Missed call',actions:{callBack:true,callKind:'video'}},{...call,event:'call.missed',title:'Missed call',actions:undefined},ringing]),
+    ['Nisha started following you.','Asha voice called you.','Asha tried to video call you.','Asha tried to call you.','Asha called you.'],'Person rows read as the reference sentences and name the call kind only when it is known');
   assert.deepEqual(await page.evaluate(items=>items.map(znActionKind),[
     {...call,event:'call.missed'},
     {...call,actions:undefined},
@@ -664,7 +709,7 @@ async function activityActions(page) {
     await page.evaluate(dark=>ZimiThemes.setDark(dark),mode==='dark');
     for(const width of [320,390]){
       await page.setViewportSize({width,height:844});await layout(page,`${mode} notification actions ${width}`);
-      assert.deepEqual(await row(page,call).locator('.zn-row-action').evaluate(el=>{const pill=el.firstElementChild,box=pill.getBoundingClientRect();return{width:box.width,height:box.height,radius:parseFloat(getComputedStyle(pill).borderRadius),target:el.getBoundingClientRect().height}}),{width:95,height:30,radius:7,target:44});
+      assert.deepEqual(await row(page,call).locator('.zn-row-action').evaluate(el=>{const pill=el.firstElementChild,box=pill.getBoundingClientRect();return{width:box.width,height:box.height,radius:parseFloat(getComputedStyle(pill).borderRadius),target:el.getBoundingClientRect().height}}),{width:width===320?92:102,height:30,radius:7,target:44});
       await page.screenshot({path:path.join(artifacts,`notifications-actions-${width}-${mode}.png`),fullPage:true});
     }
   }
@@ -782,6 +827,7 @@ async function run() {
     await filters(page, initial);
     await dateChips(page);
     await pagination(page);
+    await scrollPaging(page);
     await debounceAndRealtime(page);
     await mutations(page);
     await detailAndSafety(page);
