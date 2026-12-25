@@ -7,7 +7,7 @@ const { PNG } = require('pngjs');
 const root = path.resolve(__dirname, '..');
 const read = relative => PNG.sync.read(fs.readFileSync(path.join(root, relative)));
 const original = fs.readFileSync(path.join(root, 'assets/brand/app_icon.png'));
-assert.equal(crypto.createHash('sha256').update(original).digest('hex'), '8275ff2fe07d3c48d256f4b212fb0ecbb492d83f44e41c752ccbb48358b0d8a9', 'Keep the actual supplied artwork unchanged');
+assert.equal(crypto.createHash('sha256').update(original).digest('hex'), '1323b9b49ed6c0be43ba02c145851d1755054b74346dcc2e9107f812474cdb0f', 'Keep the actual supplied artwork unchanged');
 if (fs.existsSync(path.join(root, '../app_icon.png'))) assert.deepEqual(original, fs.readFileSync(path.join(root, '../app_icon.png')));
 assert.deepEqual(original, fs.readFileSync(path.join(root, 'web/binzolive-icon.png')));
 const source = PNG.sync.read(original);
@@ -33,7 +33,10 @@ function matchesArtwork(image, viewport, label) {
   assert.ok(samples > 30 && error / samples < 22, `${label}: preserve the supplied artwork colors and placement`);
 }
 const legacy = read('assets/brand/icon.png'), foreground = read('assets/brand/adaptive-icon.png');
-for (const image of [legacy, foreground]) { assert.equal(image.width, 1024); assert.equal(image.height, 1024); assert.equal(image.data[3], 0, 'No opaque added corner/backplate'); }
+for (const image of [legacy, foreground]) { assert.equal(image.width, 1024); assert.equal(image.height, 1024); }
+// The legacy icon keeps the artwork's own corner (opaque for the full-bleed 2026-12-24 artwork); nothing is drawn behind it.
+assert.equal(legacy.data[3], source.data[3], 'Legacy corner matches the supplied artwork (no added backplate)');
+assert.equal(foreground.data[3], 0, 'Adaptive overscan corner stays transparent');
 matchesArtwork(legacy, { x: 0, y: 0, size: legacy.width }, 'Legacy');
 const visible = Math.round(foreground.width * 72 / 108), inset = Math.floor((foreground.width - visible) / 2);
 matchesArtwork(foreground, { x: inset, y: inset, size: visible }, 'Adaptive 72dp viewport');

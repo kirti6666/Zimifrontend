@@ -33,7 +33,7 @@
     },
     "android": {
       "package": "com.aurora.liveapp",
-      "versionCode": 91,
+      "versionCode": 92,
       "adaptiveIcon": {
         "foregroundImage": "./assets/brand/adaptive-icon.png",
         "backgroundColor": "#00000000"
